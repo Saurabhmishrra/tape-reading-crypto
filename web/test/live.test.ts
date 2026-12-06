@@ -18,7 +18,7 @@ import { ColumnScheduler } from '../src/engine/columns';
 import { fromVolume } from '../src/quality/metrics';
 import { hourOfWeekProfile, sessionLabel, utcHourOfWeek } from '../src/session/clock';
 import { gradeUpdatedAt, loadRemote, loadEpisodes } from '../src/data/remote';
-import { ladderRows } from '../src/ui/ladder';
+import { ladderRows } from '../src/app/ladderModel';
 import type { Candle } from '../src/types';
 
 const coin = 'BTC' as const;

@@ -5,8 +5,10 @@ import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
 import './ui/styles.css';
 import { STALE_AFTER_MIN, VENUES } from './config';
+import { createStore } from './app/state';
+import { detectHits } from './app/hits';
 import { REFERENCE_ORDER } from './engine/reference';
-import { DATA_POLL_MS, gradeUpdatedAt, loadRemote, offlineLabel, type RemoteData } from './data/remote';
+import { DATA_POLL_MS, gradeUpdatedAt, loadRemote, offlineLabel } from './data/remote';
 import { fetchKlines } from './engine/candles';
 import { gradeFor } from './grade/gradeFor';
 import { hourOfWeekProfile, sessionLabel, utcHourOfWeek } from './session/clock';
@@ -24,12 +26,11 @@ import { mountTopbar } from './ui/topbar';
 import { mountVenues } from './ui/venues';
 import { fmtIst } from './util/format';
 import type { DepthQuote, WorkerIn, WorkerOut } from './worker/protocol';
-import type { Wall } from './walls/wallRegistry';
 
 const app = document.getElementById('app')!;
 const params = new URLSearchParams(location.search);
 const demoMode = params.get('demo') === '1';
-let coin: Coin = params.get('coin') === 'ETH' ? 'ETH' : 'BTC';
+const store = createStore(params.get('coin') === 'ETH' ? 'ETH' : 'BTC');
 const top = mountTopbar(setCoin);
 const drawer = mountDrawer();
 const market = mountMarket();
@@ -64,20 +65,14 @@ document.addEventListener('visibilitychange', () => {
   worker?.postMessage({ kind: 'visibility', hidden: document.visibilityState === 'hidden' } satisfies WorkerIn);
 });
 
-let reference: Scorecard | null = null;
-let remote: RemoteData | undefined;
-let device: Scorecard | null = null;
-let lastPx = 0;
-let walls: Wall[] = [];
 let demoLevels: Level[] = [];
 let demoLive: Scorecard | null = null;
 let demoTimer: ReturnType<typeof setInterval> | undefined;
 let profile: number[] | null = null;
 let worker: Worker | null = null;
-let epoch = 0;
 
 function tick() {
-  const now = Date.now(), ratio = profile?.[utcHourOfWeek(now)];
+  const { remote } = store.get(), now = Date.now(), ratio = profile?.[utcHourOfWeek(now)];
   top.setClock(ratio != null ? `${fmtIst(now)} · ${sessionLabel(ratio)} · ${ratio.toFixed(2)}×` : fmtIst(now));
   if (demoMode) top.setAge('demo data', 'offline');
   else if (!remote || remote.state === 'offline') top.setAge(offlineLabel(remote ? gradeUpdatedAt(remote) : null, now), 'offline');
@@ -91,6 +86,7 @@ function tick() {
 }
 
 function gradeLevels() {
+  const { coin, remote, lastPx, walls, reference, device } = store.get();
   const snapshot = remote?.levels?.coins[coin];
   const px = lastPx || snapshot?.price || 0;
   const levels = demoMode ? demoLevels : snapshot?.levels ?? [];
@@ -105,21 +101,24 @@ function gradeLevels() {
   const graded = [...levels, ...mapWalls].map(level => ({
     ...level, grade: gradeFor(level, demoMode ? demoLive : remote?.scorecard ?? null, reference, device),
   }));
-  map.setLevels(graded);
-  const share = demoMode ? null : snapshot?.coverage.share ?? null;
-  showLevels(market.levels, graded, px, share);
+  store.set({ gradedLevels: graded });
 }
 
+store.on('gradedLevels', graded => {
+  const { coin, remote, lastPx } = store.get();
+  const snapshot = remote?.levels?.coins[coin];
+  map.setLevels(graded);
+  showLevels(market.levels, graded, lastPx || snapshot?.price || 0, demoMode ? null : snapshot?.coverage.share ?? null);
+});
+store.on('ladderVenue', venue => worker?.postMessage({ kind: 'ladderVenue', venue } satisfies WorkerIn));
+
 function setCoin(next: Coin) {
-  if (next === coin && epoch) return;
-  coin = next;
-  const request = ++epoch;
+  if (next === store.get().coin && store.get().epoch) return;
+  store.setCoin(next);
+  const coin = next, request = store.get().epoch;
   top.setCoin(coin);
   lab.setCoin(coin);
   lab.setDevice(null);
-  device = null;
-  lastPx = 0;
-  walls = [];
   demoLive = null;
   demoLevels = [];
   profile = null;
@@ -137,8 +136,10 @@ function setCoin(next: Coin) {
     return;
   }
   worker?.postMessage({ kind: 'setCoin', coin } satisfies WorkerIn);
+  // The worker builds a new market with the ladder on 'all'; put the user's choice back.
+  worker?.postMessage({ kind: 'ladderVenue', venue: store.get().ladderVenue } satisfies WorkerIn);
   void fetchKlines(next, '1h', 720).then(bars => {
-    if (request !== epoch) return;
+    if (request !== store.get().epoch) return;
     profile = hourOfWeekProfile(bars.filter(k => k.t + 3_600_000 <= Date.now()));
     tick();
   }).catch(() => {});
@@ -147,7 +148,7 @@ function setCoin(next: Coin) {
 async function startDemo(active: Coin, request: number) {
   clearInterval(demoTimer);
   const { synthetic, SYNTH_LIVE_START, demoLiveScorecard } = await import('./dev/synthetic');
-  if (request !== epoch) return;
+  if (request !== store.get().epoch) return;
   const data = synthetic(1);
   const scale = active === 'ETH' ? .035 : 1;
   const candles = data.candles.map(c => ({ ...c, o: c.o * scale, h: c.h * scale, l: c.l * scale, c: c.c * scale }));
@@ -164,7 +165,8 @@ async function startDemo(active: Coin, request: number) {
   const run = (index: number, history = false) => {
     const current = column(index);
     const available = candles.filter(c => c.t <= current.t);
-    lastPx = available.at(-1)?.c ?? 0;
+    const lastPx = available.at(-1)?.c ?? 0;
+    store.set({ lastPx });
     chart.setQuote(active, lastPx || null, 'Demo · 1m candles');
     map.setPrice(lastPx);
     map.setCandles(available);
@@ -202,45 +204,63 @@ function wireWorker() {
   worker = new Worker(new URL('./worker/engine.worker.ts', import.meta.url), { type: 'module' });
   if (document.visibilityState === 'hidden') worker.postMessage({ kind: 'visibility', hidden: true } satisfies WorkerIn);
   worker.onmessage = ({ data }: MessageEvent<WorkerOut>) => {
+    const coin = store.get().coin;
     if (data.coin !== coin) return;
     switch (data.kind) {
       case 'column': map.pushColumn(data.col); break;
       case 'gap': break; // The strip's fixed cadence leaves the missing interval blank.
       case 'tick':
-        lastPx = data.px;
+        store.set({ lastPx: data.px });
         const label = VENUES.find(v => v.id === data.venue)?.label ?? data.venue;
         chart.setQuote(coin, data.px, REFERENCE_ORDER.includes(data.venue) ? `${label} · 1m` : label);
         map.setPrice(data.px);
         gradeLevels();
         break;
       case 'candles': map.setCandles(data.candles); break;
-      case 'prints': map.addPrints(data.items); market.addLargeTrades(data.items); break;
-      case 'tape': market.addTrades(data.items); break;
+      case 'prints': {
+        map.addPrints(data.items); market.addLargeTrades(data.items);
+        const { gradedLevels, hits } = store.get();
+        store.pushHits(detectHits(data.items, gradedLevels, coin, hits));
+        break;
+      }
+      case 'tape': market.addTrades(data.items); store.pushTape(data.items); break;
+      case 'sweeps': {
+        store.pushSweeps(data.items);
+        const { gradedLevels, hits } = store.get();
+        store.pushHits(detectHits(data.items, gradedLevels, coin, hits));
+        break;
+      }
+      case 'lanes': store.set({ lanes: data }); break;
+      case 'pace': store.set({ pace: data }); break;
+      case 'ladder': store.set({ ladder: data }); break;
       case 'liqs': map.addLiqs(data.items); break;
-      case 'absorb': break; // The tape's absorption notes consume these in a later task.
+      case 'absorb': store.pushAbsorbs(data.items); break;
       case 'depth': market.setDepth(data.quotes); break;
-      case 'status':
+      case 'status': {
+        store.set({ statuses: data.venues, referenceVenue: data.reference });
         const ready = data.venues.filter(v => v.state === 'up').length;
         map.setFeedAvailable(ready > 0);
         top.setBookCount(ready);
         for (const item of data.venues) top.setLamp(item.id, item.state === 'up' ? 'ok' : item.state === 'gap' ? 'warn' : 'off');
         break;
+      }
       case 'flow': research.update(data); break;
       case 'quality': venues.setRows(data.rows); break;
-      case 'walls': walls = data.walls; gradeLevels(); break;
-      case 'device': device = data.scorecard; lab.setDevice(device); gradeLevels(); break;
+      case 'walls': store.set({ walls: data.walls }); gradeLevels(); break;
+      case 'device': store.set({ device: data.scorecard }); lab.setDevice(data.scorecard); gradeLevels(); break;
     }
   };
 }
 
 async function refreshRemote() {
-  const previous = remote;
-  remote = await loadRemote(fetch, Date.now(), previous);
+  const previous = store.get().remote;
+  const remote = await loadRemote(fetch, Date.now(), previous);
+  store.set({ remote });
   const gradesChanged = remote.scorecard?.generated_ms !== previous?.scorecard?.generated_ms;
   const levelsChanged = remote.levels?.generated_ms !== previous?.levels?.generated_ms;
   if (gradesChanged) lab.setLive(remote.scorecard);
   if (levelsChanged) {
-    worker?.postMessage({ kind: 'levels', levels: remote.levels?.coins[coin].levels ?? [] } satisfies WorkerIn);
+    worker?.postMessage({ kind: 'levels', levels: remote.levels?.coins[store.get().coin].levels ?? [] } satisfies WorkerIn);
   }
   if (gradesChanged || levelsChanged) gradeLevels();
   tick();
@@ -251,7 +271,7 @@ if (!demoMode) {
   wireWorker();
   void refreshRemote();
 }
-setCoin(coin);
+setCoin(store.get().coin);
 setInterval(tick, 15_000);
 renderNotes(drawer.panel('notes'), null);
 void fetch(`${import.meta.env.BASE_URL}reference.json`, { signal: AbortSignal.timeout(8000) })
@@ -259,7 +279,7 @@ void fetch(`${import.meta.env.BASE_URL}reference.json`, { signal: AbortSignal.ti
     if (!response.ok) throw new Error('Reference unavailable');
     return response.json() as Promise<Scorecard>;
   }).then(card => {
-    reference = card;
+    store.set({ reference: card });
     lab.setRef(card);
     renderNotes(drawer.panel('notes'), card);
     gradeLevels();

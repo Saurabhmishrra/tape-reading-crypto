@@ -1,0 +1,121 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createStore, type TapeItem } from '../src/app/state';
+import { detectHits } from '../src/app/hits';
+import type { GradedLevel } from '../src/ui/map/renderer';
+import type { Absorb, Sweep } from '../src/worker/protocol';
+import type { Trade } from '../src/types';
+
+const grade = { state: 'random' } as unknown as GradedLevel['grade'];
+const level = (price: number, over: Partial<GradedLevel> = {}): GradedLevel => ({
+  id: `L${price}`, coin: 'BTC', type: 'stop_cluster', scope: null, side: 'resistance', price, lo: price, hi: price,
+  far: null, usd: 2_000_000, name: null, source: 'hyperliquid', grade, ...over,
+});
+const trade = (over: Partial<Trade> = {}): Trade => ({
+  venue: 'binance_perp', coin: 'BTC', t: 1_000_000, px: 45_000, usd: 150_000, side: 'buy', ...over,
+});
+const sweep = (over: Partial<Sweep> = {}): Sweep => ({
+  t: 1_000_000, side: 'sell', usd: 2_000_000, venues: ['binance_perp', 'okx_perp'], pxFrom: 45_010, pxTo: 44_990,
+  prints: 6, ...over,
+});
+
+describe('detectHits', () => {
+  it('a big USDT print at a level is a hit with the taker side', () => {
+    const hits = detectHits([trade()], [level(45_000)], 'BTC', []);
+    expect(hits).toEqual([{ t: 1_000_000, levelId: 'L45000', px: 45_000, side: 'buy', usd: 150_000, sweep: false }]);
+  });
+  it('ignores small prints and USD-quoted venues', () => {
+    expect(detectHits([trade({ usd: 99_999 })], [level(45_000)], 'BTC', [])).toEqual([]);
+    expect(detectHits([trade({ venue: 'coinbase_spot' })], [level(45_000)], 'BTC', [])).toEqual([]);
+  });
+  it('a sweep through the level is a hit', () => {
+    const hits = detectHits([sweep()], [level(45_000)], 'BTC', []);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({ levelId: 'L45000', side: 'sell', usd: 2_000_000, sweep: true });
+  });
+  it('a sweep whose range stops short of the level is not a hit; the tolerance and [lo, hi] extend it', () => {
+    const s = sweep({ pxFrom: 44_900, pxTo: 44_990 });
+    expect(detectHits([s], [level(45_000)], 'BTC', [])).toHaveLength(0);
+    expect(detectHits([s], [level(45_000, { lo: 44_985, hi: 45_020 })], 'BTC', [])).toHaveLength(1);
+    expect(detectHits([s], [level(44_995)], 'BTC', [])).toHaveLength(1);
+  });
+  it('debounces the same level for 20 s, across prints and sweeps', () => {
+    const first = detectHits([trade()], [level(45_000)], 'BTC', []);
+    expect(detectHits([sweep({ t: 1_019_000 })], [level(45_000)], 'BTC', first)).toEqual([]);
+    expect(detectHits([sweep({ t: 1_020_001 })], [level(45_000)], 'BTC', first)).toHaveLength(1);
+    expect(detectHits([trade({ t: 1_005_000 }), trade({ t: 1_006_000 })], [level(45_000)], 'BTC', [])).toHaveLength(1);
+  });
+  it('tolerance edge: bin/2 = $5 on BTC', () => {
+    expect(detectHits([trade({ px: 45_005 })], [level(45_000)], 'BTC', [])).toHaveLength(1);
+    expect(detectHits([trade({ px: 45_005.5 })], [level(45_000)], 'BTC', [])).toHaveLength(0);
+    expect(detectHits([trade({ px: 44_994.5 })], [level(45_000)], 'BTC', [])).toHaveLength(0);
+  });
+  it('inside [lo, hi] counts even when far from the price', () => {
+    expect(detectHits([trade({ px: 45_030 })], [level(45_000, { lo: 44_990, hi: 45_040 })], 'BTC', [])).toHaveLength(1);
+  });
+  it('ETH uses $50K and a $0.5 bin', () => {
+    const eth = level(2_500, { coin: 'ETH', id: 'E1' });
+    expect(detectHits([trade({ coin: 'ETH', px: 2_500.25, usd: 50_000 })], [eth], 'ETH', [])).toHaveLength(1);
+    expect(detectHits([trade({ coin: 'ETH', px: 2_500.25, usd: 49_999 })], [eth], 'ETH', [])).toHaveLength(0);
+    expect(detectHits([trade({ coin: 'ETH', px: 2_500.6, usd: 60_000 })], [eth], 'ETH', [])).toHaveLength(0);
+  });
+  it('one event hitting two levels gives one hit per level', () => {
+    const hits = detectHits([sweep()], [level(45_000), level(44_995, { id: 'B' })], 'BTC', []);
+    expect(hits.map(h => h.levelId).sort()).toEqual(['B', 'L45000']);
+  });
+});
+
+describe('store', () => {
+  it('on() fires after set when the value changed by reference, and unsubscribes', () => {
+    const store = createStore('BTC');
+    const fn = vi.fn();
+    const off = store.on('lastPx', fn);
+    store.set({ lastPx: 5 });
+    store.set({ lastPx: 5 });
+    expect(fn).toHaveBeenCalledTimes(1);
+    off();
+    store.set({ lastPx: 6 });
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+  it('setCoin clears every per-coin field and keeps ladderVenue', () => {
+    const store = createStore('BTC');
+    store.set({ lastPx: 5, ladderVenue: 'okx_perp', walls: [{}] as never, gradedLevels: [level(1)] });
+    store.pushSweeps([sweep()]);
+    store.pushAbsorbs([{ t: 1, venue: 'binance_perp', side: 'bid', px: 1, refills: 2, takerUsd: 3 }]);
+    store.pushHits([{ t: 1, levelId: 'a', px: 1, side: 'buy', usd: 1, sweep: false }]);
+    store.pushTape([trade()]);
+    store.set({ lanes: {} as never, ladder: {} as never, pace: {} as never });
+    const epoch = store.get().epoch;
+    store.setCoin('ETH');
+    const s = store.get();
+    expect(s.coin).toBe('ETH');
+    expect(s.epoch).toBe(epoch + 1);
+    expect([s.sweeps, s.absorbs, s.hits, s.tapeItems, s.walls, s.gradedLevels]).toEqual([[], [], [], [], [], []]);
+    expect([s.lastPx, s.lanes, s.ladder, s.pace]).toEqual([0, null, null, null]);
+    expect(s.ladderVenue).toBe('okx_perp');
+  });
+  it('caps hold at 200 / 200 / 200 / 400', () => {
+    const store = createStore('BTC');
+    store.pushSweeps(Array.from({ length: 250 }, (_, i) => sweep({ t: i })));
+    store.pushHits(Array.from({ length: 250 }, (_, i) => ({ t: i, levelId: 'x', px: 1, side: 'buy' as const, usd: 1, sweep: false })));
+    store.pushAbsorbs(Array.from({ length: 250 }, (_, i) => ({ t: i, venue: 'binance_perp' as const, side: 'bid' as const, px: 1, refills: 2, takerUsd: 1 })));
+    store.pushTape(Array.from({ length: 500 }, (_, i) => trade({ t: i })));
+    const s = store.get();
+    expect([s.sweeps.length, s.hits.length, s.absorbs.length, s.tapeItems.length]).toEqual([200, 200, 200, 400]);
+    expect(s.sweeps.at(-1)!.t).toBe(249);
+  });
+  it('absorbs upsert by (venue, side, px, t); the tape entry updates in place', () => {
+    const store = createStore('BTC');
+    const a: Absorb = { t: 10, venue: 'binance_perp', side: 'ask', px: 100, refills: 2, takerUsd: 5 };
+    store.pushAbsorbs([a]);
+    store.pushTape([trade({ t: 20 })]);
+    store.pushAbsorbs([{ ...a, refills: 3, takerUsd: 9 }]);
+    store.pushAbsorbs([{ ...a, t: 11 }]);
+    const s = store.get();
+    expect(s.absorbs).toHaveLength(2);
+    expect(s.absorbs.find(x => x.t === 10)).toMatchObject({ refills: 3, takerUsd: 9 });
+    const notes = s.tapeItems.filter((i): i is Extract<TapeItem, { kind: 'absorb' }> => i.kind === 'absorb');
+    expect(notes).toHaveLength(2);
+    expect(notes.find(n => n.t === 10)!.refills).toBe(3);
+    expect(s.tapeItems.map(i => i.t)).toEqual([20, 11, 10]);
+  });
+});

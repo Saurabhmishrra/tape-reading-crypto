@@ -2,7 +2,7 @@ import { VENUES } from '../config';
 import type { Trade, VenueId } from '../types';
 import type { DepthQuote } from '../worker/protocol';
 import { fmtUsd } from '../util/format';
-import { fullPrice } from './ladder';
+import { fullPrice } from '../app/ladderModel';
 
 const labelFor = Object.fromEntries(VENUES.map(v => [v.id, v.label])) as Partial<Record<VenueId, string>>;
 const short: Partial<Record<VenueId, string>> = { binance_perp: 'BN perp', binance_spot: 'BN spot',

@@ -1,7 +1,7 @@
 import type { Coin, EpisodeRow, Scorecard } from '../../types';
 import { loadEpisodes } from '../../data/remote';
 import { fmtDay, fmtIst, fmtPts } from '../../util/format';
-import { fullPrice } from '../ladder';
+import { fullPrice } from '../../app/ladderModel';
 import { canShare, forestRows, renderForest, verdictWords, type ForestFilters, type ForestRow } from './forest';
 import { shareCard } from './share';
 

@@ -1,5 +1,5 @@
 import type { Coin } from '../../types';
-import { fullPrice } from '../ladder';
+import { fullPrice } from '../../app/ladderModel';
 import type { ChartLayer, MapRenderer } from './renderer';
 
 export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: boolean) {
