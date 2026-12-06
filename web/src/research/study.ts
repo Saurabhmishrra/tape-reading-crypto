@@ -1,13 +1,15 @@
 import type { Order } from '../feeds/types';
 import { holm, signP } from '../grade/confirmation';
 import type { Trade, VenueId } from '../types';
+import type { Absorb } from './types';
 
 export const HORIZONS = [1, 5, 30] as const;
-export const EXECUTION = { notional: 1_000, latencyMs: 250, feeBps: 5, slippageBps: 1, maxWaitMs: 2_500 };
+/** A horizon's quote must arrive within this long after the horizon, or the sample is dropped. */
+const MAX_WAIT_MS = 2_500;
 const FEATURE_MS = 3_000;
 const SAMPLE_MS = 5_000;
 const BLOCK_MS = 6 * 3_600_000;
-const MAX_OUTCOME_MS = 30_000 + EXECUTION.latencyMs + 2 * EXECUTION.maxWaitMs;
+const MAX_OUTCOME_MS = 30_000 + 2 * MAX_WAIT_MS;
 
 type Side = Trade['side'];
 type Depth = [bids: Order[], asks: Order[]];
@@ -41,19 +43,22 @@ export interface StudySample {
   printUsd: number;
   exchange: number;
   imbalance: number;
-  net: Triple;
+  /**
+   * Mid markout in bps at HORIZONS, (mid(t+h) - mid(t)) / mid(t) * 1e4, signed against the aggressor:
+   * +1 when the aggressor sold (a bid was hit), -1 when it bought. Positive means the price moved against it.
+   */
+  markout: Triple;
+  /** The same mid move, signed by the best-quote size imbalance (up when bids are at least as large as asks). */
   baseline: Triple;
-  mid: Triple;
 }
 
-type Features = Omit<StudySample, 'end' | 'net' | 'baseline' | 'mid'>;
+type Features = Omit<StudySample, 'end' | 'markout' | 'baseline'> & { mid: number };
 interface Pending {
   features: Features;
-  entry?: { at: number; buy: number; sell: number; mid: number };
-  results: { net: number; baseline: number; mid: number }[];
+  results: { markout: number; baseline: number }[];
 }
 
-interface LevelActivity { hit: number; exchange: number; updates: { at: number; usd: number }[] }
+interface LevelActivity { hit: number; exchange: number; takerUsd: number; absorbed: boolean; updates: { at: number; usd: number }[] }
 interface VenueState {
   quote?: Quote;
   activity: Map<string, LevelActivity>;
@@ -66,17 +71,6 @@ interface VenueState {
 }
 
 const levelKey = (side: Side, px: number) => side + ':' + px;
-
-function walk(levels: Order[], size: number): number | null {
-  let remaining = size, total = 0;
-  for (const [px, depth] of levels) {
-    const take = Math.min(depth, remaining);
-    total += px * take;
-    remaining -= take;
-    if (remaining <= 1e-10) return total / size;
-  }
-  return null;
-}
 
 function quote(ats: number, exchange: number | null, depth: Depth): Quote | null {
   const bid = depth[0][0], ask = depth[1][0];
@@ -98,7 +92,7 @@ function ofi(prior: Quote, next: Quote) {
 export class ReplenishmentStudy {
   private venues = new Map<VenueId, VenueState>();
 
-  constructor(private completed: (sample: StudySample) => void) {}
+  constructor(private completed: (sample: StudySample) => void, private absorbed: (items: Absorb[]) => void = () => {}) {}
 
   private state(venue: VenueId, now: number) {
     const s: VenueState = this.venues.get(venue) ?? { activity: new Map(), pending: [], lastSample: [-Infinity, -Infinity],
@@ -135,15 +129,19 @@ export class ReplenishmentStudy {
           const hit = s.activity.get(levelKey(directions[i]!, px));
           const was = old.get(px);
           if (!hit || now - hit.hit > FEATURE_MS || exchange === null || exchange < hit.exchange || was === undefined) continue;
-          // One qualifying add per distinct hit avoids counting a burst of book edits as repeated fills.
+          // One qualifying add per distinct hit avoids counting a burst of book edits as repeated refills.
           if ((size - was) * px >= Math.max(100, was * px * .05) && (hit.updates.at(-1)?.at ?? -1) < hit.hit) {
             hit.updates.push({ at: now, usd: (size - was) * px });
+            if (hit.updates.length >= 2 && !hit.absorbed) {
+              hit.absorbed = true;
+              this.absorbed([{ t: now, venue, side: i === 0 ? 'bid' : 'ask', px, refills: hit.updates.length, takerUsd: hit.takerUsd }]);
+            }
           }
         }
       }
     }
     s.quote = next;
-    if (exchange !== null && now - exchange > EXECUTION.maxWaitMs) return;
+    if (exchange !== null && now - exchange > MAX_WAIT_MS) return;
     s.pending = s.pending.filter(p => this.advance(p, next));
   }
 
@@ -155,8 +153,10 @@ export class ReplenishmentStudy {
     const level = q.depth[side][0]?.[0];
     if (trade.px !== level) return;
     const key = levelKey(trade.side, trade.px);
-    const activity = s.activity.get(key) ?? { hit: at, exchange: trade.t, updates: [] };
+    const activity = s.activity.get(key) ?? { hit: at, exchange: trade.t, takerUsd: 0, absorbed: false, updates: [] };
     const updates = activity.updates.filter(u => at - u.at <= FEATURE_MS);
+    if (at - activity.hit > FEATURE_MS) { activity.takerUsd = 0; activity.absorbed = false; }
+    activity.takerUsd += trade.usd;
     activity.hit = at;
     activity.exchange = trade.t;
     if (s.activity.size > 500 && !s.activity.has(key)) s.activity.delete(s.activity.keys().next().value!);
@@ -167,30 +167,22 @@ export class ReplenishmentStudy {
     s.pending.push({ features: { venue: trade.venue, at, side: trade.side, tradeId: trade.id, exchange: trade.t, replenished: updates.length >= 2,
       refillCount: updates.length, refillUsd: updates.reduce((sum, u) => sum + u.usd, 0), flowUsd: s.flow,
       ofiUsd: s.ofi, distanceBps: 10_000 * (trade.px / q.mid - 1), spreadBps: q.spread,
-      volatilityBps: Math.sqrt(s.volatility), depthUsd: q.liquidity, printUsd: trade.usd, imbalance: q.imbalance },
+      volatilityBps: Math.sqrt(s.volatility), depthUsd: q.liquidity, printUsd: trade.usd, imbalance: q.imbalance, mid: q.mid },
       results: [] });
   }
 
   private advance(p: Pending, q: Quote): boolean {
-    const origin = p.features.at + EXECUTION.latencyMs;
-    if (q.at < origin) return true;
-    const due = p.entry ? p.entry.at + HORIZONS[p.results.length]! * 1000 : origin;
+    const due = p.features.at + HORIZONS[p.results.length]! * 1000;
     if (q.at < due) return true;
-    if (q.at > due + EXECUTION.maxWaitMs) return false;
+    if (q.at > due + MAX_WAIT_MS) return false;
     if (q.exchange === null || q.exchange < due - 100) return true;
-    const size = EXECUTION.notional / (p.entry?.mid ?? q.mid);
-    const buy = walk(q.depth[1], size), sell = walk(q.depth[0], size);
-    if (!buy || !sell) return true;
-    if (!p.entry) { p.entry = { at: q.at, buy, sell, mid: q.mid }; return true; }
-    const long = 10_000 * (sell / p.entry.buy - 1), short = 10_000 * (1 - buy / p.entry.sell);
-    const cost = 2 * (EXECUTION.feeBps + EXECUTION.slippageBps);
-    const absorption = p.features.side === 'sell';
-    p.results.push({ net: (absorption ? long : short) - cost,
-      baseline: (p.features.imbalance >= 0 ? long : short) - cost,
-      mid: (absorption ? 1 : -1) * 10_000 * (q.mid / p.entry.mid - 1) });
+    const move = 10_000 * (q.mid - p.features.mid) / p.features.mid;
+    p.results.push({ markout: (p.features.side === 'sell' ? 1 : -1) * move,
+      baseline: (p.features.imbalance >= 0 ? 1 : -1) * move });
     if (p.results.length < HORIZONS.length) return true;
-    this.completed({ ...p.features, end: q.at, net: p.results.map(r => r.net) as Triple,
-      baseline: p.results.map(r => r.baseline) as Triple, mid: p.results.map(r => r.mid) as Triple });
+    const { mid: _mid, ...features } = p.features;
+    this.completed({ ...features, end: q.at, markout: p.results.map(r => r.markout) as Triple,
+      baseline: p.results.map(r => r.baseline) as Triple });
     return false;
   }
 }
@@ -242,9 +234,9 @@ export function evaluateReplenishment(samples: StudySample[]) {
   const tests: number[] = [];
   const results = HORIZONS.map((seconds, i) => {
     const metrics = [
-      (p: Matched) => p.event.net[i]! - p.control.net[i]!,
-      (p: Matched) => p.event.net[i]! - p.event.baseline[i]!,
-      (p: Matched) => p.event.net[i]!,
+      (p: Matched) => p.event.markout[i]! - p.control.markout[i]!,
+      (p: Matched) => p.event.markout[i]! - p.event.baseline[i]!,
+      (p: Matched) => p.event.markout[i]!,
     ];
     for (const metric of metrics) {
       const totals = new Map<number, number>();
@@ -255,9 +247,9 @@ export function evaluateReplenishment(samples: StudySample[]) {
       tests.push(discovery.length >= 20 && holdout.length >= 20 && totals.size >= 6 && (mean(discovery.map(metric)) ?? 0) > 0
         ? signP([...totals.values()], 1) : 1);
     }
-    return { seconds, net: mean(holdout.map(p => p.event.net[i]!)),
-      control: mean(holdout.map(p => p.control.net[i]!)), baseline: mean(holdout.map(p => p.event.baseline[i]!)),
-      mid: mean(holdout.map(p => p.event.mid[i]!)), status: 'Collecting' };
+    return { seconds, markoutBps: mean(holdout.map(p => p.event.markout[i]!)),
+      control: mean(holdout.map(p => p.control.markout[i]!)), baseline: mean(holdout.map(p => p.event.baseline[i]!)),
+      status: 'Collecting' };
   });
   const confirmed = holm(tests);
   results.forEach((r, i) => {

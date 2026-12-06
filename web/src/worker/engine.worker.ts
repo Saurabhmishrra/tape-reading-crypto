@@ -18,18 +18,20 @@ import { WallRegistry } from '../walls/wallRegistry';
 import { PrintEpisodes } from '../grade/printEpisodes';
 import { DeviceStorage } from '../grade/storage';
 import { scorecardFromRows } from '../grade/stats';
-import { BOOK_MAX_AGE, SUPPLEMENT_MAX_AGE, bookClock, bookIsLive, recent, TradeGate, type BookClock } from '../research/freshness';
+import { BOOK_MAX_AGE, SUPPLEMENT_MAX_AGE, bookClock, bookIsLive, recent, TradeGate, type BookClock } from '../engine/freshness';
 import { VenueFlowTracker } from '../research/flow';
 import { derivativeSnapshots, hyperliquidContext } from '../research/derivatives';
 import { MarketRecorder } from '../research/storage';
 import { ReplenishmentStudy } from '../research/study';
-import type { CaptureEvent, DerivativeContext } from '../research/types';
+import type { Absorb, CaptureEvent, DerivativeContext } from '../research/types';
 import type { FeedStatus, WorkerIn, WorkerOut } from './protocol';
 
 const PRINT_FLOOR = { BTC: 100_000, ETH: 50_000 };
 const MAX_AGE = 23 * 60 * 60_000;
 const DAY = 24 * 60 * 60_000;
 const DEPTH_LEVELS = 8;
+const HIDDEN_STOP_MS = 10 * 60_000;
+const MAX_PENDING_ABSORBS = 200;
 
 const worker = self as unknown as {
   onmessage: (event: MessageEvent<WorkerIn>) => void;
@@ -38,12 +40,18 @@ const worker = self as unknown as {
 let current: Market | null = null;
 worker.onmessage = ({ data }: MessageEvent<WorkerIn>) => {
   if (data.kind === 'levels') return;
+  if (data.kind === 'record') { current?.setRecording(data.on); return; }
+  if (data.kind === 'visibility') { current?.visibility(data.hidden); return; }
+  // A coin switch keeps the user's recording choice and the hidden timer; the page shows the worker's health.
+  const recording = current?.recording ?? false, hiddenSince = current?.hiddenSince ?? null;
   current?.close();
   current = new Market(data.coin);
+  current.visibility(hiddenSince !== null, hiddenSince ?? undefined);
+  current.setRecording(recording);
   current.start();
 };
 
-class Market {
+export class Market {
   private books = new Map(VENUES.map(v => [v.id, new VenueBook(v.id)]));
   private clocks = new Map<VenueId, BookClock>();
   private timedOut = new Set<VenueId>();
@@ -77,10 +85,17 @@ class Market {
   private refreshDevice = true;
   private okxScale: number;
   private okxExtra: BookMsg | null = null;
+  private absorbs: Absorb[] = [];
+  /** When the page went hidden, or null while it is visible. */
+  hiddenSince: number | null = null;
 
-  constructor(readonly coin: Coin) {
+  constructor(readonly coin: Coin, private clock: () => number = Date.now) {
     this.recorder = new MarketRecorder(coin);
-    this.study = new ReplenishmentStudy(sample => this.recorder.sample(sample));
+    // The detector always runs in memory; only the recorder is gated by consent.
+    this.study = new ReplenishmentStudy(sample => this.recorder.sample(sample), items => {
+      this.absorbs.push(...items);
+      if (this.absorbs.length > MAX_PENDING_ABSORBS) this.absorbs.splice(0, this.absorbs.length - MAX_PENDING_ABSORBS);
+    });
     this.wallRegistry = new WallRegistry(coin);
     this.episodes = new PrintEpisodes(coin);
     this.okxScale = okx.fallback[coin];
@@ -158,7 +173,7 @@ class Market {
       }).catch(() => { this.store = null; });
     }
     this.every(() => this.flush(), 200);
-    this.every(() => this.recorder.flush(), 1000);
+    this.every(() => { this.sweep(); this.recorder.flush(); }, 1000);
     this.every(() => this.column(), 1000);
     this.every(() => this.quality(), 2000);
     this.every(() => this.walls(), 5000);
@@ -167,6 +182,25 @@ class Market {
   }
 
   private okxSocket: ReconnectingSocket | null = null;
+
+  get recording() {
+    return this.recorder.health.recording;
+  }
+
+  setRecording(on: boolean) {
+    this.recorder.setRecording(on);
+    // Replay needs a full book to start from, so a checkpoint opens every recording.
+    if (on) this.checkpoint(this.clock());
+  }
+
+  visibility(hidden: boolean, since = this.clock()) {
+    this.hiddenSince = hidden ? this.hiddenSince ?? since : null;
+  }
+
+  /** Recording ends after the tab has been hidden for ten minutes; it never resumes by itself. */
+  sweep(now = this.clock()) {
+    if (this.recording && this.hiddenSince !== null && now - this.hiddenSince >= HIDDEN_STOP_MS) this.setRecording(false);
+  }
 
   close() {
     this.closed = true;
@@ -421,6 +455,7 @@ class Market {
     if (this.tape.length) this.send({ kind: 'tape', coin, items: this.tape.splice(0) });
     if (this.prints.length) this.send({ kind: 'prints', coin, items: this.prints.splice(0) });
     if (this.liqs.length) this.send({ kind: 'liqs', coin, items: this.liqs.splice(0) });
+    if (this.absorbs.length) this.send({ kind: 'absorb', coin, items: this.absorbs.splice(0) });
     if (this.candleDirty && this.reference && this.candlePosts.due(Date.now())) {
       this.send({ kind: 'candles', coin, candles: this.builder(this.reference).candles().slice(-300) });
       this.candleDirty = false;

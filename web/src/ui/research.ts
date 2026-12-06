@@ -2,7 +2,7 @@ import { VENUES } from '../config';
 import type { Coin, VenueId } from '../types';
 import { captureSessions, readCapture, readStudy } from '../research/storage';
 import { CaptureReplay } from '../research/replay';
-import { evaluateReplenishment, EXECUTION } from '../research/study';
+import { evaluateReplenishment } from '../research/study';
 import { fmtDay } from '../util/format';
 import type { WorkerOut } from '../worker/protocol';
 
@@ -60,11 +60,12 @@ function download(content: string, name: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
-export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, studyPanel: HTMLElement, demo: boolean) {
+export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, studyPanel: HTMLElement, demo: boolean,
+    setRecording: (on: boolean) => void) {
   flowPanel.innerHTML = `
     <div class="research-content">
       <div class="research-controls"><h3>Venue flow</h3><span class="research-caption" data-health></span></div>
-      <p class="research-caption">Trade and resting-size totals cover about 60s. CVD starts when the feed opens. Notionals use venue quote units. Resting-size changes use shared book coverage and can include fills.</p>
+      <p class="research-caption">Trade and resting-size totals cover about 60s. CVD starts when the feed opens. Dollar totals use venue quote units. Resting-size changes use shared book coverage and can include trades.</p>
       <div data-flow></div>
       <div class="research-columns">
         <section>
@@ -87,7 +88,9 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
         <label>Window <select data-window><option value="30000">30s</option><option value="60000">1 min</option><option value="120000">2 min</option></select></label>
         <button type="button" data-refresh>Refresh captures</button>
         <button type="button" data-load>Load window</button>
+        <button type="button" data-record>Record</button>
       </div>
+      <p class="research-caption" data-retention></p>
       <label class="research-slider">Window end <input type="range" step="1" data-offset disabled><output data-end></output></label>
       <div class="research-controls">
         <button type="button" data-play disabled>Play</button>
@@ -104,12 +107,14 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
       <div class="research-controls">
         <h3>Replenishment experiment</h3>
         <button type="button" data-evaluate>Evaluate captures</button>
+        <button type="button" data-record>Record</button>
         <button type="button" data-study-export disabled>Export observations</button>
       </div>
+      <p class="research-caption" data-retention></p>
       <p class="research-caption" data-study-note role="status"></p>
       <div data-evidence></div>
-      <p class="research-caption">Tests the move against the aggressor after at least two observed refills at the same best price within 3s. Controls are earlier hits at the same venue and side with similar spread, distance, volatility, depth and print size. The baseline follows best-quote size imbalance.</p>
-      <p class="research-caption">Simulation walks visible depth on both sides for a ${number.format(EXECUTION.notional)} quote-unit order, with ${EXECUTION.latencyMs}ms entry delay, ${EXECUTION.feeBps} bps fee and ${EXECUTION.slippageBps} bp slippage per side. Quotes and outcomes must be observed live. Confirmation uses purged six-hour blocks and Holm correction across all nine tests.</p>
+      <p class="research-caption">Tests the markout after at least two observed refills at the same best price within 3s. Controls are earlier hits at the same venue and side with similar spread, distance, volatility, depth and print size. The baseline follows best-quote size imbalance.</p>
+      <p class="research-caption">Markout is the move in the mid price, in bps, after 1, 5 and 30 seconds, counted as positive when the price moves against the side that hit the book. Only quotes and outcomes observed live count. Confirmation uses purged six-hour blocks and Holm correction across all nine tests.</p>
     </div>`;
 
   const flow = flowPanel.querySelector<HTMLElement>('[data-flow]')!;
@@ -136,6 +141,8 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
   const replayNote = replayPanel.querySelector<HTMLElement>('[data-replay-note]')!;
   const replayOutput = replayPanel.querySelector<HTMLElement>('[data-replay]')!;
   const evaluate = studyPanel.querySelector<HTMLButtonElement>('[data-evaluate]')!;
+  const recordButtons = [replayPanel, studyPanel].map(p => p.querySelector<HTMLButtonElement>('[data-record]')!);
+  const retention = [replayPanel, studyPanel].map(p => p.querySelector<HTMLElement>('[data-retention]')!);
   const exportStudy = studyPanel.querySelector<HTMLButtonElement>('[data-study-export]')!;
   const studyNote = studyPanel.querySelector<HTMLElement>('[data-study-note]')!;
   const evidence = studyPanel.querySelector<HTMLElement>('[data-evidence]')!;
@@ -148,10 +155,23 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
   let timer: ReturnType<typeof setInterval> | undefined;
   const inactive = demo ? 'Local capture is disabled in demo mode.' : 'Waiting for the first local capture.';
 
+  function drawRecording() {
+    const h = latest?.capture;
+    const minutes = Math.floor((h?.retainedMs ?? 0) / 60_000);
+    const text = h?.recording ? `Recording keeps the last ${minutes} minutes on this device.`
+      : h && h.retainedMs > 0 ? `Recording is stopped. This device holds the last ${minutes} minutes.`
+      : 'Nothing is recorded until you press Record.';
+    for (const el of retention) el.textContent = text;
+    for (const button of recordButtons) {
+      button.textContent = h?.recording ? 'Stop' : 'Record';
+      button.disabled = demo || !h || h.state === 'unavailable';
+    }
+  }
+
   function drawFlow() {
     if (!latest) { health.textContent = inactive; return; }
     const h = latest.capture;
-    health.textContent = `${h.state} · ${number.format(h.events)} saved · ${h.gaps} feed boundaries · ${h.late} late · ${h.duplicates} repeated`;
+    health.textContent = `${h.recording ? 'recording' : h.state === 'ready' ? 'not recording' : h.state} · ${number.format(h.events)} saved · ${h.gaps} feed boundaries · ${h.late} late · ${h.duplicates} repeated`;
     const names = new Map(VENUES.map(v => [v.id, v.label]));
     const fmtDepth = (added: number, removed: number) => '+' + money(added) + ' / −' + money(removed);
     refreshTable(flow, table(['Venue', 'Taker buy', 'Taker sell', 'Delta', 'Session CVD', 'Bid size + / −',
@@ -235,7 +255,7 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
       cursor.max = String(events.at(-1)!.at);
       cursor.min = String(Math.min(Math.max(start, events[0]!.at), Number(cursor.max)));
       cursor.value = cursor.min;
-      replayNote.textContent = `${number.format(events.length)} recorded updates${limited ? ' · window limited to 16 MiB' : ''}. Local storage keeps up to 192 MiB or 48h of raw capture.`;
+      replayNote.textContent = `${number.format(events.length)} recorded updates${limited ? ' · window limited to 16 MiB' : ''}. `;
       cursor.disabled = play.disabled = step.disabled = exportEvents.disabled = false;
       drawReplay();
     } catch {
@@ -257,7 +277,7 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
     exportBook.disabled = !live;
     replayOutput.replaceChildren(status, ...(live ? [
       table(['Bid price', 'Size (base)'], depth('bid')), table(['Ask price', 'Size (base)'], depth('ask')),
-    ] : []), table(['Recent prints', 'Side', 'Price', 'Notional'], prints.slice().reverse()
+    ] : []), table(['Recent prints', 'Side', 'Price', 'Size (USD)'], prints.slice().reverse()
       .map(p => [time(p.t), p.side, number.format(p.px), money(p.usd)])));
   }
 
@@ -272,8 +292,8 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
       samples = observations;
       const result = evaluateReplenishment(samples);
       studyNote.textContent = `${result.hits} completed hits · ${result.replenished} replenishing · ${result.discovery} discovery pairs · ${result.holdout} held-out pairs across ${result.holdoutBlocks} blocks`;
-      evidence.replaceChildren(table(['Horizon', 'Mid markout (bps)', 'Net markout (bps)', 'Matched control (bps)',
-        'Imbalance baseline (bps)', 'Status'], result.results.map(r => [r.seconds + 's', bps(r.mid), bps(r.net), bps(r.control), bps(r.baseline), r.status])));
+      evidence.replaceChildren(table(['Horizon', 'Markout (bps)', 'Matched control (bps)',
+        'Imbalance baseline (bps)', 'Status'], result.results.map(r => [r.seconds + 's', bps(r.markoutBps), bps(r.control), bps(r.baseline), r.status])));
       exportStudy.disabled = !samples.length;
     } catch {
       if (request === generation) studyNote.textContent = 'Local observations are unavailable.';
@@ -317,10 +337,15 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
     if (state?.live) download(JSON.stringify({ at, coin, venue, clock: state.clock, book: state.book.snapshot() }),
       `book-${coin}-${venue}-${at}.json`, 'application/json');
   });
+  for (const button of recordButtons) {
+    button.addEventListener('click', () => setRecording(button.textContent === 'Record'));
+  }
   evaluate.addEventListener('click', () => void assess());
   exportStudy.addEventListener('click', () => {
-    if (samples.length) download(JSON.stringify({ coin, execution: EXECUTION, samples }), `replenishment-${coin}.json`, 'application/json');
+    if (samples.length) download(JSON.stringify({ coin, samples }), `replenishment-${coin}.json`, 'application/json');
   });
+
+  drawRecording();
 
   return {
     setCoin(next: Coin) {
@@ -335,6 +360,7 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
       clearReplay();
       for (const element of [flow, derivatives, footprint, evidence]) element.replaceChildren();
       health.textContent = replayNote.textContent = studyNote.textContent = inactive;
+      drawRecording();
       exportStudy.disabled = true;
       refresh.disabled = evaluate.disabled = demo;
       if (!demo && replayPanel.getClientRects().length) void listCaptures();
@@ -348,6 +374,7 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
     },
     update(value: FlowMessage) {
       latest = value;
+      drawRecording();
       if (flowPanel.getClientRects().length) drawFlow();
     },
   };

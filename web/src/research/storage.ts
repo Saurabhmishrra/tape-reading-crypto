@@ -2,7 +2,13 @@ import type { Coin } from '../types';
 import type { StudySample } from './study';
 import type { CaptureChunk, CaptureEvent, CaptureHealth } from './types';
 
-const DB = 'tape-reader-capture-v1';
+const DB = 'trc-capture-v1';
+const CHECKPOINT_MS = 60_000;
+const ENVELOPE_BYTES = 256;
+const utf8 = new TextEncoder();
+
+/** UTF-8 length of a serialized payload, which is what the browser stores. */
+export const payloadBytes = (payload: string) => utf8.encode(payload).length;
 const MIB = 1024 * 1024;
 const DAY = 86_400_000;
 const LIMITS = { chunks: { bytes: 192 * MIB, age: 2 * DAY }, study: { bytes: 48 * MIB, age: 14 * DAY } };
@@ -76,7 +82,7 @@ async function write(chunk: CaptureChunk) {
   const { coin, session, number, start, end } = chunk;
   const pack = (value: unknown): Segment => {
     const payload = JSON.stringify(value);
-    return { coin, session, number, start, end, bytes: payload.length * 2 + 256, payload };
+    return { coin, session, number, start, end, bytes: payloadBytes(payload) + ENVELOPE_BYTES, payload };
   };
   put(tx, 'chunks', pack(chunk.events), end);
   if (hasStudy) put(tx, 'study', pack(chunk.samples), end);
@@ -91,10 +97,19 @@ export class MarketRecorder {
   private inFlight: Promise<void> | null = null;
   private checkpointAt = -Infinity;
   private lastAt = -Infinity;
-  readonly health: CaptureHealth = { state: typeof indexedDB === 'undefined' ? 'unavailable' : 'recording',
-    events: 0, rejected: 0, duplicates: 0, late: 0, unlinked: 0, gaps: 0 };
+  readonly health: CaptureHealth = { state: typeof indexedDB === 'undefined' ? 'unavailable' : 'ready',
+    recording: false, retainedMs: 0, events: 0, rejected: 0, duplicates: 0, late: 0, unlinked: 0, gaps: 0 };
 
   constructor(private coin: Coin) {}
+
+  /** Capture is off until the user asks; turning it off keeps what was already queued. */
+  setRecording(on: boolean) {
+    if (on === this.health.recording) return;
+    if (on && this.health.state !== 'ready') return;
+    this.health.recording = on;
+    if (on) this.checkpointAt = -Infinity;
+    else this.flush();
+  }
 
   record(event: CaptureEvent) {
     if (event.kind === 'rejected') {
@@ -104,7 +119,7 @@ export class MarketRecorder {
       if (event.reason === 'unlinked') this.health.unlinked++;
     }
     if (event.kind === 'boundary') this.health.gaps++;
-    if (this.health.state !== 'recording') return;
+    if (!this.health.recording || this.health.state !== 'ready') return;
     if (this.queue.length >= 30_000) {
       this.health.state = 'overflow';
       return;
@@ -116,13 +131,13 @@ export class MarketRecorder {
   }
 
   checkpoint(now: number, books: () => Extract<CaptureEvent, { kind: 'checkpoint' }>['books']) {
-    if (this.health.state !== 'recording' || now - this.checkpointAt < 20_000) return;
+    if (!this.health.recording || this.health.state !== 'ready' || now - this.checkpointAt < CHECKPOINT_MS) return;
     this.checkpointAt = now;
     this.record({ at: now, kind: 'checkpoint', books: books() });
   }
 
   sample(sample: StudySample) {
-    if (this.health.state === 'recording') this.samples.push(sample);
+    if (this.health.recording && this.health.state === 'ready') this.samples.push(sample);
   }
 
   flush() {
@@ -130,9 +145,13 @@ export class MarketRecorder {
     const events = this.queue.splice(0), samples = this.samples.splice(0);
     const start = events[0]!.at, end = events.at(-1)!.at;
     this.inFlight = write({ coin: this.coin, session: this.session, number: this.number++, start, end, events, samples })
-      .then(() => { this.health.events += events.length; })
+      .then(async () => {
+        this.health.events += events.length;
+        this.health.retainedMs = await retainedSpan(this.coin);
+      })
       .catch(() => {
         this.health.state = 'storage error';
+        this.health.recording = false;
         this.queue = [];
         this.samples = [];
       }).finally(() => {
@@ -146,6 +165,19 @@ export class MarketRecorder {
     this.flush();
     await this.inFlight;
   }
+}
+
+/** Newest minus oldest stored event for one coin. */
+async function retainedSpan(coin: Coin) {
+  const store = (await database()).transaction('chunks').objectStore('chunks');
+  const range = IDBKeyRange.bound([coin, 0], [coin, Infinity]);
+  const edge = (direction: IDBCursorDirection) => new Promise<Segment | null>((resolve, reject) => {
+    const query = store.index('coin').openCursor(range, direction);
+    query.onerror = () => reject(query.error);
+    query.onsuccess = () => resolve(query.result ? query.result.value as Segment : null);
+  });
+  const [oldest, newest] = await Promise.all([edge('next'), edge('prev')]);
+  return oldest && newest ? Math.max(0, newest.end - oldest.start) : 0;
 }
 
 async function readSegments(name: Store, key: 'coin' | 'sessionTime', range: IDBKeyRange,

@@ -1,5 +1,5 @@
 import { VenueBook } from '../book/venueBook';
-import { bookIsLive, type BookClock } from './freshness';
+import { bookIsLive, type BookClock } from '../engine/freshness';
 import type { Trade, VenueId } from '../types';
 import type { CaptureEvent } from './types';
 

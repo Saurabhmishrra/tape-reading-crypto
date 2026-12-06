@@ -1,13 +1,19 @@
 import 'fake-indexeddb/auto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { VenueBook } from '../src/book/venueBook';
 import type { BookMsg, Order } from '../src/feeds/types';
 import { holm, signP } from '../src/grade/confirmation';
-import { bookClock, bookIsLive, TradeGate } from '../src/research/freshness';
+import { bookClock, bookIsLive, TradeGate } from '../src/engine/freshness';
 import { CaptureReplay } from '../src/research/replay';
-import { MarketRecorder, captureSessions, readCapture } from '../src/research/storage';
+import { MarketRecorder, captureSessions, payloadBytes, readCapture } from '../src/research/storage';
+import * as studyModule from '../src/research/study';
 import { evaluateReplenishment, ReplenishmentStudy, type StudySample } from '../src/research/study';
+import type { Absorb } from '../src/research/types';
 import type { Trade } from '../src/types';
+
+// The worker module reads `self` on import; Market is exported so it can be driven without sockets.
+vi.stubGlobal('self', globalThis);
+const { Market } = await import('../src/worker/engine.worker');
 
 const now = Date.UTC(2026, 11, 6, 12);
 const trade: Trade = { t: now, id: '10', coin: 'BTC', venue: 'binance_spot', px: 100, side: 'sell', usd: 100 };
@@ -30,6 +36,7 @@ describe('research feed integrity', () => {
 
   it('records a burst independently and replays depth, tail expiry, and disconnects in receipt order', async () => {
     const recorder = new MarketRecorder('ETH');
+    recorder.setRecording(true);
     const original = new VenueBook('okx_perp');
     original.apply(book);
     const supplement = { ...book, bids: [[90, 6]] as Order[], asks: [[111, 7]] as Order[] };
@@ -44,6 +51,7 @@ describe('research feed integrity', () => {
     const { events } = await readCapture(session!.session, now, now + 8000);
     expect(events.filter(event => event.kind === 'trade')).toHaveLength(5000);
     expect(recorder.health.events).toBe(5003);
+    expect(recorder.health.retainedMs).toBe(7000); // newest (now + 7000) minus oldest (the checkpoint at now)
     const replay = new CaptureReplay(events);
     replay.seek(now + 4000);
     expect(replay.view('okx_perp', now + 4000).book.levels('bid')).toEqual([[100, 3], [90, 6]]);
@@ -57,22 +65,42 @@ describe('research feed integrity', () => {
 });
 
 describe('replenishment research', () => {
-  it('uses two observed refills and prices the delayed entry and exits through visible depth and costs', () => {
-    const complete: StudySample[] = [];
-    const study = new ReplenishmentStudy(sample => complete.push(sample));
-    const venue = trade.venue;
-    const quote = (dt: number, top: number) => study.book(venue, now + dt, now + dt, [[[100, top], [99, 20]], [[101, 20]]]);
+  it('reports mid markout at 1, 5 and 30 s, signed against the aggressor, with no execution model', () => {
+    expect('EXECUTION' in studyModule).toBe(false);
+    const run = (side: Trade['side'], px: number) => {
+      const done: StudySample[] = [];
+      const study = new ReplenishmentStudy(sample => done.push(sample));
+      const quote = (dt: number, bid: number, ask: number) =>
+        study.book(trade.venue, now + dt, now + dt, [[[bid, 11]], [[ask, 10]]]);
+      quote(0, 100, 101); // mid 100.5 when the aggressor hits
+      study.trade({ ...trade, id: side, side, px, t: now + 1 }, now + 1);
+      quote(1001, 101, 102); // mid 101.5
+      quote(5001, 99, 100); // mid 99.5
+      quote(30_001, 100, 101); // mid 100.5
+      return done;
+    };
+    const raw = [(101.5 - 100.5) / 100.5, (99.5 - 100.5) / 100.5, 0].map(x => x * 1e4);
+    const [sold] = run('sell', 100); // a bid was hit: price up means against the aggressor, so positive
+    const [bought] = run('buy', 101); // an ask was lifted: price up means with the aggressor, so negative
+    sold!.markout.forEach((v, i) => expect(v).toBeCloseTo(raw[i]!, 9));
+    bought!.markout.forEach((v, i) => expect(v).toBeCloseTo(-raw[i]!, 9));
+    // Bid size exceeds ask size, so the imbalance baseline leans up, so it carries the raw sign on both sides.
+    bought!.baseline.forEach((v, i) => expect(v).toBeCloseTo(raw[i]!, 9));
+    expect(sold!.end).toBe(now + 30_001);
+  });
+
+  it('emits one absorb once two refills follow taker hits at the best bid', () => {
+    const absorbs: Absorb[] = [];
+    const study = new ReplenishmentStudy(() => {}, items => absorbs.push(...items));
+    const quote = (dt: number, top: number) => study.book(trade.venue, now + dt, now + dt, [[[100, top], [99, 20]], [[101, 20]]]);
     const hit = (dt: number) => study.trade({ ...trade, id: String(dt), t: now + dt }, now + dt);
-    quote(0, 10); hit(1); quote(251, 10); // Initial control enters.
-    quote(1251, 10); quote(5251, 10);
+    quote(0, 10); quote(5500, 10);
     hit(6000); quote(6010, 13);
+    expect(absorbs).toHaveLength(0);
     hit(6020); quote(6030, 17);
-    hit(6040); quote(6300, 17);
-    quote(7300, 17); quote(11300, 17); quote(30251, 17); quote(36300, 17);
-    const replenished = complete.find(sample => sample.replenished);
-    expect(replenished).toMatchObject({ replenished: true, refillCount: 2, refillUsd: 700, end: now + 36300 });
-    expect(replenished!.net[0]).toBeCloseTo(10_000 * (100 / 101 - 1) - 12);
-    expect(replenished!.mid).toEqual([0, 0, 0]);
+    expect(absorbs).toEqual([{ t: now + 6030, venue: trade.venue, side: 'bid', px: 100, refills: 2, takerUsd: 200 }]);
+    hit(6040); quote(6050, 21);
+    expect(absorbs).toHaveLength(1);
   });
 
   it('requires separated chronological evidence and adjusts the full set of hypotheses', () => {
@@ -80,7 +108,7 @@ describe('replenishment research', () => {
       venue: 'okx_perp', at, exchange: at, end: at + 30_500, side: 'sell', replenished,
       refillCount: replenished ? 2 : 0, refillUsd: replenished ? 1200 : 0, flowUsd: -1000,
       ofiUsd: 1000, distanceBps: -.5, spreadBps: 1, volatilityBps: 2, depthUsd: 100_000, printUsd: 2000,
-      imbalance: 0, net: replenished ? [3, 4, 5] : [-1, -1, -1], baseline: [0, 0, 0], mid: [15, 16, 17],
+      imbalance: 0, markout: replenished ? [3, 4, 5] : [-1, -1, -1], baseline: [0, 0, 0],
     });
     const samples = Array.from({ length: 36 }, (_, i) => i * 21_600_000).flatMap(start =>
       [1000, 301_000, 601_000].flatMap(offset => [sample(start + offset, false), sample(start + offset + 40_000, true)]));
@@ -89,5 +117,90 @@ describe('replenishment research', () => {
     expect(holm([.03, .02, .01])).toEqual(new Set([2, 1, 0]));
     expect(holm([.03, .02, .019]).size).toBe(0);
     expect(signP(Array(10).fill(5), 1)).toBeCloseTo(1 / 1024);
+  });
+});
+
+describe('recording on request', () => {
+  const sessionsFor = async () => (await captureSessions('BTC'));
+  const feedTrade = (id: string) => ({ kind: 'trade' as const, coin: 'BTC' as const, venue: 'binance_spot' as const,
+    t: Date.now(), px: 100, usd: 100, side: 'buy' as const, id });
+  const internals = (m: InstanceType<typeof Market>) => m as unknown as {
+    events(items: unknown[]): boolean;
+    recorder: MarketRecorder;
+  };
+
+  it('makes no IndexedDB writes until record is on, and none after it goes off', async () => {
+    const market = new Market('BTC');
+    const m = internals(market);
+    expect(m.recorder.health.recording).toBe(false);
+    m.events([feedTrade('1')]);
+    m.recorder.flush();
+    await m.recorder.close();
+    expect(await sessionsFor()).toEqual([]);
+
+    market.setRecording(true);
+    m.events([feedTrade('2')]);
+    market.setRecording(false);
+    m.events([feedTrade('3')]);
+    m.recorder.flush();
+    await m.recorder.close();
+    const [session] = await sessionsFor();
+    const { events } = await readCapture(session!.session, 0, Date.now() + 5000);
+    expect(events.filter(e => e.kind === 'trade').map(e => (e as { trade: Trade }).trade.id)).toEqual(['2']);
+    expect(m.recorder.health.recording).toBe(false);
+  });
+
+  it('counts UTF-8 bytes, not characters times two', () => {
+    expect(payloadBytes('é')).toBe(2);
+    expect(payloadBytes('abc')).toBe(3);
+    expect(payloadBytes('€')).toBe(3);
+  });
+
+  it('takes full-book checkpoints every 60 seconds', () => {
+    const recorder = new MarketRecorder('ETH');
+    recorder.setRecording(true);
+    const books = vi.fn(() => []);
+    recorder.checkpoint(now, books);
+    recorder.checkpoint(now + 20_000, books);
+    recorder.checkpoint(now + 59_999, books);
+    expect(books).toHaveBeenCalledTimes(1);
+    recorder.checkpoint(now + 60_000, books);
+    expect(books).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the database under the trc-capture-v1 name', async () => {
+    const names = (await indexedDB.databases()).map(d => d.name);
+    expect(names).toContain('trc-capture-v1');
+    expect(names).not.toContain('tape-reader-capture-v1');
+  });
+
+  it('stops recording after ten minutes hidden and does not resume on its own', () => {
+    let t = 1_000_000;
+    const market = new Market('BTC', () => t);
+    const minutes = (n: number) => n * 60_000;
+    market.setRecording(true);
+    market.visibility(true);
+    t += minutes(9);
+    market.sweep();
+    expect(market.recording).toBe(true);
+    t += minutes(1);
+    market.sweep();
+    expect(market.recording).toBe(false);
+    market.visibility(false);
+    market.sweep();
+    expect(market.recording).toBe(false);
+
+    market.setRecording(true);
+    market.visibility(true);
+    t += minutes(5);
+    market.visibility(false); // coming back resets the hidden timer
+    t += minutes(1);
+    market.visibility(true);
+    t += minutes(9);
+    market.sweep();
+    expect(market.recording).toBe(true);
+    t += minutes(1);
+    market.sweep();
+    expect(market.recording).toBe(false);
   });
 });

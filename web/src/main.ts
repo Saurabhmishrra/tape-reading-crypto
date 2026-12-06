@@ -35,7 +35,8 @@ const drawer = mountDrawer();
 const market = mountMarket();
 const lab = mountLab(drawer.panel('lab'), setCoin);
 const venues = mountVenues(drawer.panel('venues'));
-const research = mountResearch(drawer.panel('flow'), drawer.panel('replay'), drawer.panel('study'), demoMode);
+const research = mountResearch(drawer.panel('flow'), drawer.panel('replay'), drawer.panel('study'), demoMode,
+  on => worker?.postMessage({ kind: 'record', on } satisfies WorkerIn));
 drawer.el.addEventListener('research:change', event => research.show((event as CustomEvent<string>).detail));
 const stage = document.createElement('main');
 stage.className = 'stage';
@@ -58,7 +59,10 @@ canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simula
 const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');
 const chart = mountChartControls(stage, map, demoMode);
 canvas.addEventListener('map:zoom', chart.clearRangeSelection);
-document.addEventListener('visibilitychange', () => map.setPaused(document.visibilityState === 'hidden'));
+document.addEventListener('visibilitychange', () => {
+  map.setPaused(document.visibilityState === 'hidden');
+  worker?.postMessage({ kind: 'visibility', hidden: document.visibilityState === 'hidden' } satisfies WorkerIn);
+});
 
 let reference: Scorecard | null = null;
 let remote: RemoteData | undefined;
@@ -196,6 +200,7 @@ async function startDemo(active: Coin, request: number) {
 
 function wireWorker() {
   worker = new Worker(new URL('./worker/engine.worker.ts', import.meta.url), { type: 'module' });
+  if (document.visibilityState === 'hidden') worker.postMessage({ kind: 'visibility', hidden: true } satisfies WorkerIn);
   worker.onmessage = ({ data }: MessageEvent<WorkerOut>) => {
     if (data.coin !== coin) return;
     switch (data.kind) {
@@ -212,6 +217,7 @@ function wireWorker() {
       case 'prints': map.addPrints(data.items); market.addLargeTrades(data.items); break;
       case 'tape': market.addTrades(data.items); break;
       case 'liqs': map.addLiqs(data.items); break;
+      case 'absorb': break; // The tape's absorption notes consume these in a later task.
       case 'depth': market.setDepth(data.quotes); break;
       case 'status':
         const ready = data.venues.filter(v => v.state === 'up').length;
