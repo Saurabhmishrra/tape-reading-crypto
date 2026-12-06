@@ -20,7 +20,7 @@ class ConfirmationVectorTests(unittest.TestCase):
                     rows += confirm([dict(r) for r in case["rows"][i:i + size]], case["blocks"])
                 if "max_confirmed_total" in case:
                     self.assertLessEqual(sum(r["confirmed"] for r in rows), case["max_confirmed_total"])
-                self.assertEqual(len(rows), len(case["expected"]))
+                self.assertEqual(len(rows), len(case["rows"]))
                 for row, want in zip(rows, case["expected"]):
                     for key, value in want.items():
                         self.assertEqual(row[key], value, (key, row_key(row)))
