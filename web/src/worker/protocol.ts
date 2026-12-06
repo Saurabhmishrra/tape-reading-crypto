@@ -16,7 +16,7 @@ export type WorkerOut = { coin: Coin } & (
   | { kind: 'candles'; candles: Candle[] }
   | { kind: 'prints' | 'tape'; items: Trade[] }
   | { kind: 'liqs'; items: Liq[] }
-  | { kind: 'status'; venues: FeedStatus[] }
+  | { kind: 'status'; venues: FeedStatus[]; reference: VenueId | null }
   | { kind: 'depth'; quotes: DepthQuote[] }
   | { kind: 'flow'; rows: FlowRow[]; basisVenue: VenueId | null; context: DerivativeContext[]; capture: CaptureHealth; venues: FeedStatus[] }
   | { kind: 'quality'; rows: VenueQuality[] }

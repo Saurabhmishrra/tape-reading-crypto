@@ -5,7 +5,8 @@ import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
 import './ui/styles.css';
 import { STALE_AFTER_MIN, VENUES } from './config';
-import { DATA_POLL_MS, gradeUpdatedAt, loadRemote, type RemoteData } from './data/remote';
+import { REFERENCE_ORDER } from './engine/reference';
+import { DATA_POLL_MS, gradeUpdatedAt, loadRemote, offlineLabel, type RemoteData } from './data/remote';
 import { fetchKlines } from './engine/candles';
 import { gradeFor } from './grade/gradeFor';
 import { hourOfWeekProfile, sessionLabel, utcHourOfWeek } from './session/clock';
@@ -57,6 +58,7 @@ canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simula
 const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');
 const chart = mountChartControls(stage, map, demoMode);
 canvas.addEventListener('map:zoom', chart.clearRangeSelection);
+document.addEventListener('visibilitychange', () => map.setPaused(document.visibilityState === 'hidden'));
 
 let reference: Scorecard | null = null;
 let remote: RemoteData | undefined;
@@ -74,7 +76,7 @@ function tick() {
   const now = Date.now(), ratio = profile?.[utcHourOfWeek(now)];
   top.setClock(ratio != null ? `${fmtIst(now)} · ${sessionLabel(ratio)} · ${ratio.toFixed(2)}×` : fmtIst(now));
   if (demoMode) top.setAge('demo data', 'offline');
-  else if (!remote || remote.state === 'offline') top.setAge('grader offline', 'offline');
+  else if (!remote || remote.state === 'offline') top.setAge(offlineLabel(remote ? gradeUpdatedAt(remote) : null, now), 'offline');
   else {
     const updatedAt = gradeUpdatedAt(remote);
     if (updatedAt === null) return;
@@ -202,7 +204,7 @@ function wireWorker() {
       case 'tick':
         lastPx = data.px;
         const label = VENUES.find(v => v.id === data.venue)?.label ?? data.venue;
-        chart.setQuote(coin, data.px, data.venue === 'binance_perp' ? `${label} · 1m` : label);
+        chart.setQuote(coin, data.px, REFERENCE_ORDER.includes(data.venue) ? `${label} · 1m` : label);
         map.setPrice(data.px);
         gradeLevels();
         break;

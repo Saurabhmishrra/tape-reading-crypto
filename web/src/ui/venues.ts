@@ -4,6 +4,7 @@ import type { VenueId } from '../types';
 import { fmtUsd } from '../util/format';
 
 const names = new Map(VENUES.map(({ id, label }) => [id, label]));
+const quotes = new Map(VENUES.map(({ id, quote }) => [id, quote]));
 const metrics = ['b10', 'a10', 'b50', 'a50', 'b100', 'a100'] as const;
 const headings = ['Venue', 'Spread', 'Bid 10', 'Ask 10', 'Bid 50', 'Ask 50', 'Bid 100', 'Ask 100',
   '$1M buy', '$1M sell', 'Volume', '50 bps depth'];
@@ -51,7 +52,16 @@ export function mountVenues(panel: HTMLElement) {
       body.replaceChildren();
       for (const q of rows) {
         const row = body.insertRow();
-        row.insertCell().textContent = names.get(q.venue) ?? q.venue;
+        const name = row.insertCell();
+        const quote = quotes.get(q.venue);
+        name.append(names.get(q.venue) ?? q.venue);
+        if (quote) {
+          const tag = document.createElement('span');
+          tag.className = 'venue-quote';
+          tag.textContent = quote;
+          tag.title = `Quoted in ${quote}, drawn at its own prices`;
+          name.append(' ', tag);
+        }
         row.insertCell().textContent = bps(q.spreadBps);
         for (const key of metrics) {
           const cell = row.insertCell();

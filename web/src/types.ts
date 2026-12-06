@@ -1,6 +1,9 @@
 export type Coin = 'BTC' | 'ETH';
 export type VenueId =
-  | 'binance_perp' | 'binance_spot' | 'bybit_perp' | 'okx_perp' | 'coinbase_spot' | 'hyperliquid_perp';
+  | 'binance_perp' | 'binance_spot' | 'bybit_perp' | 'bybit_spot' | 'okx_perp' | 'okx_spot' | 'bitget_perp'
+  | 'deribit_perp' | 'hyperliquid_perp' | 'coinbase_spot' | 'kraken_spot' | 'bitfinex_spot';
+export type VenueKind = 'perp' | 'spot';
+export type VenueQuote = 'USDT' | 'USD' | 'USDC';
 export type LevelType =
   | 'liq_cluster' | 'stop_cluster' | 'forced_flow' | 'tp_cluster' | 'stop_pool' | 'pivot' | 'round' | 'wall';
 export type Scope = 'everyone' | 'pnl' | null;

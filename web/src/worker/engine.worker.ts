@@ -9,7 +9,9 @@ import { ReconnectingSocket } from '../feeds/socket';
 import { decode, type BookMsg, type FeedEvent, type Order } from '../feeds/types';
 import { VenueBook } from '../book/venueBook';
 import { aggregate } from '../book/grid';
-import { CandleBuilder, fetchKlines } from '../engine/candles';
+import { CandleBuilder, fetchVenueKlines } from '../engine/candles';
+import { SnapshotBackoff } from '../engine/backoff';
+import { CandleThrottle, pickReference } from '../engine/reference';
 import { ColumnScheduler } from '../engine/columns';
 import { fromVolume, HourlyVolume } from '../quality/metrics';
 import { WallRegistry } from '../walls/wallRegistry';
@@ -57,7 +59,10 @@ class Market {
   private timers: ReturnType<typeof setInterval>[] = [];
   private closed = false;
   private time = new ColumnScheduler();
-  private history = new CandleBuilder();
+  private histories = new Map<VenueId, CandleBuilder>();
+  private klines = new Map<VenueId, { at: number; state: 'loading' | 'done' | 'failed' }>();
+  private reference: VenueId | null = null;
+  private candlePosts = new CandleThrottle();
   private volumes = new HourlyVolume();
   private wallRegistry: WallRegistry;
   private episodes: PrintEpisodes;
@@ -109,12 +114,15 @@ class Market {
       return coinbase.parse(raw, { coin });
     });
 
+    const coinbaseBackoff = new SnapshotBackoff();
     const readCoinbase = () => {
       if (this.books.get('coinbase_spot')!.ready && !useRest) return;
+      if (coinbaseBackoff.next(Date.now()) > 0) return;
       void coinbase.fetchSnapshot(coin).then(book => {
+        coinbaseBackoff.ok(Date.now());
         if (this.closed || this.books.get('coinbase_spot')!.ready && !useRest) return;
         this.events([book]);
-      }).catch(() => {});
+      }).catch(() => coinbaseBackoff.fail(Date.now()));
     };
     this.every(readCoinbase, 10_000);
     void okx.multiplier(coin).then(scale => {
@@ -136,11 +144,6 @@ class Market {
     const readDerivatives = () => void derivativeSnapshots(coin, context => this.context(context));
     readDerivatives();
     this.every(readDerivatives, 60_000);
-    void fetchKlines(coin, '1m', 1500).then(candles => {
-      if (this.closed) return;
-      this.history.seed(candles);
-      this.candleDirty = true;
-    }).catch(() => {});
 
     if (typeof indexedDB !== 'undefined') {
       this.store = new DeviceStorage();
@@ -193,13 +196,16 @@ class Market {
       },
     }));
     const book = this.books.get(venue)!;
-    let buffer: BookMsg[] = [], revision = 0, readyAt = 0, connected = false, fetching = false;
+    let buffer: BookMsg[] = [], revision = 0, connected = false, fetching = false;
+    const backoff = new SnapshotBackoff();
+    const allowed = () => backoff.next(Date.now()) === 0;
     const sync = () => {
-      if (fetching || !connected || this.closed) return;
+      if (fetching || !connected || this.closed || !allowed()) return;
       fetching = true;
       const generation = revision;
       const settled = () => { if (revision === generation) fetching = false; };
       void binance.fetchSnapshot(coin, venue).then(snapshot => {
+        backoff.ok(Date.now());
         if (this.closed || generation !== revision) return;
         this.events([snapshot]);
         const pending = buffer;
@@ -208,10 +214,7 @@ class Market {
           if (book.needsSnapshot) break;
           this.events([msg]);
         }
-        readyAt = Date.now() + 1000;
-      }).catch(() => {
-        if (generation === revision) readyAt = Date.now() + 3000;
-      }).finally(settled);
+      }).catch(() => backoff.fail(Date.now())).finally(settled);
     };
     this.sockets.push(new ReconnectingSocket(endpoint.book, {
       maxAgeMs: MAX_AGE,
@@ -222,7 +225,6 @@ class Market {
           connected = false;
           fetching = false;
           revision++;
-          readyAt = 0;
           buffer = [];
           if (wasConnected) this.clear(venue, 'reconnect');
         }
@@ -236,18 +238,18 @@ class Market {
               buffer = [];
             }
             buffer.push(event);
-            if (Date.now() >= readyAt) sync();
+            sync();
           } else {
             this.events([event]);
             if (book.needsSnapshot) {
               buffer.push(event);
-              if (Date.now() >= readyAt) sync();
+              sync();
             }
           }
         }
       },
     }));
-    this.every(() => { if (book.needsSnapshot && Date.now() >= readyAt) sync(); }, 1000);
+    this.every(() => { if (book.needsSnapshot) sync(); }, 1000);
   }
 
   private openOther(venue: VenueId, url: string, onOpen: (ws: WebSocket) => void,
@@ -402,10 +404,10 @@ class Market {
       this.prints.push(event);
       if (this.prints.length > 1000) this.prints.shift();
     }
-    if (event.venue !== 'binance_perp') return;
+    if (event.venue !== this.reference) return;
     if (Date.now() - event.t > 10_000) return;
     if (!this.latest || event.t >= this.latest.t) this.latest = event;
-    this.history.onTick(event.t, event.px, event.usd);
+    this.builder(event.venue).onTick(event.t, event.px, event.usd);
     this.candleDirty = true;
     this.record(this.episodes.onPrice(event.px, event.t, this.wallRegistry.walls()));
     this.writes.push(...this.episodes.takeOpened());
@@ -416,11 +418,36 @@ class Market {
     if (this.tape.length) this.send({ kind: 'tape', coin, items: this.tape.splice(0) });
     if (this.prints.length) this.send({ kind: 'prints', coin, items: this.prints.splice(0) });
     if (this.liqs.length) this.send({ kind: 'liqs', coin, items: this.liqs.splice(0) });
-    if (this.candleDirty) {
-      this.send({ kind: 'candles', coin, candles: this.history.candles().slice(-300) });
+    if (this.candleDirty && this.reference && this.candlePosts.due(Date.now())) {
+      this.send({ kind: 'candles', coin, candles: this.builder(this.reference).candles().slice(-300) });
       this.candleDirty = false;
     }
     this.persist();
+  }
+
+  private builder(venue: VenueId) {
+    let b = this.histories.get(venue);
+    if (!b) this.histories.set(venue, b = new CandleBuilder());
+    return b;
+  }
+
+  /** Switches the reference venue: its candles, prints and wall episodes follow; the old venue's stop. */
+  private setReference(next: VenueId | null, now: number) {
+    if (next !== this.reference) {
+      this.reference = next;
+      this.latest = null;
+      this.candleDirty = true;
+    }
+    if (!next) return;
+    const k = this.klines.get(next);
+    if (k && (k.state !== 'failed' || now - k.at < 30_000)) return;
+    this.klines.set(next, { at: now, state: 'loading' });
+    void fetchVenueKlines(next, this.coin, '1m', 1500).then(candles => {
+      if (this.closed) return;
+      this.builder(next).seed(candles);
+      this.klines.set(next, { at: Date.now(), state: 'done' });
+      this.candleDirty = true;
+    }).catch(() => { this.klines.set(next, { at: Date.now(), state: 'failed' }); });
   }
 
   private column() {
@@ -446,8 +473,9 @@ class Market {
     this.updateSupplement(now);
     this.checkpoint(now);
     const active = venues.filter(v => v.state === 'up').map(v => this.books.get(v.id)!);
+    this.setReference(pickReference(new Set(active.map(b => b.venue))), now);
     const reference = this.latest && recent(this.latest.t, now, BOOK_MAX_AGE) ? this.latest : null;
-    const first = active.find(b => b.venue === 'binance_perp') ?? active[0];
+    const first = active.find(b => b.venue === this.reference) ?? active[0];
     const px = reference?.px ?? first?.mid();
     if (px) {
       this.send({ kind: 'tick', coin, t, px, venue: reference?.venue ?? first!.venue });
@@ -456,7 +484,7 @@ class Market {
         if (!this.closed) worker.postMessage({ kind: 'column', coin, col }, [col.bids.buffer as ArrayBuffer, col.asks.buffer as ArrayBuffer]);
       }
     }
-    this.send({ kind: 'status', coin, venues });
+    this.send({ kind: 'status', coin, venues, reference: this.reference });
     this.send({ kind: 'flow', coin, rows: this.flow.rows(now, first?.mid() ?? null), basisVenue: first?.venue ?? null,
       context: [...this.contexts.values()].filter(c => recent(c.at, now, 180_000) && (c.exchange === null || recent(c.exchange, now, 180_000))),
       capture: this.recorder.health, venues });

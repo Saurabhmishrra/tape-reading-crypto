@@ -4,8 +4,8 @@ import type { DepthQuote } from '../worker/protocol';
 import { fmtUsd } from '../util/format';
 import { fullPrice } from './ladder';
 
-const labelFor = Object.fromEntries(VENUES.map(v => [v.id, v.label])) as Record<VenueId, string>;
-const short: Record<VenueId, string> = { binance_perp: 'BN perp', binance_spot: 'BN spot',
+const labelFor = Object.fromEntries(VENUES.map(v => [v.id, v.label])) as Partial<Record<VenueId, string>>;
+const short: Partial<Record<VenueId, string>> = { binance_perp: 'BN perp', binance_spot: 'BN spot',
   bybit_perp: 'Bybit', okx_perp: 'OKX', coinbase_spot: 'CB', hyperliquid_perp: 'HL' };
 const tapeTime = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
@@ -114,7 +114,7 @@ export function mountMarket() {
       const row = document.createElement('div');
       row.className = `tape-print num taker-${trade.side}`;
       row.setAttribute('aria-label', `${trade.side === 'buy' ? 'Buy' : 'Sell'} trade on ${labelFor[trade.venue]}`);
-      for (const value of [tapeTime.format(trade.t), short[trade.venue], fullPrice(trade.px), fmtUsd(trade.usd)]) {
+      for (const value of [tapeTime.format(trade.t), short[trade.venue] ?? trade.venue, fullPrice(trade.px), fmtUsd(trade.usd)]) {
         const cell = document.createElement('span');
         cell.textContent = value;
         row.append(cell);

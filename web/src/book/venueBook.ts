@@ -13,6 +13,8 @@ export interface BookState {
   linked: boolean;
   needsSnapshot: boolean;
   extension: BookMsg | null;
+  /** Outermost price the last snapshot covered on each side. */
+  coverage?: { bid: number | null; ask: number | null };
 }
 
 export class VenueBook {
@@ -22,6 +24,8 @@ export class VenueBook {
   private primary: Partial<Record<BookSide, Order[]>> = {};
   private extension: BookMsg | null = null;
   private lastSeq: number | undefined;
+  private covBid: number | null = null;
+  private covAsk: number | null = null;
   private linked = false;
   needsSnapshot = true;
   t = 0;
@@ -41,6 +45,9 @@ export class VenueBook {
       }
       this.bids.clear();
       this.asks.clear();
+      // Coverage is what the snapshot showed. Deltas can add far levels, but those do not widen it.
+      this.covBid = edge(m.bids, Math.min);
+      this.covAsk = edge(m.asks, Math.max);
       this.needsSnapshot = false;
       this.linked = !this.venue.startsWith('binance_');
     } else {
@@ -77,6 +84,8 @@ export class VenueBook {
     this.primary = {};
     this.extension = null;
     this.lastSeq = undefined;
+    this.covBid = null;
+    this.covAsk = null;
     this.needsSnapshot = true;
     this.linked = false;
     this.t = 0;
@@ -84,7 +93,8 @@ export class VenueBook {
 
   snapshot(): BookState {
     return { venue: this.venue, bids: [...this.bids], asks: [...this.asks], t: this.t,
-      lastSeq: this.lastSeq, linked: this.linked, needsSnapshot: this.needsSnapshot, extension: this.extension };
+      lastSeq: this.lastSeq, linked: this.linked, needsSnapshot: this.needsSnapshot, extension: this.extension,
+      coverage: { bid: this.covBid, ask: this.covAsk } };
   }
 
   restore(state: BookState) {
@@ -96,6 +106,9 @@ export class VenueBook {
     this.linked = state.linked;
     this.needsSnapshot = state.needsSnapshot;
     this.extension = state.extension;
+    // Older captures have no coverage: fall back to the outermost level restored.
+    this.covBid = state.coverage ? state.coverage.bid : edge(state.bids, Math.min);
+    this.covAsk = state.coverage ? state.coverage.ask : edge(state.asks, Math.max);
   }
 
   nativeLevels(side: BookSide) {
@@ -126,11 +139,16 @@ export class VenueBook {
     return bid === null || ask === null ? null : (bid + ask) / 2;
   }
 
+  /** Contiguous coverage in bps from the mid: the snapshot edge, or the supplement's edge where one extends it. */
   reach() {
     const mid = this.mid();
-    if (mid === null) return { bid: 0, ask: 0 };
-    return { bid: (mid - this.levels('bid').at(-1)![0]) / mid * 10_000,
-      ask: (this.levels('ask').at(-1)![0] - mid) / mid * 10_000 };
+    if (mid === null || this.covBid === null || this.covAsk === null) return { bid: 0, ask: 0 };
+    let bid = this.covBid, ask = this.covAsk;
+    if (this.extension) {
+      for (const [px, size] of this.extension.bids) if (size > 0 && px < bid) bid = px;
+      for (const [px, size] of this.extension.asks) if (size > 0 && px > ask) ask = px;
+    }
+    return { bid: Math.max(0, (mid - bid) / mid * 10_000), ask: Math.max(0, (ask - mid) / mid * 10_000) };
   }
 
   private assign(side: Map<number, number>, delta: Order[]) {
@@ -139,4 +157,9 @@ export class VenueBook {
       else side.set(px, size);
     }
   }
+}
+
+function edge(levels: Order[], pick: (...n: number[]) => number) {
+  const prices = levels.filter(([, size]) => size > 0).map(([px]) => px);
+  return prices.length ? prices.reduce((a, b) => pick(a, b)) : null;
 }

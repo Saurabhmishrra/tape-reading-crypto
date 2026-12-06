@@ -1,5 +1,5 @@
-import { DATA_BASE, STALE_AFTER_MIN } from '../config';
-import type { EpisodeRow, LevelsFile, Meta, Scorecard } from '../types';
+import { DATA_BASE, LEVEL_TYPES, STALE_AFTER_MIN } from '../config';
+import type { EpisodeRow, Level, LevelsFile, Meta, Scorecard } from '../types';
 
 export type RemoteData = {
   levels: LevelsFile | null;
@@ -18,6 +18,25 @@ export function gradeUpdatedAt({ levels, scorecard, meta }: Pick<RemoteData, 'le
   return oldest >= meta.run_started_ms ? meta.run_ended_ms : oldest;
 }
 
+/** Keeps only well-formed levels: finite price, lo <= price <= hi, and a known type. */
+export function validateLevels(rows: unknown): Level[] {
+  if (!Array.isArray(rows)) return [];
+  return rows.filter((r): r is Level => {
+    if (!r || typeof r !== 'object') return false;
+    const { price, lo, hi, type, side, coin } = r as Record<string, unknown>;
+    if (typeof price !== 'number' || typeof lo !== 'number' || typeof hi !== 'number') return false;
+    if (![price, lo, hi].every(Number.isFinite) || lo > hi || price < lo || price > hi) return false;
+    return LEVEL_TYPES.includes(type as Level['type']) && (side === 'support' || side === 'resistance')
+      && (coin === 'BTC' || coin === 'ETH');
+  });
+}
+
+/** Offline label that still says how old the data it kept is. */
+export function offlineLabel(updatedAt: number | null, now: number) {
+  if (updatedAt === null) return 'Grader offline';
+  return `Grader offline, data ${Math.max(0, Math.floor((now - updatedAt) / 60_000))} min old`;
+}
+
 export async function loadRemote(fetchFn = fetch, now = Date.now(), previous?: RemoteData, base = baseUrl): Promise<RemoteData> {
   try {
     const url = base.replace(/\/$/, '');
@@ -34,6 +53,7 @@ export async function loadRemote(fetchFn = fetch, now = Date.now(), previous?: R
       || !Number.isFinite(meta?.run_started_ms) || !Number.isFinite(meta?.run_ended_ms) || meta?.version !== 1) {
       throw new Error('Invalid grader bundle');
     }
+    for (const coin of ['BTC', 'ETH'] as const) levels.coins[coin].levels = validateLevels(levels.coins[coin].levels);
     const updatedAt = gradeUpdatedAt({ levels, scorecard, meta })!;
     const state = now - updatedAt > STALE_AFTER_MIN * 60_000 ? 'stale' : 'ok';
     return { levels, scorecard, meta, state };

@@ -1,0 +1,37 @@
+const STEP_MS = 1000;
+const CAP_MS = 60_000;
+const WINDOW_MS = 60_000;
+const MAX_PER_WINDOW = 6;
+
+/**
+ * Spacing for REST book snapshots: 1, 2, 4 ... 60 s between attempts, reset after 60 s of a stable link,
+ * and never more than six requests in any 60 s. Both outcomes call for the next wait: a snapshot that
+ * succeeds but then fails to bridge (a gap) must not be refetched at full speed either.
+ */
+export class SnapshotBackoff {
+  private level = 0;
+  private allowedAt = 0;
+  private lastOk: number | null = null;
+  private ends: number[] = [];
+
+  /** Milliseconds until the next request is allowed (0 when it is allowed now). */
+  next(now: number) {
+    let at = this.allowedAt;
+    const recent = this.ends.filter(t => t > now - WINDOW_MS);
+    if (recent.length >= MAX_PER_WINDOW) at = Math.max(at, recent[recent.length - MAX_PER_WINDOW]! + WINDOW_MS);
+    return Math.max(0, at - now);
+  }
+
+  fail(now: number) { this.finish(now, false); }
+  ok(now: number) { this.finish(now, true); }
+
+  private finish(now: number, ok: boolean) {
+    // A full minute since the last good snapshot means the link was stable: start the sequence again.
+    if (this.lastOk !== null && now - this.lastOk >= CAP_MS) this.level = 0;
+    if (ok) this.lastOk = now;
+    this.ends = this.ends.filter(t => t > now - WINDOW_MS);
+    this.ends.push(now);
+    this.allowedAt = now + Math.min(CAP_MS, STEP_MS * 2 ** this.level);
+    this.level++;
+  }
+}

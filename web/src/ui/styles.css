@@ -221,6 +221,7 @@ button { font: inherit; color: inherit; }
 .venue-quality th { color: var(--muted); font-weight: 400; }
 .venue-quality td:not(:first-child) { font-family: var(--font-num); }
 .partial-depth { color: var(--muted); background: repeating-linear-gradient(135deg, transparent 0 4px, rgb(143 163 168 / .08) 4px 5px); }
+.venue-quote { color: var(--muted); font-family: "JetBrains Mono", monospace; font-size: .85em; }
 .depth-spark { width: 72px; height: 18px; display: block; margin-left: auto; }
 
 .forest g.row { cursor: default; }

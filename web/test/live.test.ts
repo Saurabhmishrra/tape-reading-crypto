@@ -98,8 +98,8 @@ describe('book, grid and chart', () => {
     const candles = new CandleBuilder();
     candles.onTick(59_999, 100, 1000);
     candles.onTick(60_000, 102, 1020);
-    expect(candles.candles()).toEqual([{ t: 0, o: 100, h: 100, l: 100, c: 100, v: 10 },
-      { t: 60_000, o: 102, h: 102, l: 102, c: 102, v: 10 }]);
+    expect(candles.candles()).toEqual([{ t: 0, o: 100, h: 100, l: 100, c: 100, v: 1000 },
+      { t: 60_000, o: 102, h: 102, l: 102, c: 102, v: 1020 }]);
   });
 });
 

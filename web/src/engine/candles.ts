@@ -1,4 +1,4 @@
-import type { Candle, Coin } from '../types';
+import type { Candle, Coin, VenueId } from '../types';
 
 const MINUTE = 60_000;
 const LIMIT = 1500;
@@ -17,14 +17,13 @@ export class CandleBuilder {
     const minute = Math.floor(t / MINUTE) * MINUTE;
     const last = this.series.at(-1);
     if (last && minute < last.t) return;
-    const quantity = usd / px;
     if (last?.t === minute) {
       last.h = Math.max(last.h, px);
       last.l = Math.min(last.l, px);
       if (t >= this.lastPriceTime) last.c = px;
-      last.v += quantity;
+      last.v += usd;
     } else {
-      this.series.push({ t: minute, o: px, h: px, l: px, c: px, v: quantity });
+      this.series.push({ t: minute, o: px, h: px, l: px, c: px, v: usd });
       if (this.series.length > LIMIT) this.series.shift();
     }
     this.lastPriceTime = Math.max(this.lastPriceTime, t);
@@ -47,14 +46,75 @@ export class CandleBuilder {
   }
 }
 
-export async function fetchKlines(coin: Coin, interval: '1m' | '1h', limit: number, futures = true) {
-  const endpoint = futures ? 'https://fapi.binance.com/fapi/v1/klines' : 'https://data-api.binance.vision/api/v3/klines';
-  const response = await fetch(`${endpoint}?symbol=${coin}USDT&interval=${interval}&limit=${limit}`,
-    { signal: AbortSignal.timeout(8000) });
+type Interval = '1m' | '1h';
+
+const finite = (rows: Candle[]) =>
+  rows.filter(c => [c.t, c.o, c.h, c.l, c.c, c.v].every(Number.isFinite) && c.o > 0 && c.l > 0).sort((a, b) => a.t - b.t);
+
+async function getJson(url: string, fetchFn: typeof fetch): Promise<any> {
+  const response = await fetchFn(url, { signal: AbortSignal.timeout(8000) });
   if (!response.ok) throw new Error(`Candle history HTTP ${response.status}`);
-  const rows: unknown = await response.json();
+  return response.json();
+}
+
+/** Binance klines. `v` is quote volume (USD), kline index 7. */
+export async function fetchKlines(coin: Coin, interval: Interval, limit: number, futures = true, fetchFn: typeof fetch = fetch) {
+  const endpoint = futures ? 'https://fapi.binance.com/fapi/v1/klines' : 'https://data-api.binance.vision/api/v3/klines';
+  const rows: unknown = await getJson(`${endpoint}?symbol=${coin}USDT&interval=${interval}&limit=${limit}`, fetchFn);
   if (!Array.isArray(rows)) throw new Error('Invalid candle payload');
-  return rows.filter(r => Array.isArray(r) && r.length >= 6).map((r): Candle => ({
-    t: Number(r[0]), o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]), v: Number(r[5]),
-  })).filter(c => [c.t, c.o, c.h, c.l, c.c, c.v].every(Number.isFinite) && c.o > 0 && c.l > 0);
+  return finite(rows.filter(r => Array.isArray(r) && r.length >= 8).map((r): Candle => ({
+    t: Number(r[0]), o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]), v: Number(r[7]),
+  })));
+}
+
+/** OKX history, newest first, 100 rows a page, paged back with `after`. `v` is volCcyQuote (index 7). */
+async function okxKlines(coin: Coin, interval: Interval, limit: number, fetchFn: typeof fetch) {
+  const bar = interval === '1h' ? '1H' : '1m';
+  const out: Candle[] = [];
+  let after: string | null = null;
+  while (out.length < limit) {
+    const url: string = `https://www.okx.com/api/v5/market/history-candles?instId=${coin}-USDT-SWAP&bar=${bar}&limit=100`
+      + (after ? `&after=${after}` : '');
+    const body = await getJson(url, fetchFn);
+    if (!Array.isArray(body?.data)) throw new Error('Invalid candle payload');
+    const page = body.data.filter((r: unknown) => Array.isArray(r) && r.length >= 8);
+    if (!page.length) break;
+    for (const r of page) out.push({ t: Number(r[0]), o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]), v: Number(r[7]) });
+    after = String(page[page.length - 1][0]);
+    if (page.length < 100) break;
+  }
+  return finite(out).slice(-limit);
+}
+
+/** Bybit linear klines, newest first, up to 1000 a page, paged back with `end`. `v` is turnover (index 6). */
+async function bybitKlines(coin: Coin, interval: Interval, limit: number, fetchFn: typeof fetch) {
+  const out: Candle[] = [];
+  let end: number | null = null;
+  while (out.length < limit) {
+    const want = Math.min(1000, limit - out.length);
+    const url: string = `https://api.bybit.com/v5/market/kline?category=linear&symbol=${coin}USDT&interval=${interval === '1h' ? '60' : '1'}`
+      + `&limit=${want}` + (end === null ? '' : `&end=${end}`);
+    const body = await getJson(url, fetchFn);
+    const list = body?.result?.list;
+    if (body?.retCode !== 0 || !Array.isArray(list)) throw new Error('Invalid candle payload');
+    const page = list.filter((r: unknown) => Array.isArray(r) && r.length >= 7);
+    if (!page.length) break;
+    for (const r of page) out.push({ t: Number(r[0]), o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]), v: Number(r[6]) });
+    end = Number(page[page.length - 1][0]) - 1;
+    if (page.length < want) break;
+  }
+  return finite(out).slice(-limit);
+}
+
+/**
+ * Candle history from a reference venue's REST, ascending, with `v` as quote volume (USD).
+ * Extension point: Task 23 adds the Bitget fetcher here.
+ */
+export function fetchVenueKlines(venue: VenueId, coin: Coin, interval: Interval, limit: number, fetchFn: typeof fetch = fetch) {
+  switch (venue) {
+    case 'binance_perp': return fetchKlines(coin, interval, limit, true, fetchFn);
+    case 'okx_perp': return okxKlines(coin, interval, limit, fetchFn);
+    case 'bybit_perp': return bybitKlines(coin, interval, limit, fetchFn);
+    default: return Promise.reject(new Error(`Kline fetcher not wired for ${venue}`));
+  }
 }

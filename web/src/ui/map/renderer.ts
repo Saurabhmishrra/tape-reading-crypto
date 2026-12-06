@@ -71,6 +71,7 @@ export class MapRenderer {
   private drag: { x: number; y: number; view: View } | null = null;
   private dirty = false;
   private raf = 0;
+  private paused = false;
 
   constructor(private canvas: HTMLCanvasElement, private source: 'live' | 'demo' = 'live') {
     this.colMs = source === 'demo' ? 5000 : 1000;
@@ -391,9 +392,18 @@ export class MapRenderer {
 
   // ---- drawing ------------------------------------------------------------------------------------
 
+  /** Stops the rAF loop while the tab is hidden; data keeps arriving, and one redraw runs on resume. */
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (paused) {
+      if (this.raf) cancelAnimationFrame(this.raf);
+      this.raf = 0;
+    } else this.invalidate();
+  }
+
   private invalidate(): void {
     this.dirty = true;
-    if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; if (this.dirty) this.draw(); });
+    if (!this.paused && !this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; if (this.dirty) this.draw(); });
   }
 
   draw(): void {

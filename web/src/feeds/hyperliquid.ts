@@ -4,9 +4,17 @@ import { decode, orders, trade, type FeedEvent } from './types';
 
 const venue = 'hyperliquid_perp';
 export const urls = () => 'wss://api.hyperliquid.xyz/ws';
+/**
+ * Price rounding for l2Book, so that its 20 levels per side span about 3%. Probed live on 7 Dec 2026
+ * (BTC near 46,000, ETH near 1,450): BTC 3 gives about 4.2%, 4 gives 0.4%; ETH 3 gives 13%, 4 gives 1.35%.
+ * The span scales with price, so re-probe if either coin moves by half.
+ */
+const SIG_FIGS: Record<Coin, number> = { BTC: 3, ETH: 4 };
+export const nSigFigsFor = (coin: Coin) => SIG_FIGS[coin];
+
 export function subscribe(ws: WebSocket, coin: Coin) {
   ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'trades', coin } }));
-  ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'l2Book', coin } }));
+  ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'l2Book', coin, nSigFigs: nSigFigsFor(coin) } }));
   ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'activeAssetCtx', coin } }));
 }
 
