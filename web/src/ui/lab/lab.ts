@@ -75,7 +75,7 @@ export function mountLab(panel: HTMLElement): LabHandle {
     });
     plot.append(svg);
     const hasRef = rows.some((r) => r.source === 'ref');
-    note.textContent = (hasRef ? 'Faded rows marked ref come from the reference sample (tape_reader, 24 Nov–6 Dec 2026, one regime) until live data has at least 20 pairs. ' : '')
+    note.textContent = (hasRef ? 'Rows marked ref use the tape_reader reference sample from 24 Nov to 6 Dec 2026, covering one market regime. ' : '')
       + 'A lead, not proof.';
     share.disabled = !canShare(rows);
     share.title = share.disabled ? 'Needs at least one confirmed live row' : '';

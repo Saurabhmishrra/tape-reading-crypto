@@ -23,7 +23,7 @@ const main = document.createElement('main');
 main.className = 'stage';
 main.innerHTML = `
   <section class="map map-live" aria-label="Liquidity map">
-    <canvas class="map-canvas" role="img" aria-label="Liquidity heatmap of resting orders, with candles, large trades and graded levels"></canvas>
+    <canvas class="map-canvas" role="img" aria-label="Demo liquidity heatmap with simulated orders, candles, large trades and levels"></canvas>
   </section>
   <aside class="ladder" aria-label="Level ladder">
     <h2 class="ladder-title">Levels</h2>
@@ -37,7 +37,7 @@ tick();
 setInterval(tick, 15_000);
 
 // Demo data until live feeds are wired (Task 15): history up front, then one new column a second.
-const demo = new MapRenderer(main.querySelector<HTMLCanvasElement>('.map-canvas')!);
+const demo = new MapRenderer(main.querySelector<HTMLCanvasElement>('.map-canvas')!, 'demo');
 const data = synthetic(1);
 const stream = (n: number) => {
   const tEnd = data.columns[n - 1]!.t;

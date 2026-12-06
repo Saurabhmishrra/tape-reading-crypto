@@ -109,15 +109,18 @@ describe('renderForest opacity and wording (R15)', () => {
   });
   it('swept view uses swept wording, held view unchanged', () => {
     const rows = forestRows(null, ref, { ...F, view: 'swept' });
-    const t = renderForest(rows, { width: 900, view: 'swept' }).textContent!;
+    const svg = renderForest(rows, { width: 900, view: 'swept' });
+    const t = svg.textContent!;
     expect(t).toContain('same as random');
     expect(t).toContain('less often');
     expect(t).not.toContain('no better than random');
+    expect(svg.getAttribute('aria-label')).toContain('swept rate');
     expect(renderForest(rows, { width: 900 }).textContent).toContain('no better than random');
   });
   it('all text stays inside the svg width and the axis title inside its height', () => {
     const svg = renderForest(forestRows(null, ref, F), { width: 1200 });
     const [, , W, H] = svg.getAttribute('viewBox')!.split(' ').map(Number);
+    expect(W).toBe(1200);
     expect(Number(svg.getAttribute('width'))).toBe(W);
     const title = [...svg.querySelectorAll('text')].find((t) => t.textContent === 'points vs random')!;
     expect(Number(title.getAttribute('y'))).toBeLessThan(H! - 4);

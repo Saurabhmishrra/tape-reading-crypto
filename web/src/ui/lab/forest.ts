@@ -134,7 +134,7 @@ function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, 
   return e;
 }
 
-const LABEL_W = 200;
+const LABEL_W = 236;
 const COL_RATES = 128;
 const COL_N = 52;
 const COL_VERDICT = 250;
@@ -151,17 +151,18 @@ export function xRange(rows: ForestRow[], base = 60): number {
 }
 
 export function renderForest(rows: ForestRow[], opts: { width: number; xRangePts?: number; view?: 'held' | 'swept' }): SVGSVGElement {
-  const right = COL_RATES + COL_N + COL_VERDICT;
-  const plotW = Math.max(220, opts.width - LABEL_W - right - 24);
-  const W = LABEL_W + 12 + plotW + 24 + right + 12;
+  const x0 = LABEL_W + 12;
+  const plotGap = 24;
+  const fixedWidth = x0 + plotGap + COL_RATES + COL_N + COL_VERDICT + 12;
+  const plotW = Math.max(220, opts.width - fixedWidth);
+  const W = fixedWidth + plotW;
   const H = TOP + rows.length * ROW_H + 6 + 44;
   const swept = opts.view === 'swept';
   const anyLive = rows.some((r) => r.source === 'live');
   const R = opts.xRangePts ?? xRange(rows);
-  const x0 = LABEL_W + 12;
   const sx = (pts: number) => x0 + ((pts + R) / (2 * R)) * plotW;
   const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', class: 'forest',
-    'aria-label': 'Forest plot: held rate of real levels minus random levels, in percentage points' });
+    'aria-label': `Forest plot of ${swept ? 'swept' : 'held'} rate for real levels minus random levels, in percentage points` });
   svg.style.fontFamily = FONT_UI;
 
   const axisY = TOP + rows.length * ROW_H + 6;
@@ -178,7 +179,7 @@ export function renderForest(rows: ForestRow[], opts: { width: number; xRangePts
   svg.append(el('text', { x: sx(0) - 8, y: TOP - 2, 'text-anchor': 'end', fill: PALETTE.muted, 'font-size': 10.5 }, swept ? '◂ less often' : '◂ worse'));
   svg.append(el('text', { x: sx(0) + 8, y: TOP - 2, fill: PALETTE.muted, 'font-size': 10.5 }, swept ? 'more often ▸' : 'beats ▸'));
 
-  const colRates = x0 + plotW + 24;
+  const colRates = x0 + plotW + plotGap;
   const colN = colRates + COL_RATES;
   const colV = colN + COL_N;
   const head = (x: number, t: string, anchor = 'start') =>

@@ -66,7 +66,7 @@ export class MapRenderer {
   private dirty = false;
   private raf = 0;
 
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(private canvas: HTMLCanvasElement, private source: 'live' | 'demo' = 'live') {
     this.ctx = canvas.getContext('2d')!;
     this.strip = document.createElement('canvas');
     this.sctx = this.strip.getContext('2d')!;
@@ -518,8 +518,10 @@ export class MapRenderer {
   private drawStatus(g: CanvasRenderingContext2D, p: { l: number; t: number; w: number; h: number }): void {
     g.font = `500 11px ${FONT_UI}`;
     g.textBaseline = 'middle'; g.textAlign = 'left';
-    const text = this.live ? 'LIVE' : 'PAUSED · double-click to return to live';
-    const col = this.live ? PALETTE.holds : PALETTE.breaks;
+    const following = this.source === 'demo' ? 'DEMO' : 'LIVE';
+    const paused = this.source === 'demo' ? 'DEMO PAUSED · double-click to resume' : 'PAUSED · double-click to return to live';
+    const text = this.live ? following : paused;
+    const col = this.live ? (this.source === 'demo' ? PALETTE.muted : PALETTE.holds) : PALETTE.breaks;
     const wTxt = g.measureText(text).width;
     g.fillStyle = 'rgb(7 11 13 / 0.78)';
     g.fillRect(p.l + 10, p.t + 10, wTxt + 30, 22);

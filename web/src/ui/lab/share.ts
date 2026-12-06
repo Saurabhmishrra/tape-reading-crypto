@@ -34,7 +34,7 @@ export function shareCard(rows: ForestRow[], meta: { window: { from_ms: number; 
   g.fillText(`Do liquidity levels hold better than random ones? ${fmtDay(meta.window.from_ms)} to ${fmtDay(meta.window.to_ms)}`, 48, 104);
 
   const L = shareLayout(live.length);
-  const x0 = 300, x1 = 680, top = L.top, rh = L.rh;
+  const x0 = 360, x1 = 680, labelX = 48, top = L.top, rh = L.rh;
   const R = xRange(live);
   const sx = (pts: number) => x0 + ((pts + R) / (2 * R)) * (x1 - x0);
   g.strokeStyle = PALETTE.text; g.lineWidth = 1.5;
@@ -48,7 +48,8 @@ export function shareCard(rows: ForestRow[], meta: { window: { from_ms: number; 
   live.forEach((r, i) => {
     const cy = top + i * rh + rh / 2;
     const col = r.verdict === 'beats' ? PALETTE.holds : r.verdict === 'worse' ? PALETTE.breaks : PALETTE.muted;
-    g.fillStyle = PALETTE.text; g.font = `500 20px ${FONT_UI}`; g.fillText(r.label, 48, cy + 7);
+    g.fillStyle = PALETTE.text; g.font = `500 20px ${FONT_UI}`;
+    g.fillText(r.label, labelX, cy + 7, x0 - labelX - 16);
     if (r.ci) {
       g.strokeStyle = col; g.lineWidth = 3;
       g.beginPath(); g.moveTo(sx(r.ci[0] * 100), cy); g.lineTo(sx(r.ci[1] * 100), cy); g.stroke();
