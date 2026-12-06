@@ -12,7 +12,7 @@ import { DATA_POLL_MS, loadRemote } from './data/remote';
 import { fetchKlines } from './engine/candles';
 import { gradeFor } from './grade/gradeFor';
 import { hourOfWeekProfile, utcHourOfWeek } from './session/clock';
-import type { Coin, GridColumn, Level, Scorecard } from './types';
+import type { Coin, GridColumn, Level, Scorecard, VenueId } from './types';
 import { mountDrawer } from './ui/drawer';
 import { mountFooter } from './ui/footer';
 import { showLevels } from './ui/ladder';
@@ -38,14 +38,12 @@ const venues = mountVenues(drawer.panel('venues'));
 const research = mountResearch(drawer.panel('flow'), drawer.panel('replay'), drawer.panel('study'), demoMode,
   on => worker?.postMessage({ kind: 'record', on } satisfies WorkerIn));
 drawer.el.addEventListener('research:change', event => research.show((event as CustomEvent<string>).detail));
-// Layout A grid cells. The map and the rail hold the earlier renderers until Tasks 28 and 30 replace them;
+// Layout A grid cells. The rail holds the earlier renderer until Task 30 replaces it;
 // the strip cell is an empty placeholder for Task 29.
 const mapCell = document.createElement('section');
 mapCell.className = 'map map-live';
 mapCell.setAttribute('aria-label', 'Liquidity map');
-mapCell.innerHTML = `
-  <div class="map-controls"></div>
-  <div class="map-surface"><canvas class="map-canvas" role="img"></canvas></div>`;
+mapCell.innerHTML = `<canvas class="map-canvas" role="img"></canvas>`;
 const stripCell = document.createElement('section');
 stripCell.className = 'strip';
 stripCell.setAttribute('aria-hidden', 'true');
@@ -53,10 +51,11 @@ app.append(top.el, mapCell, stripCell, market.el, drawer.el, mountFooter());
 
 const canvas = mapCell.querySelector<HTMLCanvasElement>('canvas')!;
 canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simulated orders and trades'
-  : 'Live liquidity heatmap with candles, large trades, graded levels, and aggregate depth by price');
+  : 'Live liquidity heatmap with candles, large trades, graded levels, and level hits');
 const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');
 const chart = mountChartControls(mapCell, map, demoMode);
 canvas.addEventListener('map:zoom', chart.clearRangeSelection);
+store.on('hits', hits => map.setHits(hits));
 document.addEventListener('visibilitychange', () => {
   map.setPaused(document.visibilityState === 'hidden');
   worker?.postMessage({ kind: 'visibility', hidden: document.visibilityState === 'hidden' } satisfies WorkerIn);
@@ -71,6 +70,16 @@ let worker: Worker | null = null;
 function tick() {
   const now = Date.now();
   top.tick(now, profile?.[utcHourOfWeek(now)] ?? null);
+}
+
+/** The map's source label: the store's reference venue (else the venue that last quoted), plus what the candles are. */
+let quotedBy: VenueId | null = null;
+function showSource(quoted: VenueId | null) {
+  if (quoted) quotedBy = quoted;
+  const id = store.get().referenceVenue ?? quotedBy;
+  if (!id) return;
+  const label = VENUES.find(v => v.id === id)?.label ?? id;
+  chart.setSource(REFERENCE_ORDER.includes(id) ? `${label}, 1-minute candles` : label);
 }
 
 function gradeLevels() {
@@ -114,7 +123,8 @@ function setCoin(next: Coin) {
   market.reset();
   venues.reset();
   research.setCoin(coin);
-  chart.setQuote(coin, null, demoMode ? 'Demo' : 'Connecting');
+  chart.setQuote(coin, null);
+  chart.setSource(demoMode ? 'Demo, 1-minute candles' : 'Connecting');
   gradeLevels();
   tick();
   if (demoMode) {
@@ -153,7 +163,7 @@ async function startDemo(active: Coin, request: number) {
     const available = candles.filter(c => c.t <= current.t);
     const lastPx = available.at(-1)?.c ?? 0;
     store.set({ lastPx });
-    chart.setQuote(active, lastPx || null, 'Demo · 1m candles');
+    chart.setQuote(active, lastPx || null);
     map.setPrice(lastPx);
     map.setCandles(available);
     const since = history ? 0 : column(index - 1).t;
@@ -197,8 +207,8 @@ function wireWorker() {
       case 'gap': break; // The strip's fixed cadence leaves the missing interval blank.
       case 'tick':
         store.set({ lastPx: data.px });
-        const label = VENUES.find(v => v.id === data.venue)?.label ?? data.venue;
-        chart.setQuote(coin, data.px, REFERENCE_ORDER.includes(data.venue) ? `${label} · 1m` : label);
+        chart.setQuote(coin, data.px);
+        showSource(data.venue);
         map.setPrice(data.px);
         gradeLevels();
         break;
@@ -224,6 +234,7 @@ function wireWorker() {
       case 'depth': market.setDepth(data.quotes); break;
       case 'status': {
         store.set({ statuses: data.venues, referenceVenue: data.reference });
+        showSource(data.reference);
         map.setFeedAvailable(data.venues.some(v => v.state === 'up'));
         break;
       }

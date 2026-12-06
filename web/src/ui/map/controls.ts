@@ -1,65 +1,72 @@
 import type { Coin } from '../../types';
+import { fmtUsd } from '../../util/format';
 import { fullPrice } from '../../app/ladderModel';
 import type { ChartLayer, MapRenderer } from './renderer';
 
+/**
+ * The map's overlays, all DOM on top of the canvas: the HUD (coin, price, source), the legend, the status line
+ * and the quiet toolbar at the top right. `panel` is the map's root element.
+ */
 export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: boolean) {
-  const head = panel.querySelector<HTMLElement>('.map-controls')!;
-  head.innerHTML = `
-    <div class="instrument">
-      <strong data-market-pair>BTC</strong>
-      <output data-market-price class="num">—</output>
-      <span class="map-reference"></span>
+  const overlay = document.createElement('div');
+  overlay.className = 'map-overlay';
+  overlay.innerHTML = `
+    <div class="hud">
+      <span class="coin" data-market-pair>BTC</span>
+      <output class="px num" data-market-price>—</output>
+      <span class="src map-reference"></span>
     </div>
-    <div class="chart-tools">
-      <div class="chart-control" role="group" aria-label="Chart range">
+    <div class="map-status" data-tone="idle"><i></i><span></span></div>
+    <div class="legend">Resting orders <b></b><span class="num" data-legend-lo>$50K</span><span>to</span><span class="num" data-legend-hi>$6M</span></div>
+    <div class="map-toolbar">
+      <div class="seg" role="group" aria-label="Chart range">
         <button type="button" data-range="5">5m</button>
         <button type="button" data-range="15">15m</button>
         <button type="button" data-range="30">30m</button>
       </div>
-      <div class="chart-control map-mode" role="group" aria-label="Depth colors">
-        <button type="button" data-mode="size">Size</button>
-        <button type="button" data-mode="sides">Bid / ask</button>
-      </div>
-      <div class="chart-control chart-layers" role="group" aria-label="Chart overlays">
+      <div class="seg" role="group" aria-label="Chart overlays">
         <button type="button" data-layer="trades" aria-pressed="true">Trades</button>
         <button type="button" data-layer="liquidations" aria-pressed="true">Liquidations</button>
         <button type="button" data-layer="levels" aria-pressed="true">Levels</button>
       </div>
-      <button type="button" class="chart-fit" title="Follow the latest prices and fit the chart">Recenter</button>
+      <div class="seg"><button type="button" class="chart-fit" title="Follow the latest prices and fit the chart">Recenter</button></div>
     </div>`;
-  const ranges = [...head.querySelectorAll<HTMLButtonElement>('[data-range]')];
-  const modes = [...head.querySelectorAll<HTMLButtonElement>('[data-mode]')];
-  const pair = head.querySelector<HTMLElement>('[data-market-pair]')!;
-  const price = head.querySelector<HTMLOutputElement>('[data-market-price]')!;
-  const reference = head.querySelector<HTMLElement>('.map-reference')!;
-  const select = (buttons: HTMLButtonElement[], active: HTMLButtonElement | undefined) => {
-    for (const button of buttons) button.setAttribute('aria-pressed', String(button === active));
+  panel.append(overlay);
+  const ranges = [...overlay.querySelectorAll<HTMLButtonElement>('[data-range]')];
+  const pair = overlay.querySelector<HTMLElement>('[data-market-pair]')!;
+  const price = overlay.querySelector<HTMLOutputElement>('[data-market-price]')!;
+  const source = overlay.querySelector<HTMLElement>('.map-reference')!;
+  const status = overlay.querySelector<HTMLElement>('.map-status')!;
+  const lo = overlay.querySelector<HTMLElement>('[data-legend-lo]')!;
+  const hi = overlay.querySelector<HTMLElement>('[data-legend-hi]')!;
+  const select = (active: HTMLButtonElement | undefined) => {
+    for (const button of ranges) button.setAttribute('aria-pressed', String(button === active));
   };
-  select(ranges, ranges.find(button => Number(button.dataset.range) === (demo ? 15 : 5)));
-  select(modes, modes[0]);
+  select(ranges.find(button => Number(button.dataset.range) === (demo ? 15 : 5)));
   for (const button of ranges) button.addEventListener('click', () => {
-    select(ranges, button);
+    select(button);
     map.setTimeWindow(Number(button.dataset.range) * 60_000);
   });
-  for (const button of modes) button.addEventListener('click', () => {
-    select(modes, button);
-    map.setMode(button.dataset.mode === 'sides' ? 'sides' : 'size');
-  });
-  for (const button of head.querySelectorAll<HTMLButtonElement>('[data-layer]')) {
+  for (const button of overlay.querySelectorAll<HTMLButtonElement>('[data-layer]')) {
     button.addEventListener('click', () => {
       const enabled = button.getAttribute('aria-pressed') === 'true';
       button.setAttribute('aria-pressed', String(!enabled));
       map.setLayer(button.dataset.layer as ChartLayer, !enabled);
     });
   }
-  head.querySelector('.chart-fit')!.addEventListener('click', () => map.goLive(true));
+  overlay.querySelector('.chart-fit')!.addEventListener('click', () => map.goLive(true));
+  map.setHooks({
+    legend(low, high) { lo.textContent = fmtUsd(low); hi.textContent = fmtUsd(high); },
+    status(text, tone) { status.dataset.tone = tone; status.querySelector('span')!.textContent = text; },
+  });
 
   return {
-    setQuote(coin: Coin, value: number | null, venue: string) {
+    setQuote(coin: Coin, value: number | null) {
       pair.textContent = coin;
-      price.value = value === null ? '—' : `$${fullPrice(value)}`;
-      reference.textContent = venue;
+      price.value = value === null ? '—' : fullPrice(value);
     },
-    clearRangeSelection() { select(ranges, undefined); },
+    /** The reference venue and what the candles are, e.g. "Binance perp, 1-minute candles". */
+    setSource(text: string) { source.textContent = text; },
+    clearRangeSelection() { select(undefined); },
   };
 }

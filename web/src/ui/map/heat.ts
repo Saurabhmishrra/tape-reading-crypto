@@ -5,10 +5,7 @@ const hex = (h: string): [number, number, number] => [
   parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16),
 ];
 const RAMP = PALETTE.ramp.map(hex);
-const INK = hex(PALETTE.ink);
-const BID = hex(PALETTE.bid);
-const ASK = hex(PALETTE.ask);
-const WHITE: [number, number, number] = [255, 255, 255];
+const STOPS = PALETTE.rampStops;
 
 const mix = (a: readonly number[], b: readonly number[], t: number): [number, number, number] => [
   Math.round(a[0]! + (b[0]! - a[0]!) * t),
@@ -23,21 +20,14 @@ function logT(usd: number, lo: number, hi: number): number {
   return Math.min(1, Math.max(0, (Math.log(usd) - a) / (b - a)));
 }
 
-/**
- * Log-scaled colour for a resting-order USD size. `usd <= 0` is transparent.
- * 'size' follows the four-stop ramp; 'sides' fades from ink to the side colour, then to white at the top.
- */
-export function heatColor(usd: number, lo: number, hi: number, mode: 'size' | 'sides', side: 'bid' | 'ask'): RGBA {
+/** Log-scaled colour for a resting-order USD size along the ramp. `usd <= 0` is transparent. */
+export function heatColor(usd: number, lo: number, hi: number): RGBA {
   if (!(usd > 0)) return [0, 0, 0, 0];
   const t = logT(usd, lo, hi);
-  if (mode === 'size') {
-    const x = t * (RAMP.length - 1);
-    const i = Math.min(RAMP.length - 2, Math.floor(x));
-    const c = mix(RAMP[i]!, RAMP[i + 1]!, x - i);
-    return [c[0], c[1], c[2], 255];
-  }
-  const base = side === 'bid' ? BID : ASK;
-  const c = t < 0.85 ? mix(INK, base, t / 0.85) : mix(base, WHITE, (t - 0.85) / 0.15);
+  let i = 1;
+  while (i < STOPS.length - 1 && t > STOPS[i]!) i++;
+  const k = (t - STOPS[i - 1]!) / (STOPS[i]! - STOPS[i - 1]!);
+  const c = mix(RAMP[i - 1]!, RAMP[i]!, k);
   return [c[0], c[1], c[2], 255];
 }
 

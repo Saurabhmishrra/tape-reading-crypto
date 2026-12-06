@@ -1,6 +1,6 @@
 import { fullPrice, ladderRows } from '../app/ladderModel';
 import { fmtUsd } from '../util/format';
-import { levelStyle, TYPE_NAME } from './map/levels';
+import { gradeWords, levelName, levelStyle } from './map/levels';
 import type { GradedLevel } from './map/renderer';
 
 export function showLevels(root: HTMLElement, levels: GradedLevel[], price: number, coverage: number | null, perSide = 5) {
@@ -26,9 +26,9 @@ export function showLevels(root: HTMLElement, levels: GradedLevel[], price: numb
     el.className = 'level-quote';
     const style = levelStyle(level.grade);
     const name = document.createElement('strong');
-    name.textContent = level.name ?? TYPE_NAME[level.type] ?? level.type;
+    name.textContent = levelName(level);
     const tag = document.createElement('span');
-    tag.textContent = style.tag;
+    tag.textContent = gradeWords(level.grade);
     tag.style.color = level.grade.state === 'random' ? 'var(--muted)' : style.color;
     const px = document.createElement('span');
     px.className = 'num';

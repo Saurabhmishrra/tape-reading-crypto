@@ -51,10 +51,9 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .grader[data-state='live'] i { background: var(--holds); }
 .grader[data-state='stale'] i { background: var(--breaks); }
 
-/* Map cell (the existing renderer until Task 28) and the strip cell (Task 29 fills it) */
+/* Map cell and the strip cell (Task 29 fills it) */
 .map { position: relative; min-width: 0; min-height: 0; background: var(--ink); border-right: 1px solid var(--rule); }
-.map-live { display: flex; flex-direction: column; align-items: stretch; overflow: hidden; }
-.map-surface { position: relative; flex: 1 1 0; min-height: 0; }
+.map-live { overflow: hidden; }
 .map-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .strip { position: relative; min-width: 0; min-height: 0; background: var(--deck); border-right: 1px solid var(--rule); border-top: 1px solid var(--rule-2); }
 
@@ -163,28 +162,22 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .level-quote span:nth-child(even) { text-align: right; }
 .level-quote span:nth-child(n+3) { color: var(--muted); }
 .level-midpoint { display: block; padding: 6px; background: var(--ink); color: var(--holds); }
-/* Market readout and chart controls */
-.map-controls {
-  flex: none; min-height: 42px; padding: 5px 10px; display: flex; align-items: center;
-  justify-content: space-between; flex-wrap: wrap; gap: 5px 12px;
-  background: var(--toolbar); border-bottom: 1px solid var(--rule);
-}
-.instrument { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; min-width: 0; }
-.instrument strong { font-size: 13px; letter-spacing: .01em; }
-.instrument output { font-size: 15px; font-weight: 500; color: var(--holds); }
-.map-reference { color: var(--muted); font-size: 11px; }
-.chart-tools { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
-.chart-control {
-  display: flex; min-height: 27px; border: 1px solid var(--rule); border-radius: 4px; background: var(--ink);
-}
-.chart-control button, .chart-fit {
-  padding: 4px 7px; border: 0; color: var(--muted); background: transparent;
-  cursor: pointer; font-size: 11px; white-space: nowrap;
-}
-.chart-control button + button { border-left: 1px solid var(--rule); }
-.chart-control button[aria-pressed='true'] { background: var(--selected); color: var(--text); }
-.chart-control button:hover, .chart-fit:hover { color: var(--text); }
-.chart-fit { border: 1px solid var(--rule); border-radius: 4px; background: var(--toolbar); }
+/* Map overlays: HUD, status, legend and the quiet toolbar sit over the canvas (mockup .hud, .legend) */
+.map-overlay { position: absolute; inset: 0; pointer-events: none; }
+.hud { position: absolute; left: 14px; top: 12px; display: flex; align-items: baseline; gap: 12px; }
+.hud .coin { font-weight: 700; font-size: 13px; }
+.hud .px { font-size: 22px; font-weight: 500; letter-spacing: -.02em; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.hud .src { color: var(--muted); font-size: 12px; }
+.map-status { position: absolute; left: 14px; top: 46px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+.map-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.map-status[data-tone='ok'] i { background: var(--holds); }
+.map-status[data-tone='warn'] i { background: var(--breaks); }
+.legend { position: absolute; left: 14px; bottom: 12px; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+.legend b { width: 120px; height: 6px; border-radius: 1px; background: linear-gradient(90deg, #091113, #160F38 12%, #1F5C6B 42%, #8FE3C8 74%, #F4FFFB); border: 1px solid var(--rule); }
+.map-toolbar { position: absolute; right: 81px; top: 10px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; pointer-events: auto; }
+.map-toolbar .seg { background: rgb(9 17 19 / .72); }
+.map-toolbar .seg button { padding: 3px 9px; font-size: 11px; }
+.map-toolbar .seg button:hover { color: var(--text); }
 
 .venue-quality { width: 100%; min-width: 930px; border-collapse: collapse; font-size: 12px; text-align: right; }
 .venue-quality caption { text-align: left; margin-bottom: 8px; color: var(--muted); }

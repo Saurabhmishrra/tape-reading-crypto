@@ -1,18 +1,27 @@
 import type { Candle, GridColumn, Level, Liq, Trade } from '../../types';
 import type { Grade } from '../../grade/gradeFor';
+import type { Hit } from '../../app/hits';
 import { fmtUsd } from '../../util/format';
 import { autoWindow, heatColor } from './heat';
 import { pruneBefore, stripGeometry } from './strip';
-import { TYPE_NAME, levelStyle } from './levels';
+import { HIT_FADE_MS, gradeTextColor, gradeWords, hitMark, levelName, levelStyle, levelTagParts } from './levels';
 import { FONT_NUM, FONT_UI, PALETTE } from './palette';
 
 export interface View { t0: number; t1: number; p0: number; p1: number }
 export type ChartLayer = 'trades' | 'liquidations' | 'levels';
 type Plot = { l: number; t: number; w: number; h: number };
 export type GradedLevel = Level & { grade: Grade };
+/** The `detail` of the `map:view` event, dispatched on `window`. Plot values are CSS px from the map root's left edge. */
+export interface MapViewDetail { t0: number; t1: number; plotLeft: number; plotWidth: number }
+export interface MapHooks {
+  /** Low and high USD of the heat scale, when it changes. */
+  legend?: (lo: number, hi: number) => void;
+  /** What the map is doing ('live', 'paused', ...), when it changes. */
+  status?: (text: string, tone: 'ok' | 'warn' | 'idle') => void;
+}
 
 const AXIS_W = 69; // price labels, right
-const AXIS_H = 26; // time labels, bottom
+const AXIS_H = 4; // a thin gutter: the tape strip below carries the time labels
 const MIN_SPAN = 60_000;
 const MAX_SPAN = 8 * 3_600_000;
 const NICE_MIN = [1, 2, 5, 10, 15, 30, 60, 120, 240];
@@ -60,12 +69,18 @@ export class MapRenderer {
   private stripCap = 4096; // columns held in the offscreen strip
   private win = { lo: 1e4, hi: 1e7 };
   private winAt = 0;
-  private mode: 'size' | 'sides' = 'size';
 
   private candles: Candle[] = [];
   private prints: Trade[] = [];
   private liqs: Liq[] = [];
   private levels: GradedLevel[] = [];
+  private hits: Hit[] = [];
+
+  private hooks: MapHooks = {};
+  private plotLeft = 0; // the plot's left edge, CSS px from the map root
+  private sent: MapViewDetail | null = null;
+  private shownLegend = '';
+  private shownStatus = '';
 
   private mouse: { x: number; y: number } | null = null;
   private drag: { x: number; y: number; view: View } | null = null;
@@ -94,9 +109,10 @@ export class MapRenderer {
     this.invalidate();
   }
 
-  setMode(m: 'size' | 'sides'): void {
-    this.mode = m;
-    this.rebuildStrip();
+  setHooks(hooks: MapHooks): void {
+    this.hooks = hooks;
+    this.shownLegend = '';
+    this.shownStatus = '';
     this.invalidate();
   }
 
@@ -112,6 +128,7 @@ export class MapRenderer {
     this.prints = [];
     this.liqs = [];
     this.levels = [];
+    this.hits = [];
     this.winAt = 0;
     this.strip.width = 0;
     this.strip.height = 0;
@@ -203,6 +220,8 @@ export class MapRenderer {
   addPrints(t: Trade[]): void { this.prints = pruneBefore([...this.prints, ...t], this.colT0); this.invalidate(); }
   addLiqs(l: Liq[]): void { this.liqs = pruneBefore([...this.liqs, ...l], this.colT0); this.invalidate(); }
   setLevels(l: GradedLevel[]): void { this.levels = l; this.invalidate(); }
+  /** Level hits from the store (any order). */
+  setHits(h: Hit[]): void { this.hits = h; this.invalidate(); }
 
   /** Window to the latest data, keeping the current time span. */
   goLive(fit = false): void {
@@ -254,7 +273,7 @@ export class MapRenderer {
         }
         continue;
       }
-      const col = heatColor(Math.max(usd, wl), this.win.lo, this.win.hi, this.mode, bid >= ask ? 'bid' : 'ask');
+      const col = heatColor(Math.max(usd, wl), this.win.lo, this.win.hi);
       // below the window floor, fade out rather than hard-cut
       const a = usd >= this.win.lo ? 255 : Math.round(255 * Math.max(0, Math.min(1, (usd - wl) / (this.win.lo - wl))));
       d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = a;
@@ -304,9 +323,8 @@ export class MapRenderer {
 
   // ---- view / layout ------------------------------------------------------------------------------
 
-  private profileWidth() { return this.w >= 700 ? 115 : this.w >= 525 ? 78 : 0; }
   private plot(): Plot {
-    return { l: 0, t: 0, w: Math.max(1, this.w - AXIS_W - this.profileWidth()), h: Math.max(1, this.h - AXIS_H) };
+    return { l: 0, t: 0, w: Math.max(1, this.w - AXIS_W), h: Math.max(1, this.h - AXIS_H) };
   }
   private xOf(t: number) { const p = this.plot(); return p.l + ((t - this.view.t0) / (this.view.t1 - this.view.t0)) * p.w; }
   private yOf(price: number) { const p = this.plot(); return p.t + ((this.view.p1 - price) / (this.view.p1 - this.view.p0)) * p.h; }
@@ -328,6 +346,8 @@ export class MapRenderer {
     const rect = this.canvas.getBoundingClientRect();
     this.dpr = window.innerWidth < 768 ? 1 : window.devicePixelRatio || 1;
     this.canvas.style.touchAction = window.innerWidth < 768 ? 'pan-y' : 'none';
+    const root = this.canvas.closest('.map') ?? this.canvas.parentElement;
+    this.plotLeft = root ? rect.left - root.getBoundingClientRect().left : 0;
     this.w = Math.max(1, Math.round(rect.width));
     this.h = Math.max(1, Math.round(rect.height));
     this.canvas.width = Math.round(this.w * this.dpr);
@@ -434,17 +454,43 @@ export class MapRenderer {
     g.beginPath(); g.rect(p.l, p.t, p.w, p.h); g.clip();
     this.drawHeat(g, p);
     this.drawGrid(g, p);
-    if (this.layers.levels) this.drawLevels(g, p);
     this.drawCandles(g, p);
+    const now = Date.now();
+    if (this.layers.levels) this.drawLevels(g, p, now);
     this.drawMarks(g, p);
+    this.drawPriceLine(g, p);
     g.restore();
     this.drawAxes(g, p);
-    this.drawDepthProfile(g, p);
-    this.drawStatus(g, p);
     if (this.mouse && !this.drag) this.drawCrosshair(g, p);
+    this.publish();
+    // a fresh hit fades over 25 s: keep painting until the newest in view has settled
+    if (this.layers.levels && this.hits.some(h => now - h.t < HIT_FADE_MS)) this.invalidate();
   }
 
-  private drawHeat(g: CanvasRenderingContext2D, p: { l: number; t: number; w: number; h: number }): void {
+  /** Tell the DOM what changed (legend, status) and the tape strip where the plot is; at most once per frame. */
+  private publish(): void {
+    const legend = `${Math.round(this.win.lo)}|${Math.round(this.win.hi)}`;
+    if (legend !== this.shownLegend) { this.shownLegend = legend; this.hooks.legend?.(this.win.lo, this.win.hi); }
+    const status = this.statusText();
+    const key = `${status.text}|${status.tone}`;
+    if (key !== this.shownStatus) { this.shownStatus = key; this.hooks.status?.(status.text, status.tone); }
+    const detail: MapViewDetail = { t0: this.view.t0, t1: this.view.t1, plotLeft: this.plotLeft, plotWidth: this.plot().w };
+    const last = this.sent;
+    if (last && last.t0 === detail.t0 && last.t1 === detail.t1 && last.plotLeft === detail.plotLeft && last.plotWidth === detail.plotWidth) return;
+    this.sent = detail;
+    window.dispatchEvent(new CustomEvent<MapViewDetail>('map:view', { detail }));
+  }
+
+  private statusText(): { text: string; tone: 'ok' | 'warn' | 'idle' } {
+    if (!this.live) {
+      return { text: this.source === 'demo' ? 'Demo paused, double-click to resume' : 'Paused, double-click to return to live', tone: 'warn' };
+    }
+    if (this.source === 'demo') return { text: 'Demo', tone: 'idle' };
+    if (this.feedAvailable) return { text: 'Live', tone: 'ok' };
+    return { text: this.cols.length ? 'Feeds paused' : 'Connecting', tone: 'warn' };
+  }
+
+  private drawHeat(g: CanvasRenderingContext2D, p: Plot): void {
     if (!this.stripRows || this.cols.length === 0) return;
     const v = this.view;
     // visible window in strip pixels (x: columns, y: rows from the top price)
@@ -460,16 +506,16 @@ export class MapRenderer {
     if (cx1 <= cx0 || cy1 <= cy0) return;
     g.imageSmoothingEnabled = fx < 1 || fy < 1; // sharp cells when zoomed in, soft when minified
     g.imageSmoothingQuality = 'high';
-    g.globalAlpha = 0.96;
+    g.globalAlpha = 0.92;
     g.drawImage(this.strip, cx0, cy0, cx1 - cx0, cy1 - cy0,
       p.l + (cx0 - sx0) * fx, p.t + (cy0 - sy0) * fy, (cx1 - cx0) * fx, (cy1 - cy0) * fy);
     g.globalAlpha = 1;
   }
 
-  private drawGrid(g: CanvasRenderingContext2D, p: { l: number; t: number; w: number; h: number }): void {
+  private drawGrid(g: CanvasRenderingContext2D, p: Plot): void {
     const v = this.view;
     g.lineWidth = 1;
-    g.strokeStyle = 'rgb(232 241 238 / 0.06)';
+    g.strokeStyle = 'rgb(213 227 224 / 0.06)';
     g.beginPath();
     const ps = priceStep(v.p1 - v.p0, p.h / 70);
     for (let q = Math.ceil(v.p0 / ps) * ps; q < v.p1; q += ps) {
@@ -485,45 +531,38 @@ export class MapRenderer {
     g.stroke();
   }
 
-  private drawCandles(g: CanvasRenderingContext2D, p: { l: number; t: number; w: number; h: number }): void {
+  private drawCandles(g: CanvasRenderingContext2D, p: Plot): void {
     if (!this.candles.length) return;
     const cMs = this.candles.length > 1 ? this.candles[1]!.t - this.candles[0]!.t : 60_000;
-    const bw = Math.max(1, Math.min(22, cMs / (this.view.t1 - this.view.t0) * p.w * .72));
+    const bw = Math.max(5, Math.min(22, cMs / (this.view.t1 - this.view.t0) * p.w * .42));
     for (const c of this.candles) {
       if (c.t + cMs < this.view.t0 || c.t > this.view.t1) continue;
       const x = Math.round(this.xOf(c.t + cMs / 2)) + 0.5;
-      const up = c.c >= c.o;
-      const yo = this.yOf(c.o), yc = this.yOf(c.c);
-      const top = Math.round(Math.min(yo, yc)), hgt = Math.max(2, Math.round(Math.abs(yc - yo)));
+      const col = c.c >= c.o ? PALETTE.holds : PALETTE.sell;
       // wick: a dark halo under a light line keeps it legible over bright cells
-      g.lineWidth = 3; g.strokeStyle = 'rgb(7 11 13 / 0.85)';
+      g.lineWidth = 3; g.strokeStyle = 'rgb(9 17 19 / 0.85)';
       g.beginPath(); g.moveTo(x, this.yOf(c.h)); g.lineTo(x, this.yOf(c.l)); g.stroke();
-      g.lineWidth = 1; g.strokeStyle = up ? PALETTE.holds : PALETTE.ask;
+      g.lineWidth = 1; g.strokeStyle = col;
       g.beginPath(); g.moveTo(x, this.yOf(c.h)); g.lineTo(x, this.yOf(c.l)); g.stroke();
-      if (bw >= 3) {
-        const bx = Math.round(x - bw / 2) + 0.5, bww = Math.max(3, Math.round(bw));
-        g.fillStyle = up ? PALETTE.holds : PALETTE.ask;
-        g.fillRect(bx, top, bww, hgt);
-        g.lineWidth = 1; g.strokeStyle = PALETTE.ink;
-        g.strokeRect(bx, top + 0.5, bww, hgt - 1);
-      }
+      // body: dark fill, outlined in the candle colour
+      const y0 = this.yOf(Math.max(c.o, c.c)), bh = Math.max(2, Math.abs(this.yOf(c.o) - this.yOf(c.c)));
+      g.fillStyle = 'rgb(9 17 19 / 0.88)'; g.fillRect(x - bw / 2, y0, bw, bh);
+      g.lineWidth = 1.4; g.strokeStyle = col; g.strokeRect(x - bw / 2 + 0.5, y0 + 0.5, bw - 1, bh - 1);
     }
   }
 
   private drawMarks(g: CanvasRenderingContext2D, p: Plot): void {
     const { t0, t1 } = this.view;
     const prints = this.layers.trades ? this.prints : [];
+    g.lineWidth = 1.3;
     for (const t of prints) {
       if (t.t < t0 || t.t > t1) continue;
       const x = this.xOf(t.t), y = this.yOf(t.px);
       if (y < -20 || y > p.h + 20) continue;
-      const rad = Math.max(2.5, Math.min(9, 0.005 * Math.sqrt(t.usd))); // area ~ usd
-      g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2);
-      g.fillStyle = t.side === 'buy' ? 'rgb(57 198 227 / 0.55)' : 'rgb(255 122 107 / 0.55)';
-      g.fill();
-      g.lineWidth = 1; g.strokeStyle = t.side === 'buy' ? PALETTE.bid : PALETTE.ask;
-      g.stroke();
+      g.globalAlpha = 0.75; g.strokeStyle = t.side === 'buy' ? PALETTE.buy : PALETTE.sell;
+      g.beginPath(); g.arc(x, y, Math.min(12, 2 + Math.sqrt(t.usd) / 320), 0, Math.PI * 2); g.stroke();
     }
+    g.globalAlpha = 1;
     const liqs = this.layers.liquidations ? this.liqs : [];
     for (const l of liqs) {
       if (l.t < t0 || l.t > t1) continue;
@@ -531,23 +570,32 @@ export class MapRenderer {
       if (y < -20 || y > p.h + 20) continue;
       const r = Math.max(2.5, Math.min(7, 0.0045 * Math.sqrt(l.usd)));
       g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath();
-      g.fillStyle = l.side === 'long' ? 'rgb(255 122 107 / 0.7)' : 'rgb(57 198 227 / 0.7)';
+      g.fillStyle = l.side === 'long' ? 'rgb(239 138 116 / 0.7)' : 'rgb(92 200 230 / 0.7)';
       g.fill();
       g.lineWidth = 1; g.strokeStyle = PALETTE.text; g.stroke();
     }
   }
 
-  private drawLevels(g: CanvasRenderingContext2D, p: { l: number; t: number; w: number; h: number }): void {
-    const labels: Array<{ y: number; text: string; color: string; alpha: number }> = [];
-    g.font = `500 11px ${FONT_NUM}`;
-    g.textBaseline = 'middle';
+  /** Dotted line across the plot at the last price; its tag sits on the axis. */
+  private drawPriceLine(g: CanvasRenderingContext2D, p: Plot): void {
+    const last = this.lastPrice || this.candles.at(-1)?.c;
+    if (!last) return;
+    const y = this.yOf(last);
+    if (y < 0 || y > p.h) return;
+    g.strokeStyle = 'rgb(213 227 224 / 0.55)'; g.lineWidth = 1; g.setLineDash([2, 3]);
+    g.beginPath(); g.moveTo(p.l, Math.round(y) + 0.5); g.lineTo(p.l + p.w, Math.round(y) + 0.5); g.stroke();
+    g.setLineDash([]);
+  }
+
+  private drawLevels(g: CanvasRenderingContext2D, p: Plot, now: number): void {
+    const tags: Array<{ y: number; level: GradedLevel }> = [];
     for (const lv of this.levels) {
       const st = levelStyle(lv.grade);
       const y = Math.round(this.yOf(lv.price)) + 0.5;
       if (y < -10 || y > p.h + 10) continue;
       const yTop = this.yOf(lv.hi), yBot = this.yOf(lv.lo);
-      if (yBot - yTop > 2) {
-        g.globalAlpha = 0.1 * st.alpha;
+      if (yBot - yTop > 2) { // a zone (walls): a faint band under the line
+        g.globalAlpha = 0.08;
         g.fillStyle = st.color;
         g.fillRect(p.l, yTop, p.w, yBot - yTop);
       }
@@ -556,38 +604,66 @@ export class MapRenderer {
       g.beginPath(); g.moveTo(p.l, y); g.lineTo(p.l + p.w, y); g.stroke();
       g.setLineDash([]);
       g.globalAlpha = 1;
-      const name = lv.name ?? TYPE_NAME[lv.type] ?? lv.type;
-      const size = lv.usd ? ` ${fmtUsd(lv.usd)}` : '';
-      if (p.w > 245 || st.dash.length === 0) {
-        const sizeLabel = p.w > 380 ? size : '';
-        labels.push({ y, text: `${name}${sizeLabel} · ${st.tag}`, color: st.color, alpha: Math.max(.76, st.alpha) });
-      }
+      tags.push({ y, level: lv });
     }
-    // right-aligned labels inside the plot, nudged apart so none overlap
-    labels.sort((a, b) => a.y - b.y);
+    this.drawHits(g, p, now);
+    this.drawTags(g, p, tags);
+  }
+
+  /** A ring on the level where a print traded, and a dotted hairline from just below it to the bottom edge. */
+  private drawHits(g: CanvasRenderingContext2D, p: Plot, now: number): void {
+    const { t0, t1 } = this.view;
+    g.lineWidth = 1;
+    for (const hit of this.hits) {
+      if (hit.t < t0 || hit.t > t1) continue;
+      const m = hitMark(hit, this.levels, now);
+      if (!m) continue;
+      const x = this.xOf(m.t), y = this.yOf(m.price);
+      if (y < -12 || y > p.h + 12) continue;
+      g.strokeStyle = m.color; g.globalAlpha = m.alpha;
+      g.setLineDash([2, 3]); g.beginPath(); g.moveTo(x, y + 6); g.lineTo(x, p.h); g.stroke(); g.setLineDash([]);
+      g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, m.radius, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1;
+    }
+    g.globalAlpha = 1;
+  }
+
+  /** Right-aligned tags on their lines, nudged apart so none overlap. Each part is its own draw call. */
+  private drawTags(g: CanvasRenderingContext2D, p: Plot, tags: Array<{ y: number; level: GradedLevel }>): void {
+    const GAP = 10;
+    const FONT = {
+      name: `500 12px ${FONT_UI}`, size: `400 11px ${FONT_NUM}`, grade: `400 11px ${FONT_NUM}`, ref: `400 10px ${FONT_UI}`,
+    } as const;
+    tags.sort((a, b) => a.y - b.y);
     let prev = -Infinity;
-    for (const lb of labels) {
-      const y = Math.max(12, lb.y, prev + 17);
+    g.textBaseline = 'middle'; g.textAlign = 'left';
+    for (const tag of tags) {
+      const y = Math.max(12, tag.y, prev + 22);
       if (y > p.h - 12) break;
       prev = y;
-      const wTxt = g.measureText(lb.text).width;
-      const x = p.l + p.w - 8 - wTxt;
-      g.globalAlpha = 0.88; g.fillStyle = PALETTE.ink;
-      g.fillRect(x - 6, y - 8, wTxt + 12, 16);
-      g.globalAlpha = lb.alpha; g.fillStyle = lb.color;
-      g.fillRect(x - 6, y - 8, 2, 16);
-      g.fillText(lb.text, x, y + 0.5);
-      g.globalAlpha = 1;
+      const st = levelStyle(tag.level.grade);
+      let parts = levelTagParts(tag.level);
+      const widths = (list: typeof parts) => list.map(part => { g.font = FONT[part.role]; return g.measureText(part.text).width; });
+      let w = widths(parts);
+      const total = () => w.reduce((a, b) => a + b, 0) + GAP * (w.length - 1);
+      if (total() > p.w - 24) { // narrow map: the size is the first part to go
+        parts = parts.filter(part => part.role !== 'size');
+        w = widths(parts);
+      }
+      let x = Math.max(p.l + 8, p.l + p.w - 10 - total());
+      g.fillStyle = 'rgb(9 17 19 / 0.86)'; g.fillRect(x - 6, y - 10, total() + 12, 20);
+      g.fillStyle = st.color; g.fillRect(x - 6, y - 10, 2, 20);
+      parts.forEach((part, i) => {
+        g.font = FONT[part.role];
+        g.fillStyle = part.role === 'name' ? PALETTE.text : part.role === 'grade' ? gradeTextColor(st.state) : PALETTE.muted;
+        g.fillText(part.text, x, y + 0.5);
+        x += w[i]! + GAP;
+      });
     }
   }
 
-  private drawAxes(g: CanvasRenderingContext2D, p: { l: number; t: number; w: number; h: number }): void {
+  private drawAxes(g: CanvasRenderingContext2D, p: Plot): void {
     const v = this.view;
-    g.fillStyle = PALETTE.panel;
-    g.fillRect(p.w, 0, AXIS_W, this.h);
-    g.fillRect(0, p.h, this.w, AXIS_H);
-    g.strokeStyle = PALETTE.rule; g.lineWidth = 1;
-    g.beginPath(); g.moveTo(p.w + 0.5, 0); g.lineTo(p.w + 0.5, p.h); g.lineTo(0, p.h + 0.5); g.stroke();
+    g.fillStyle = PALETTE.rule; g.fillRect(p.w, 0, 1, this.h);
     g.font = `400 11px ${FONT_NUM}`;
     g.fillStyle = PALETTE.muted;
     g.textBaseline = 'middle'; g.textAlign = 'left';
@@ -595,112 +671,18 @@ export class MapRenderer {
     for (let q = Math.ceil(v.p0 / ps) * ps; q < v.p1; q += ps) {
       const y = this.yOf(q);
       if (y < 8 || y > p.h - 8) continue;
-      g.fillText(q.toLocaleString('en-US', { maximumFractionDigits: 0 }), p.w + 8, y);
+      g.fillText(q.toLocaleString('en-US', { maximumFractionDigits: 0 }), p.w + 10, y);
     }
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    const stepMs = niceStep(((v.t1 - v.t0) / 60_000) / (p.w / 120), NICE_MIN) * 60_000;
-    const off = 330 * 60_000;
-    for (let t = Math.ceil((v.t0 + off) / stepMs) * stepMs - off; t < v.t1; t += stepMs) {
-      const x = this.xOf(t);
-      if (x < 20 || x > p.w - 20) continue;
-      g.fillText(istHm(t), x, p.h + AXIS_H / 2 + 1);
-    }
-    g.textAlign = 'left';
     // last price tag
     const last = this.lastPrice || this.candles.at(-1)?.c;
     if (last) {
-      const y = this.yOf(last);
+      const y = Math.round(this.yOf(last)) + 0.5;
       if (y > 0 && y < p.h) {
-        g.fillStyle = PALETTE.text; g.fillRect(p.w, y - 9, AXIS_W, 18);
+        g.fillStyle = PALETTE.text; g.fillRect(p.w + 2, y - 10, AXIS_W - 4, 20);
         g.fillStyle = PALETTE.ink; g.font = `500 11px ${FONT_NUM}`;
-        g.fillText(last.toLocaleString('en-US', { maximumFractionDigits: 1 }), p.w + 8, y + 0.5);
+        g.fillText(last.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }), p.w + 8, y + 0.5);
       }
     }
-  }
-
-  private drawDepthProfile(g: CanvasRenderingContext2D, p: Plot): void {
-    const width = this.profileWidth();
-    if (!width) return;
-    const x = p.w + AXIS_W;
-    g.fillStyle = PALETTE.panel;
-    g.fillRect(x, 0, width, p.h);
-    g.strokeStyle = PALETTE.rule;
-    g.beginPath();
-    g.moveTo(x + .5, 0); g.lineTo(x + .5, p.h);
-    g.stroke();
-
-    const col = this.lastColumn();
-    if (col && (this.source === 'demo' || this.feedAvailable)) {
-      const low = Math.max(0, Math.floor((this.view.p0 - col.p0) / col.bin));
-      const high = Math.min(col.bids.length, Math.ceil((this.view.p1 - col.p0) / col.bin));
-      let max = 0;
-      for (let i = low; i < high; i++) max = Math.max(max, col.bids[i]! + col.asks[i]!);
-      const scale = (value: number) => max > 0 ? (width - 10) * Math.sqrt(value / max) : 0;
-      g.save();
-      g.beginPath();
-      g.rect(x, 0, width, p.h);
-      g.clip();
-      for (let i = low; i < high; i++) {
-        const bid = col.bids[i]!, ask = col.asks[i]!;
-        if (!(bid + ask > 0)) continue;
-        const py = this.yOf(col.p0 + (i + 1) * col.bin);
-        const height = Math.max(1, this.yOf(col.p0 + i * col.bin) - py - 1);
-        const bidWidth = scale(bid + ask) * bid / (bid + ask);
-        g.fillStyle = 'rgb(57 198 227 / .52)';
-        g.fillRect(x + 2, py, bidWidth, height);
-        g.fillStyle = 'rgb(255 122 107 / .55)';
-        g.fillRect(x + 2 + bidWidth, py, scale(bid + ask) - bidWidth, height);
-      }
-      g.restore();
-    }
-    g.fillStyle = PALETTE.muted;
-    g.font = `500 10px ${FONT_UI}`;
-    g.textAlign = 'left';
-    g.textBaseline = 'middle';
-    g.fillText('ALL BOOKS', x + 7, p.h + AXIS_H / 2);
-  }
-
-  private drawStatus(g: CanvasRenderingContext2D, p: { l: number; t: number; w: number; h: number }): void {
-    g.font = `500 11px ${FONT_UI}`;
-    g.textBaseline = 'middle'; g.textAlign = 'left';
-    let following = 'DEMO';
-    let readyColor: string = PALETTE.muted;
-    if (this.source === 'live') {
-      following = this.feedAvailable ? 'LIVE' : this.cols.length ? 'FEEDS PAUSED' : 'CONNECTING';
-      readyColor = this.feedAvailable ? PALETTE.holds : PALETTE.breaks;
-    }
-    const paused = this.source === 'demo' ? 'DEMO PAUSED · double-click to resume' : 'PAUSED · double-click to return to live';
-    const text = this.live ? following : paused;
-    const col = this.live ? readyColor : PALETTE.breaks;
-    const wTxt = g.measureText(text).width;
-    g.fillStyle = 'rgb(7 11 13 / 0.78)';
-    g.fillRect(p.l + 10, p.t + 10, wTxt + 30, 22);
-    g.fillStyle = col;
-    g.beginPath(); g.arc(p.l + 22, p.t + 21, 3, 0, Math.PI * 2); g.fill();
-    g.fillText(text, p.l + 31, p.t + 21.5);
-    this.drawLegend(g, p);
-  }
-
-  /** Heat key, bottom-left: what the colours are, and the window they span. */
-  private drawLegend(g: CanvasRenderingContext2D, p: { l: number; t: number; w: number; h: number }): void {
-    const x = p.l + 12, y = p.h - 28, w = 150;
-    g.fillStyle = 'rgb(7 11 13 / 0.78)';
-    g.fillRect(x - 6, y - 16, w + 12, 40);
-    const grad = g.createLinearGradient(x, 0, x + w, 0);
-    if (this.mode === 'sides') {
-      grad.addColorStop(0, PALETTE.bid);
-      grad.addColorStop(.47, PALETTE.ink);
-      grad.addColorStop(.53, PALETTE.ink);
-      grad.addColorStop(1, PALETTE.ask);
-    } else {
-      PALETTE.ramp.forEach((color, i) => grad.addColorStop(i / 3, color));
-    }
-    g.fillStyle = grad; g.fillRect(x, y, w, 6);
-    g.font = `400 10px ${FONT_NUM}`; g.fillStyle = PALETTE.muted; g.textBaseline = 'alphabetic';
-    g.fillText(this.mode === 'sides' ? 'Bids' : fmtUsd(this.win.lo), x, y + 19);
-    g.textAlign = 'right'; g.fillText(this.mode === 'sides' ? 'Asks' : fmtUsd(this.win.hi), x + w, y + 19);
-    g.textAlign = 'left';
-    g.font = `500 10px ${FONT_UI}`; g.fillText('RESTING ORDERS', x, y - 5);
   }
 
   private nearestLevel(y: number): GradedLevel | null {
@@ -713,21 +695,21 @@ export class MapRenderer {
     return best;
   }
 
-  private drawCrosshair(g: CanvasRenderingContext2D, p: { l: number; t: number; w: number; h: number }): void {
+  private drawCrosshair(g: CanvasRenderingContext2D, p: Plot): void {
     const m = this.mouse!;
     if (m.x < 0 || m.x > p.w || m.y < 0 || m.y > p.h) return;
-    g.strokeStyle = 'rgb(232 241 238 / 0.35)'; g.lineWidth = 1; g.setLineDash([3, 4]);
+    g.strokeStyle = 'rgb(213 227 224 / 0.35)'; g.lineWidth = 1; g.setLineDash([3, 4]);
     g.beginPath(); g.moveTo(Math.round(m.x) + 0.5, 0); g.lineTo(Math.round(m.x) + 0.5, p.h);
     g.moveTo(0, Math.round(m.y) + 0.5); g.lineTo(this.w, Math.round(m.y) + 0.5); g.stroke();
     g.setLineDash([]);
     const price = this.pAt(m.y), t = this.tAt(m.x);
     g.font = `500 11px ${FONT_NUM}`; g.textBaseline = 'middle';
-    g.fillStyle = PALETTE.text; g.fillRect(p.w, m.y - 9, AXIS_W, 18);
+    g.fillStyle = PALETTE.text; g.fillRect(p.w + 2, m.y - 10, AXIS_W - 4, 20);
     g.fillStyle = PALETTE.ink; g.textAlign = 'left';
     g.fillText(price.toLocaleString('en-US', { maximumFractionDigits: 1 }), p.w + 8, m.y + 0.5);
-    g.fillStyle = PALETTE.text; g.fillRect(m.x - 30, p.h, 60, AXIS_H);
+    g.fillStyle = PALETTE.text; g.fillRect(m.x - 30, p.h - 20, 60, 20);
     g.fillStyle = PALETTE.ink; g.textAlign = 'center';
-    g.fillText(istHm(t), m.x, p.h + AXIS_H / 2 + 1);
+    g.fillText(istHm(t), m.x, p.h - 9.5);
     g.textAlign = 'left';
 
     // tooltip: price, resting USD at the cell, nearest level
@@ -746,7 +728,7 @@ export class MapRenderer {
     ];
     if (lv) {
       const st = levelStyle(lv.grade);
-      rows.push([lv.name ?? TYPE_NAME[lv.type] ?? lv.type, st.tag, st.color]);
+      rows.push([levelName(lv), gradeWords(lv.grade), gradeTextColor(st.state)]);
     }
     g.font = `400 11px ${FONT_NUM}`;
     const lw = Math.max(...rows.map((r) => g.measureText(r[0]).width));
@@ -755,8 +737,8 @@ export class MapRenderer {
     let bx = m.x + 16, by = m.y + 16;
     if (bx + bw > p.w - 4) bx = m.x - 16 - bw;
     if (by + bh > p.h - 4) by = m.y - 16 - bh;
-    g.fillStyle = 'rgb(12 19 23 / 0.94)'; g.fillRect(bx, by, bw, bh);
-    g.strokeStyle = PALETTE.rule; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    g.fillStyle = 'rgb(12 23 26 / 0.94)'; g.fillRect(bx, by, bw, bh);
+    g.strokeStyle = PALETTE.rule2; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
     g.textBaseline = 'middle';
     rows.forEach((r, i) => {
       const yy = by + 15 + i * 18;
