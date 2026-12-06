@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "run_started_ms": 1796558100000,
+  "run_ended_ms": 1796558340000,
+  "watermark_ms": 1796558340000,
+  "wallets_known": 5200,
+  "wallets_polled": 4800,
+  "orders_polled": 4650,
+  "weight_used": 9400,
+  "coverage": {
+    "BTC": 0.233,
+    "ETH": 0.19
+  },
+  "candles_processed": 30,
+  "episodes_open": 12,
+  "episodes_closed": 38,
+  "gaps": [
+    {
+      "from_ms": 1796000000000,
+      "to_ms": 1796003600000
+    }
+  ],
+  "errors": [
+    "wallet 0xabc timeout"
+  ]
+}

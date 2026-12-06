@@ -1,0 +1,181 @@
+{
+  "version": 1,
+  "generated_ms": 1796558400000,
+  "snapshot_ms": 1796558100000,
+  "coins": {
+    "BTC": {
+      "price": 46112.5,
+      "coverage": {
+        "map_usd": 1840000000.0,
+        "oi_usd": 7900000000.0,
+        "share": 0.233
+      },
+      "levels": [
+        {
+          "id": "BTC:liq_cluster:-:45400",
+          "coin": "BTC",
+          "type": "liq_cluster",
+          "scope": null,
+          "side": "support",
+          "price": 45400,
+          "lo": 45350,
+          "hi": 45450,
+          "far": null,
+          "usd": 52000000.0,
+          "name": null,
+          "source": "hyperliquid"
+        },
+        {
+          "id": "BTC:stop_cluster:everyone:45100-45250",
+          "coin": "BTC",
+          "type": "stop_cluster",
+          "scope": "everyone",
+          "side": "support",
+          "price": 45250,
+          "lo": 45100,
+          "hi": 45250,
+          "far": 45100,
+          "usd": 31000000.0,
+          "name": null,
+          "source": "hyperliquid"
+        },
+        {
+          "id": "BTC:forced_flow:pnl:47200-47350",
+          "coin": "BTC",
+          "type": "forced_flow",
+          "scope": "pnl",
+          "side": "resistance",
+          "price": 47200,
+          "lo": 47200,
+          "hi": 47350,
+          "far": 47350,
+          "usd": 44000000.0,
+          "name": null,
+          "source": "hyperliquid"
+        },
+        {
+          "id": "BTC:tp_cluster:everyone:47800-47950",
+          "coin": "BTC",
+          "type": "tp_cluster",
+          "scope": "everyone",
+          "side": "resistance",
+          "price": 47800,
+          "lo": 47800,
+          "hi": 47950,
+          "far": 47950,
+          "usd": 26000000.0,
+          "name": null,
+          "source": "hyperliquid"
+        },
+        {
+          "id": "BTC:stop_pool:-:PDH",
+          "coin": "BTC",
+          "type": "stop_pool",
+          "scope": null,
+          "side": "resistance",
+          "price": 46820,
+          "lo": 46820,
+          "hi": 46820,
+          "far": null,
+          "usd": null,
+          "name": "PDH",
+          "source": "hyperliquid"
+        },
+        {
+          "id": "BTC:pivot:-:R1",
+          "coin": "BTC",
+          "type": "pivot",
+          "scope": null,
+          "side": "resistance",
+          "price": 46510,
+          "lo": 46510,
+          "hi": 46510,
+          "far": null,
+          "usd": null,
+          "name": "R1",
+          "source": "hyperliquid"
+        },
+        {
+          "id": "BTC:round:-:46000",
+          "coin": "BTC",
+          "type": "round",
+          "scope": null,
+          "side": "support",
+          "price": 46000,
+          "lo": 46000,
+          "hi": 46000,
+          "far": null,
+          "usd": null,
+          "name": "46,000",
+          "source": "hyperliquid"
+        },
+        {
+          "id": "BTC:wall:-:45800",
+          "coin": "BTC",
+          "type": "wall",
+          "scope": null,
+          "side": "support",
+          "price": 45800,
+          "lo": 45790,
+          "hi": 45810,
+          "far": null,
+          "usd": 38000000.0,
+          "name": null,
+          "source": "hyperliquid"
+        }
+      ]
+    },
+    "ETH": {
+      "price": 1711.2,
+      "coverage": {
+        "map_usd": 610000000.0,
+        "oi_usd": 3200000000.0,
+        "share": 0.19
+      },
+      "levels": [
+        {
+          "id": "ETH:pivot:-:S1",
+          "coin": "ETH",
+          "type": "pivot",
+          "scope": null,
+          "side": "support",
+          "price": 1672.5,
+          "lo": 1672.5,
+          "hi": 1672.5,
+          "far": null,
+          "usd": null,
+          "name": "S1",
+          "source": "hyperliquid"
+        },
+        {
+          "id": "ETH:round:-:1750",
+          "coin": "ETH",
+          "type": "round",
+          "scope": null,
+          "side": "resistance",
+          "price": 1750,
+          "lo": 1750,
+          "hi": 1750,
+          "far": null,
+          "usd": null,
+          "name": "1,750",
+          "source": "hyperliquid"
+        },
+        {
+          "id": "ETH:liq_cluster:-:1690",
+          "coin": "ETH",
+          "type": "liq_cluster",
+          "scope": null,
+          "side": "support",
+          "price": 1690,
+          "lo": 1685,
+          "hi": 1695,
+          "far": null,
+          "usd": 21000000.0,
+          "name": null,
+          "source": "hyperliquid"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "source": "grader",
+  "generated_ms": 1796558400000,
+  "window": {
+    "from_ms": 1794139200000,
+    "to_ms": 1796558400000,
+    "days": 28
+  },
+  "rows": [
+    {
+      "coin": "BTC",
+      "type": "stop_cluster",
+      "scope": "everyone",
+      "side": "*",
+      "bucket": "*",
+      "n": 84,
+      "blocks": 41,
+      "held_real": 0.62,
+      "held_placebo": 0.48,
+      "d_held": 0.14,
+      "ci": [
+        0.06,
+        0.22
+      ],
+      "holdout_mean": 0.11,
+      "verdict": "beats",
+      "confirmed": true,
+      "swept_real": 0.21,
+      "swept_placebo": 0.09,
+      "rev15_median_bps": 12.5,
+      "rev60_median_bps": 21.0,
+      "pulled_share": null
+    },
+    {
+      "coin": "BTC",
+      "type": "wall",
+      "scope": "-",
+      "side": "support",
+      "bucket": "25-50M",
+      "n": 33,
+      "blocks": 17,
+      "held_real": 0.45,
+      "held_placebo": 0.47,
+      "d_held": -0.02,
+      "ci": [
+        -0.15,
+        0.11
+      ],
+      "holdout_mean": -0.02,
+      "verdict": "unclear",
+      "confirmed": true,
+      "swept_real": null,
+      "swept_placebo": null,
+      "rev15_median_bps": null,
+      "rev60_median_bps": null,
+      "pulled_share": 0.18
+    },
+    {
+      "coin": "ETH",
+      "type": "liq_cluster",
+      "scope": "-",
+      "side": "*",
+      "bucket": "*",
+      "n": 26,
+      "blocks": 13,
+      "held_real": 0.31,
+      "held_placebo": 0.44,
+      "d_held": -0.13,
+      "ci": [
+        -0.24,
+        -0.02
+      ],
+      "holdout_mean": -0.06,
+      "verdict": "worse",
+      "confirmed": true,
+      "swept_real": 0.35,
+      "swept_placebo": 0.12,
+      "rev15_median_bps": -4.0,
+      "rev60_median_bps": 3.5,
+      "pulled_share": null
+    },
+    {
+      "coin": "ETH",
+      "type": "pivot",
+      "scope": "-",
+      "side": "*",
+      "bucket": "all",
+      "n": 7,
+      "blocks": 4,
+      "held_real": 0.57,
+      "held_placebo": 0.5,
+      "d_held": 0.07,
+      "ci": null,
+      "holdout_mean": null,
+      "verdict": "too_few",
+      "confirmed": false,
+      "swept_real": null,
+      "swept_placebo": null,
+      "rev15_median_bps": null,
+      "rev60_median_bps": null,
+      "pulled_share": null
+    }
+  ]
+}
