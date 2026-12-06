@@ -22,6 +22,7 @@ import { MapRenderer } from './ui/map/renderer';
 import { mountMarket } from './ui/market';
 import { mountResearch } from './ui/research';
 import { renderNotes } from './ui/notes';
+import { mountTapeStrip } from './ui/strip/tapeStrip';
 import { mountTopbar } from './ui/topbar';
 import { mountVenues } from './ui/venues';
 import type { DepthQuote, WorkerIn, WorkerOut } from './worker/protocol';
@@ -38,26 +39,26 @@ const venues = mountVenues(drawer.panel('venues'));
 const research = mountResearch(drawer.panel('flow'), drawer.panel('replay'), drawer.panel('study'), demoMode,
   on => worker?.postMessage({ kind: 'record', on } satisfies WorkerIn));
 drawer.el.addEventListener('research:change', event => research.show((event as CustomEvent<string>).detail));
-// Layout A grid cells. The rail holds the earlier renderer until Task 30 replaces it;
-// the strip cell is an empty placeholder for Task 29.
+// Layout A grid cells. The rail holds the earlier renderer until Task 30 replaces it.
 const mapCell = document.createElement('section');
 mapCell.className = 'map map-live';
 mapCell.setAttribute('aria-label', 'Liquidity map');
 mapCell.innerHTML = `<canvas class="map-canvas" role="img"></canvas>`;
 const stripCell = document.createElement('section');
 stripCell.className = 'strip';
-stripCell.setAttribute('aria-hidden', 'true');
 app.append(top.el, mapCell, stripCell, market.el, drawer.el, mountFooter());
 
 const canvas = mapCell.querySelector<HTMLCanvasElement>('canvas')!;
 canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simulated orders and trades'
   : 'Live liquidity heatmap with candles, large trades, graded levels, and level hits');
+const strip = mountTapeStrip(stripCell, store);
 const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');
 const chart = mountChartControls(mapCell, map, demoMode);
 canvas.addEventListener('map:zoom', chart.clearRangeSelection);
 store.on('hits', hits => map.setHits(hits));
 document.addEventListener('visibilitychange', () => {
   map.setPaused(document.visibilityState === 'hidden');
+  strip.setPaused(document.visibilityState === 'hidden');
   worker?.postMessage({ kind: 'visibility', hidden: document.visibilityState === 'hidden' } satisfies WorkerIn);
 });
 

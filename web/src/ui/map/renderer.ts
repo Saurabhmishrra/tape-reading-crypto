@@ -24,14 +24,14 @@ const AXIS_W = 69; // price labels, right
 const AXIS_H = 4; // a thin gutter: the tape strip below carries the time labels
 const MIN_SPAN = 60_000;
 const MAX_SPAN = 8 * 3_600_000;
-const NICE_MIN = [1, 2, 5, 10, 15, 30, 60, 120, 240];
+export const NICE_MIN = [1, 2, 5, 10, 15, 30, 60, 120, 240];
 
-const istHm = (ms: number) => {
+export const istHm = (ms: number) => {
   const d = new Date(ms + 330 * 60_000);
   const p = (n: number) => String(n).padStart(2, '0');
   return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
 };
-const niceStep = (target: number, steps: number[]) => steps.find((s) => s >= target) ?? steps[steps.length - 1]!;
+export const niceStep = (target: number, steps: number[]) => steps.find((s) => s >= target) ?? steps[steps.length - 1]!;
 const priceStep = (range: number, rows: number) => {
   const raw = range / Math.max(2, rows);
   const mag = 10 ** Math.floor(Math.log10(raw));
