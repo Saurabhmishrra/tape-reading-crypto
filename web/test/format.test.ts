@@ -6,6 +6,9 @@ describe('format', () => {
     expect(fmtUsd(4.2e6)).toBe('$4.2M');
     expect(fmtUsd(850e3)).toBe('$850K');
     expect(fmtUsd(1.2e9)).toBe('$1.2B');
+    expect(fmtUsd(999_500)).toBe('$1.0M');
+    expect(fmtUsd(999_499)).toBe('$999K');
+    expect(fmtUsd(999_950_000)).toBe('$1.0B');
   });
   it('fmtBps uses a real minus', () => {
     expect(fmtBps(-4)).toBe('−4.0 bps');

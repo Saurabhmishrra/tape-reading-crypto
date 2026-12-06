@@ -78,6 +78,9 @@ button { font: inherit; color: inherit; }
   background-size: 100% 64px, 96px 100%;
   background-position: 0 -1px, -1px 0;
 }
+.map-live { display: block; background-image: none; overflow: hidden; }
+.map-live::after { display: none; }
+.map-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .map::after { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 30%, var(--ink) 95%); pointer-events: none; }
 .map-empty { position: relative; z-index: 1; text-align: left; max-width: 380px; padding: 24px 28px; background: var(--ink); border: 1px solid var(--rule); }
 .ramp { height: 6px; margin-bottom: 18px; background: linear-gradient(90deg, var(--heat-0), var(--heat-1), var(--heat-2), var(--heat-3)); }

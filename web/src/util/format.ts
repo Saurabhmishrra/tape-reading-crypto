@@ -1,11 +1,11 @@
 const MINUS = '−';
-const trim = (n: number, d = 1) => n.toFixed(d).replace(/\.0+$/, '');
 
 export function fmtUsd(v: number): string {
   const a = Math.abs(v);
   const s = v < 0 ? MINUS : '';
-  if (a >= 1e9) return `${s}$${trim(a / 1e9)}B`;
-  if (a >= 1e6) return `${s}$${trim(a / 1e6)}M`;
+  // Pick the tier after rounding, so 999_500 reads "$1.0M" and not "$1000K".
+  if (a >= 1e9 || Math.round(a / 1e5) / 10 >= 1000) return `${s}$${(a / 1e9).toFixed(1)}B`;
+  if (a >= 1e6 || Math.round(a / 1e3) >= 1000) return `${s}$${(a / 1e6).toFixed(1)}M`;
   if (a >= 1e3) return `${s}$${Math.round(a / 1e3)}K`;
   return `${s}$${Math.round(a)}`;
 }

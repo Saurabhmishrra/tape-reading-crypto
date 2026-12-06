@@ -8,6 +8,10 @@ import { mountDrawer } from './ui/drawer';
 import { mountFooter } from './ui/footer';
 import { mountTopbar } from './ui/topbar';
 import { fmtIst } from './util/format';
+import { demoLiveScorecard, synthetic, SYNTH_LIVE_START } from './dev/synthetic';
+import { gradeFor } from './grade/gradeFor';
+import { MapRenderer } from './ui/map/renderer';
+import type { Scorecard } from './types';
 
 const app = document.getElementById('app')!;
 const top = mountTopbar(() => { /* coin wiring arrives with the data tasks */ });
@@ -16,12 +20,8 @@ const drawer = mountDrawer();
 const main = document.createElement('main');
 main.className = 'stage';
 main.innerHTML = `
-  <section class="map" aria-label="Liquidity map">
-    <div class="map-empty">
-      <div class="ramp" aria-hidden="true"></div>
-      <p class="map-title">The map starts when the page opens.</p>
-      <p class="map-sub">Order-book depth and levels draw here, each one graded against random levels.</p>
-    </div>
+  <section class="map map-live" aria-label="Liquidity map">
+    <canvas class="map-canvas" role="img" aria-label="Liquidity heatmap of resting orders, with candles, large trades and graded levels"></canvas>
   </section>
   <aside class="ladder" aria-label="Level ladder">
     <h2 class="ladder-title">Levels</h2>
@@ -33,3 +33,29 @@ app.append(top.el, main, drawer.el, mountFooter());
 const tick = () => top.setClock(fmtIst(Date.now()));
 tick();
 setInterval(tick, 15_000);
+
+// Demo data until live feeds are wired (Task 15): history up front, then one new column a second.
+const demo = new MapRenderer(main.querySelector<HTMLCanvasElement>('.map-canvas')!);
+const data = synthetic(1);
+const stream = (n: number) => {
+  const tEnd = data.columns[n - 1]!.t;
+  demo.setCandles(data.candles.filter((c) => c.t <= tEnd));
+};
+demo.setCandles(data.candles.filter((c) => c.t <= data.columns[SYNTH_LIVE_START - 1]!.t));
+for (const c of data.columns.slice(0, SYNTH_LIVE_START)) demo.pushColumn(c);
+const tHist = data.columns[SYNTH_LIVE_START - 1]!.t;
+demo.addPrints(data.prints.filter((p) => p.t <= tHist));
+demo.addLiqs(data.liqs.filter((l) => l.t <= tHist));
+let ref: Scorecard | null = null;
+const grade = () => demo.setLevels(data.levels.map((l) => ({ ...l, grade: gradeFor(l, demoLiveScorecard(), ref) })));
+grade();
+fetch(`${import.meta.env.BASE_URL}reference.json`).then((r) => r.json()).then((j: Scorecard) => { ref = j; grade(); }).catch(() => { /* offline: levels stay collecting */ });
+let next = SYNTH_LIVE_START;
+setInterval(() => {
+  if (next >= data.columns.length) return;
+  const c = data.columns[next++]!;
+  demo.addPrints(data.prints.filter((p) => p.t >= c.t - 5000 && p.t < c.t));
+  demo.addLiqs(data.liqs.filter((l) => l.t >= c.t - 5000 && l.t < c.t));
+  stream(next);
+  demo.pushColumn(c);
+}, 1000);
