@@ -161,6 +161,16 @@ describe('recording on request', () => {
     expect(m.recorder.health.recording).toBe(false);
   });
 
+  it('reports what is already stored before any new flush', async () => {
+    const fresh = new MarketRecorder('ETH'); // the first test stored ETH events spanning 7000 ms
+    expect(fresh.health.retainedMs).toBe(0);
+    await fresh.loaded;
+    expect(fresh.health.retainedMs).toBe(7000);
+    expect(fresh.health.recording).toBe(false);
+    expect(retentionCopy(fresh.health.recording, fresh.health.retainedMs))
+      .toBe('Recording is stopped. This device holds less than a minute.');
+  });
+
   it('counts UTF-8 bytes, not characters times two', () => {
     expect(payloadBytes('é')).toBe(2);
     expect(payloadBytes('abc')).toBe(3);

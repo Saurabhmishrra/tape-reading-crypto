@@ -65,7 +65,8 @@ export function retentionCopy(recording: boolean, retainedMs: number) {
   const unit = minutes === 1 ? 'minute' : 'minutes';
   if (recording) return minutes < 1 ? 'Recording. Less than a minute kept so far.'
     : `Recording keeps the last ${minutes} ${unit} on this device.`;
-  return retainedMs > 0 ? `Recording is stopped. This device holds the last ${minutes < 1 ? 'less than a minute' : minutes + ' ' + unit}.`
+  return retainedMs > 0 ? (minutes < 1 ? 'Recording is stopped. This device holds less than a minute.'
+      : `Recording is stopped. This device holds the last ${minutes} ${unit}.`)
     : 'Nothing is recorded until you press Record.';
 }
 

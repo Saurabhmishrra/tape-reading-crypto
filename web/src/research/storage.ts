@@ -100,7 +100,13 @@ export class MarketRecorder {
   readonly health: CaptureHealth = { state: typeof indexedDB === 'undefined' ? 'unavailable' : 'ready',
     recording: false, retainedMs: 0, events: 0, rejected: 0, duplicates: 0, late: 0, unlinked: 0, gaps: 0 };
 
-  constructor(private coin: Coin) {}
+  /** Settles once health.retainedMs reflects what is already stored for this coin (reload, coin switch). */
+  readonly loaded: Promise<void>;
+
+  constructor(private coin: Coin) {
+    this.loaded = typeof indexedDB === 'undefined' ? Promise.resolve()
+      : retainedSpan(coin).then(span => { this.health.retainedMs = Math.max(this.health.retainedMs, span); }, () => {});
+  }
 
   /** Capture is off until the user asks; turning it off keeps what was already queued. */
   setRecording(on: boolean) {
