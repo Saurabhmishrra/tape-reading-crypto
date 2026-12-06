@@ -21,7 +21,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 #app {
   display: grid; height: 100vh; height: 100dvh;
   grid-template-columns: minmax(0, 1fr) 396px;
-  grid-template-rows: 50px minmax(0, 1fr) 196px 42px 28px;
+  grid-template-rows: 50px minmax(0, 1fr) 240px 42px 28px;
 }
 
 /* Top bar */

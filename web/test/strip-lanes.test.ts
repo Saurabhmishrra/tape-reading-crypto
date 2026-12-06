@@ -139,6 +139,17 @@ describe('TapeStrip', () => {
   });
 });
 
+describe('TapeStrip coin guard', () => {
+  it('ignores a lanes message for another coin', () => {
+    const store = createStore('BTC');
+    const strip = new TapeStrip(document.createElement('canvas'), store, new Map() as unknown as Storage);
+    const T = 8_000_000_000_000 - (8_000_000_000_000 % DT);
+    store.set({ lanes: { kind: 'lanes', coin: 'ETH', ...msg(T, 4, () => [[0, 1, 1]]) } });
+    expect(strip.bufferedBuckets()).toBe(0);
+    strip.destroy();
+  });
+});
+
 describe('mode persistence', () => {
   const mem = () => {
     const m = new Map<string, string>();

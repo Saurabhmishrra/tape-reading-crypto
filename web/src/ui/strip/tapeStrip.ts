@@ -42,7 +42,7 @@ export class TapeStrip {
     const onView = (e: Event) => { this.view = (e as CustomEvent<MapViewDetail>).detail; this.schedule(); };
     window.addEventListener('map:view', onView);
     this.offs.push(() => window.removeEventListener('map:view', onView));
-    this.offs.push(store.on('lanes', m => { if (m) { this.buf.append(m); this.schedule(); } }));
+    this.offs.push(store.on('lanes', m => { if (m && m.coin === store.get().coin) { this.buf.append(m); this.schedule(); } }));
     this.offs.push(store.on('epoch', () => { this.buf.clear(); this.schedule(); }));
     for (const key of ['sweeps', 'hits', 'gradedLevels'] as const) this.offs.push(store.on(key, () => this.schedule()));
     if (typeof ResizeObserver !== 'undefined') {
@@ -96,7 +96,7 @@ export class TapeStrip {
 
     const { store } = this;
     const pl = v.plotLeft, pw = v.plotWidth, span = v.t1 - v.t0;
-    const colX = pl + pw + 8;
+    const colX = pl + pw + 5;
     const view = { t0: v.t0, t1: v.t1 };
     const cols = laneColumns(this.buf, view, pw, this.mode);
     const lanes = cols.buy.length, labels = laneLabels(this.mode);
@@ -145,7 +145,7 @@ export class TapeStrip {
     for (let i = 0; i < lanes; i++) {
       g.fillStyle = i % 2 ? 'rgba(255,255,255,.012)' : 'rgba(0,0,0,0)';
       g.fillRect(pl, ly(i), pw, laneH);
-      g.fillStyle = PALETTE.muted; g.font = `${lanes > 6 ? 10 : 11}px ${FONT_UI}`;
+      g.fillStyle = PALETTE.muted; g.font = `${lanes > 6 ? 9.5 : 11}px ${FONT_UI}`;
       g.fillText(this.mode === 'market' ? labels[i]! : shortLabel(labels[i]!), colX, ly(i) + laneH / 2);
       g.strokeStyle = PALETTE.rule;
       const y = Math.round(ly(i)) + 0.5;
