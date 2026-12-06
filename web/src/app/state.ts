@@ -46,6 +46,8 @@ export interface AppState {
   tapeNotes: TapeNote[];
 }
 
+/** Same floors as print hits. */
+export const ABSORB_NOTE_USD = { BTC: 100_000, ETH: 50_000 } as const;
 export const CAPS = { sweeps: 200, absorbs: 200, hits: 200, tapePrints: 400, tapeNotes: 200 } as const;
 
 const perCoin = (): Partial<AppState> => ({
@@ -93,7 +95,10 @@ export function createStore(coin: Coin = 'BTC') {
       if (!items.length) return;
       set({ hits: newest([...state.hits, ...items], CAPS.hits), tapeNotes: addNotes(items.map(h => ({ kind: 'hit', ...h }))) });
     },
-    /** Upserts by (venue, side, px, t): a re-emit replaces the earlier item and updates its tape entry in place. */
+    /**
+     * Upserts by (venue, side, px, t): a re-emit replaces the earlier item and updates its tape entry in place.
+     * A cohort becomes a tape note only once its cumulative takerUsd reaches ABSORB_NOTE_USD (R29); `absorbs` keeps all.
+     */
     pushAbsorbs(items: Absorb[]) {
       if (!items.length) return;
       const absorbs = [...state.absorbs];
@@ -104,7 +109,8 @@ export function createStore(coin: Coin = 'BTC') {
         if (at >= 0) absorbs[at] = item; else absorbs.push(item);
         const note: TapeNote = { kind: 'absorb', ...item };
         const spot = tape.findIndex(n => n.kind === 'absorb' && cohort(n) === cohort(item));
-        if (spot >= 0) tape[spot] = note; else fresh.push(note);
+        if (spot >= 0) tape[spot] = note;
+        else if (item.takerUsd >= ABSORB_NOTE_USD[state.coin]) fresh.push(note);
       }
       set({ absorbs: newest(absorbs, CAPS.absorbs), tapeNotes: addNotes(fresh, tape) });
     },

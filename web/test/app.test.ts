@@ -105,14 +105,14 @@ describe('store', () => {
   });
   it('absorbs upsert by (venue, side, px, t); the tape entry updates in place', () => {
     const store = createStore('BTC');
-    const a: Absorb = { t: 10, venue: 'binance_perp', side: 'ask', px: 100, refills: 2, takerUsd: 5 };
+    const a: Absorb = { t: 10, venue: 'binance_perp', side: 'ask', px: 100, refills: 2, takerUsd: 500_000 };
     store.pushAbsorbs([a]);
     store.pushTape([trade({ t: 20 })]);
-    store.pushAbsorbs([{ ...a, refills: 3, takerUsd: 9 }]);
+    store.pushAbsorbs([{ ...a, refills: 3, takerUsd: 600_000 }]);
     store.pushAbsorbs([{ ...a, t: 11 }]);
     const s = store.get();
     expect(s.absorbs).toHaveLength(2);
-    expect(s.absorbs.find(x => x.t === 10)).toMatchObject({ refills: 3, takerUsd: 9 });
+    expect(s.absorbs.find(x => x.t === 10)).toMatchObject({ refills: 3, takerUsd: 600_000 });
     const notes = s.tapeNotes.filter((i): i is Extract<TapeNote, { kind: 'absorb' }> => i.kind === 'absorb');
     expect(notes).toHaveLength(2);
     expect(notes.find(n => n.t === 10)!.refills).toBe(3);

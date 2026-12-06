@@ -264,3 +264,30 @@ describe('TapeList hit lookup', () => {
     expect(rows()[0]!.textContent).toContain('Hit Stops $2.2M at 45,780.');
   });
 });
+
+describe('absorb note threshold (R29)', () => {
+  const a = { t: 4, venue: 'okx_perp' as const, side: 'bid' as const, px: 45_990 };
+  it('makes no note below $100K on BTC, one when it crosses, then updates in place', () => {
+    const store = createStore('BTC');
+    store.pushTape([]);
+    store.pushSweeps([sweepNote(9)]);
+    store.pushAbsorbs([{ ...a, refills: 2, takerUsd: 186 }]);
+    store.pushAbsorbs([{ ...a, refills: 3, takerUsd: 99_999 }]);
+    expect(store.get().tapeNotes.filter(n => n.kind === 'absorb')).toHaveLength(0);
+    expect(store.get().absorbs).toHaveLength(1);
+    store.pushAbsorbs([{ ...a, refills: 4, takerUsd: 100_000 }]);
+    // t=4 sits after the t=9 sweep (newest first)
+    expect(store.get().tapeNotes.map(n => n.kind)).toEqual(['sweep', 'absorb']);
+    store.pushAbsorbs([{ ...a, refills: 5, takerUsd: 150_000 }]);
+    const notes = store.get().tapeNotes.filter(n => n.kind === 'absorb');
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ refills: 5, takerUsd: 150_000 });
+  });
+  it('uses $50K on ETH', () => {
+    const store = createStore('ETH');
+    store.pushAbsorbs([{ ...a, refills: 2, takerUsd: 49_999 }]);
+    expect(store.get().tapeNotes).toHaveLength(0);
+    store.pushAbsorbs([{ ...a, refills: 3, takerUsd: 50_000 }]);
+    expect(store.get().tapeNotes).toHaveLength(1);
+  });
+});
