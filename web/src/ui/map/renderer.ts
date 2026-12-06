@@ -2,6 +2,7 @@ import type { Candle, GridColumn, Level, Liq, Trade } from '../../types';
 import type { Grade } from '../../grade/gradeFor';
 import { fmtUsd } from '../../util/format';
 import { autoWindow, heatColor } from './heat';
+import { pruneBefore, stripGeometry } from './strip';
 import { TYPE_NAME, levelStyle } from './levels';
 import { FONT_NUM, FONT_UI, PALETTE } from './palette';
 
@@ -10,7 +11,6 @@ export type GradedLevel = Level & { grade: Grade };
 
 const AXIS_W = 66; // price labels, right
 const AXIS_H = 26; // time labels, bottom
-const STRIP_CAP = 4096; // columns held in the offscreen strip
 const MIN_SPAN = 60_000;
 const MAX_SPAN = 8 * 3_600_000;
 const NICE_MIN = [1, 2, 5, 10, 15, 30, 60, 120, 240];
@@ -51,6 +51,7 @@ export class MapRenderer {
   private strip: HTMLCanvasElement;
   private sctx: CanvasRenderingContext2D;
   private stripRows = 0;
+  private stripCap = 4096; // columns held in the offscreen strip
   private win = { lo: 1e4, hi: 1e7 };
   private winAt = 0;
   private mode: 'size' | 'sides' = 'size';
@@ -68,7 +69,7 @@ export class MapRenderer {
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
     this.strip = document.createElement('canvas');
-    this.sctx = this.strip.getContext('2d', { willReadFrequently: true })!;
+    this.sctx = this.strip.getContext('2d')!;
     this.bindEvents();
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
@@ -99,7 +100,7 @@ export class MapRenderer {
     if (this.cols.length === 1 && c.t > this.colT0) this.colMs = c.t - this.colT0; // cadence from the first pair
     let idx = Math.round((c.t - this.colT0) / this.colMs);
     if (idx < 0) return;
-    if (idx >= STRIP_CAP) { this.trim(Math.floor(STRIP_CAP / 4)); idx = Math.round((c.t - this.colT0) / this.colMs); }
+    if (idx >= this.stripCap) { this.trim(Math.floor(this.stripCap / 4)); idx = Math.round((c.t - this.colT0) / this.colMs); }
     this.cols[idx] = c;
     const top = c.p0 + c.bids.length * c.bin;
     if (c.p0 < this.stripTop - this.stripRows * this.bin || top > this.stripTop) {
@@ -118,15 +119,22 @@ export class MapRenderer {
 
   private initView(c: GridColumn): void {
     const last = this.candles[this.candles.length - 1];
-    const mid = last ? last.c : c.p0 + (c.bids.length / 2) * c.bin;
-    const half = (c.bids.length * c.bin) / 4;
-    this.view = { t0: c.t + this.colMs - 25 * 60_000, t1: c.t + this.colMs, p0: mid - half, p1: mid + half };
+    const t1 = c.t + this.colMs, t0 = t1 - 25 * 60_000;
+    const vis = this.candles.filter((k) => k.t + 60_000 >= t0 && k.t <= t1);
+    let mid = last ? last.c : c.p0 + (c.bids.length / 2) * c.bin;
+    let half = (c.bids.length * c.bin) / 4;
+    if (vis.length) {
+      const hi = Math.max(...vis.map((k) => k.h)), lo = Math.min(...vis.map((k) => k.l));
+      mid = (hi + lo) / 2;
+      half = Math.max(((hi - lo) * 2.5) / 2, mid * 0.004);
+    }
+    this.view = { t0, t1, p0: mid - half, p1: mid + half };
     this.viewSet = true;
   }
 
   setCandles(c: Candle[]): void { this.candles = c; this.invalidate(); }
-  addPrints(t: Trade[]): void { this.prints.push(...t); this.invalidate(); }
-  addLiqs(l: Liq[]): void { this.liqs.push(...l); this.invalidate(); }
+  addPrints(t: Trade[]): void { this.prints = pruneBefore([...this.prints, ...t], this.colT0); this.invalidate(); }
+  addLiqs(l: Liq[]): void { this.liqs = pruneBefore([...this.liqs, ...l], this.colT0); this.invalidate(); }
   setLevels(l: GradedLevel[]): void { this.levels = l; this.invalidate(); }
 
   /** Window to the latest data, keeping the current time span. */
@@ -141,11 +149,17 @@ export class MapRenderer {
   // ---- strip --------------------------------------------------------------------------------------
 
   private initStrip(c: GridColumn): void {
-    this.stripRows = c.bids.length * 3;
-    this.stripTop = c.p0 + c.bids.length * 2 * c.bin;
-    this.strip.width = STRIP_CAP;
-    this.strip.height = this.stripRows;
+    this.sizeStrip(c);
     this.win = autoWindow([c.bids, c.asks]);
+  }
+
+  private sizeStrip(c: GridColumn): void {
+    const g = stripGeometry(c.bids.length);
+    this.stripRows = g.rows;
+    this.stripCap = g.cols;
+    this.stripTop = c.p0 + c.bids.length * c.bin + Math.floor((g.rows - c.bids.length) / 2) * c.bin;
+    this.strip.width = g.cols;
+    this.strip.height = g.rows;
   }
 
   private paintColumn(idx: number, c: GridColumn): void {
@@ -188,11 +202,8 @@ export class MapRenderer {
     const first = this.cols.find((c) => c);
     if (!first) return;
     const last = recentre ?? this.lastColumn() ?? first;
-    this.stripRows = last.bids.length * 3;
-    this.stripTop = last.p0 + last.bids.length * 2 * last.bin;
-    this.strip.width = STRIP_CAP;
-    this.strip.height = this.stripRows;
-    this.sctx.clearRect(0, 0, STRIP_CAP, this.stripRows);
+    this.sizeStrip(last);
+    this.sctx.clearRect(0, 0, this.stripCap, this.stripRows);
     for (let i = 0; i < this.cols.length; i++) {
       const c = this.cols[i];
       if (c) this.paintColumn(i, c);
@@ -202,6 +213,8 @@ export class MapRenderer {
   private trim(k: number): void {
     this.cols.splice(0, k);
     this.colT0 += k * this.colMs;
+    this.prints = pruneBefore(this.prints, this.colT0);
+    this.liqs = pruneBefore(this.liqs, this.colT0);
     this.rebuildStrip();
   }
 
@@ -252,7 +265,10 @@ export class MapRenderer {
       const v = this.view;
       if (e.shiftKey) {
         const pa = this.pAt(y);
-        v.p0 = pa - (pa - v.p0) * f; v.p1 = pa + (v.p1 - pa) * f;
+        const minSpan = 20 * this.bin;
+        let k = f;
+        if ((v.p1 - v.p0) * k < minSpan) k = minSpan / (v.p1 - v.p0);
+        v.p0 = pa - (pa - v.p0) * k; v.p1 = pa + (v.p1 - pa) * k;
       } else {
         const span = Math.min(MAX_SPAN, Math.max(MIN_SPAN, (v.t1 - v.t0) * f));
         if (this.live) { v.t0 = v.t1 - span; this.targetT1 = v.t1; } // live: the right edge stays put
@@ -323,8 +339,8 @@ export class MapRenderer {
     this.drawHeat(g, p);
     this.drawGrid(g, p);
     this.drawLevels(g, p);
-    this.drawCandles(g, p);
     this.drawMarks(g, p);
+    this.drawCandles(g, p);
     g.restore();
     this.drawAxes(g, p);
     this.drawStatus(g, p);
@@ -375,19 +391,24 @@ export class MapRenderer {
   private drawCandles(g: CanvasRenderingContext2D, p: { l: number; t: number; w: number; h: number }): void {
     if (!this.candles.length) return;
     const cMs = this.candles.length > 1 ? this.candles[1]!.t - this.candles[0]!.t : 60_000;
-    const bw = Math.max(1, (cMs / (this.view.t1 - this.view.t0)) * p.w * 0.7);
+    const bw = Math.max(1, (cMs / (this.view.t1 - this.view.t0)) * p.w * 0.72);
     for (const c of this.candles) {
       if (c.t + cMs < this.view.t0 || c.t > this.view.t1) continue;
-      const x = this.xOf(c.t + cMs / 2);
+      const x = Math.round(this.xOf(c.t + cMs / 2)) + 0.5;
       const up = c.c >= c.o;
       const yo = this.yOf(c.o), yc = this.yOf(c.c);
-      g.strokeStyle = PALETTE.text; g.fillStyle = up ? PALETTE.text : PALETTE.ink;
-      g.lineWidth = 1;
-      g.beginPath(); g.moveTo(Math.round(x) + 0.5, this.yOf(c.h)); g.lineTo(Math.round(x) + 0.5, this.yOf(c.l)); g.stroke();
-      const top = Math.min(yo, yc), hgt = Math.max(1, Math.abs(yc - yo));
-      if (bw >= 2.5) {
-        g.fillRect(x - bw / 2, top, bw, hgt);
-        g.strokeRect(x - bw / 2 + 0.5, top + 0.5, bw - 1, Math.max(0, hgt - 1));
+      const top = Math.round(Math.min(yo, yc)), hgt = Math.max(2, Math.round(Math.abs(yc - yo)));
+      // wick: a dark halo under a light line keeps it legible over bright cells
+      g.lineWidth = 3; g.strokeStyle = 'rgb(7 11 13 / 0.85)';
+      g.beginPath(); g.moveTo(x, this.yOf(c.h)); g.lineTo(x, this.yOf(c.l)); g.stroke();
+      g.lineWidth = 1; g.strokeStyle = PALETTE.text;
+      g.beginPath(); g.moveTo(x, this.yOf(c.h)); g.lineTo(x, this.yOf(c.l)); g.stroke();
+      if (bw >= 3) {
+        const bx = Math.round(x - bw / 2) + 0.5, bww = Math.max(3, Math.round(bw));
+        g.fillStyle = up ? PALETTE.text : PALETTE.muted;
+        g.fillRect(bx, top, bww, hgt);
+        g.lineWidth = 1; g.strokeStyle = PALETTE.ink;
+        g.strokeRect(bx, top + 0.5, bww, hgt - 1);
       }
     }
   }
@@ -398,22 +419,22 @@ export class MapRenderer {
       if (t.t < t0 || t.t > t1) continue;
       const x = this.xOf(t.t), y = this.yOf(t.px);
       if (y < -20 || y > p.h + 20) continue;
-      const rad = Math.max(3, Math.min(15, 2.2 + 2.7 * Math.log10(Math.max(1, t.usd / 5e4))));
+      const rad = Math.max(2.5, Math.min(9, 0.005 * Math.sqrt(t.usd))); // area ~ usd
       g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2);
       g.fillStyle = t.side === 'buy' ? 'rgb(57 198 227 / 0.55)' : 'rgb(255 122 107 / 0.55)';
       g.fill();
-      g.lineWidth = 1.25; g.strokeStyle = t.side === 'buy' ? PALETTE.bid : PALETTE.ask;
+      g.lineWidth = 1; g.strokeStyle = t.side === 'buy' ? PALETTE.bid : PALETTE.ask;
       g.stroke();
     }
     for (const l of this.liqs) {
       if (l.t < t0 || l.t > t1) continue;
       const x = this.xOf(l.t), y = this.yOf(l.px);
       if (y < -20 || y > p.h + 20) continue;
-      const r = Math.max(3.5, Math.min(11, 2 + 2.4 * Math.log10(Math.max(1, l.usd / 2e4))));
+      const r = Math.max(2.5, Math.min(7, 0.0045 * Math.sqrt(l.usd)));
       g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath();
-      g.fillStyle = l.side === 'long' ? PALETTE.ask : PALETTE.bid;
+      g.fillStyle = l.side === 'long' ? 'rgb(255 122 107 / 0.7)' : 'rgb(57 198 227 / 0.7)';
       g.fill();
-      g.lineWidth = 1.25; g.strokeStyle = PALETTE.ink; g.stroke();
+      g.lineWidth = 1; g.strokeStyle = PALETTE.text; g.stroke();
     }
   }
 

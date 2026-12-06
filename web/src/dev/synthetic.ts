@@ -20,7 +20,7 @@ function rng(seed: number) {
   };
 }
 
-interface Wall { price: number; usd: number; born: number; dies: number; side: 'bid' | 'ask'; pull: boolean }
+interface Wall { price: number; usd: number; born: number; dies: number; width: number; pull: boolean; goneAt: number }
 
 export function synthetic(seed: number) {
   const r = rng(seed);
@@ -49,17 +49,22 @@ export function synthetic(seed: number) {
     });
   }
 
-  // Resting walls: some persist, some get pulled as price approaches.
+  // Resting walls: gaussian ridges that live for minutes; some are pulled as price approaches, some get eaten.
   const walls: Wall[] = [];
-  for (let i = 0; i < 26; i++) {
-    const born = Math.floor(r() * SYNTH_TOTAL_COLS * 0.85);
+  for (let i = 0; i < 16; i++) {
+    const born = Math.floor(r() * SYNTH_TOTAL_COLS * 0.8);
     const centre = px[Math.min(px.length - 1, born * (COL_MS / 1000))]!;
-    const off = (30 + r() * 520) * (r() < 0.5 ? -1 : 1);
+    const off = (40 + r() * 480) * (r() < 0.5 ? -1 : 1);
     walls.push({
-      price: centre + off, usd: Math.exp(Math.log(8e5) + r() * Math.log(16)),
-      born, dies: born + 120 + Math.floor(r() * 700), side: off < 0 ? 'bid' : 'ask', pull: r() < 0.35,
+      price: centre + off, usd: Math.exp(Math.log(2.5e6) + r() * Math.log(5)), born, dies: born + 70 + Math.floor(r() * 360),
+      width: 2 + r() * 3, pull: r() < 0.4, goneAt: -1,
     });
   }
+  // smooth noise in absolute price and slowly in time: calm bands, no grain
+  const ph = [r() * 6.28, r() * 6.28, r() * 6.28, r() * 6.28];
+  const field = (price: number, i: number) =>
+    1 + 0.22 * Math.sin(price * 0.021 + ph[0]! + i * 0.0011) + 0.15 * Math.sin(price * 0.047 + ph[1]! - i * 0.0019)
+      + 0.1 * Math.sin(price * 0.009 + ph[2]! + i * 0.0006);
 
   const columns: GridColumn[] = [];
   for (let i = 0; i < SYNTH_TOTAL_COLS; i++) {
@@ -70,21 +75,24 @@ export function synthetic(seed: number) {
     const mi = Math.floor((mid - p0) / BIN);
     for (let b = 0; b < NBINS; b++) {
       const dist = Math.abs(b - mi) * BIN;
-      if (dist < 3) continue; // the spread
-      const base = 2.2e5 * Math.exp(-dist / 260) * (0.4 + r() * 1.3) * (b % 2 === 0 ? 1.5 : 0.6);
+      if (dist < 10) continue; // the spread
+      // depth rises smoothly away from mid and flattens out
+      const base = 5e5 * (1 - Math.exp(-dist / 140)) * field(p0 + b * BIN, i) * (0.97 + r() * 0.06);
       (b < mi ? bids : asks)[b] = base;
     }
     for (const w of walls) {
       if (i < w.born || i > w.dies) continue;
       const dist = Math.abs(w.price - mid);
-      if (w.pull && dist < 45) continue; // pulled when price gets close
-      const age = Math.min(1, (i - w.born) / 12);
-      const b0 = Math.floor((w.price - p0) / BIN);
-      for (let k = -1; k <= 1; k++) {
-        const bi = b0 + k;
-        if (bi < 0 || bi >= NBINS) continue;
-        const arr = bi < mi ? bids : asks;
-        arr[bi] = Math.max(arr[bi]!, w.usd * age * (k === 0 ? 1 : 0.45) * (0.9 + r() * 0.2));
+      if (w.goneAt < 0 && ((w.pull && dist < 40) || (w.price < mid) !== (w.price < px[Math.max(0, (i - 1) * (COL_MS / 1000))]!) )) w.goneAt = i;
+      let env = Math.min(1, (i - w.born) / 10);
+      if (w.goneAt >= 0) env *= Math.max(0, 1 - (i - w.goneAt) / 4);
+      if (env <= 0) continue;
+      const sd = w.width * BIN;
+      for (let b = 0; b < NBINS; b++) {
+        const d = (p0 + b * BIN + BIN / 2 - w.price) / sd;
+        if (Math.abs(d) > 3) continue;
+        const arr = b < mi ? bids : asks;
+        arr[b] = arr[b]! + w.usd * env * Math.exp(-0.5 * d * d);
       }
     }
     columns.push({ t: SYNTH_START_MS + i * COL_MS, p0, bin: BIN, bids, asks });
@@ -95,13 +103,13 @@ export function synthetic(seed: number) {
   const liqs: Liq[] = [];
   for (let s = 5; s < secs; s++) {
     const mv = px[s]! - px[s - 5]!;
-    if (r() < 0.045) {
+    if (r() < 0.02) {
       prints.push({
         venue: r() < 0.6 ? 'binance_perp' : 'bybit_perp', coin: 'BTC', t: SYNTH_START_MS + s * 1000, px: px[s]!,
         usd: Math.exp(Math.log(2.5e5) + r() * Math.log(40)), side: r() < 0.5 + Math.max(-0.35, Math.min(0.35, mv / 40)) ? 'buy' : 'sell',
       });
     }
-    if (r() < 0.012 + Math.min(0.03, Math.abs(mv) / 600)) {
+    if (r() < 0.004 + Math.min(0.012, Math.abs(mv) / 1500)) {
       liqs.push({
         venue: 'binance_perp', coin: 'BTC', t: SYNTH_START_MS + s * 1000, px: px[s]!,
         usd: Math.exp(Math.log(1.2e5) + r() * Math.log(25)), side: mv < 0 ? 'long' : 'short',
