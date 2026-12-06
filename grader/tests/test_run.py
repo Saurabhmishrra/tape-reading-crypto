@@ -1,4 +1,5 @@
 import json
+import urllib.error
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -9,6 +10,7 @@ from grader.contract import validate
 from grader.pivots import make_level
 from grader.registry import Registry
 from grader.run import poll_wallets, run
+import websockets
 from grader.store import load, save
 
 NOW = (1_800_000_000_000 // DAY_MS) * DAY_MS + 15 * 60 * MINUTE_MS
@@ -94,3 +96,107 @@ class RunTests(unittest.TestCase):
                 return {"assetPositions": []}
         wallets, orders = poll_wallets(SlowClient(), registry, NOW, 12, lambda: time[0], [])
         self.assertEqual((wallets, orders, time[0]), (2, 0, 12))
+
+
+ADDR = lambda i: "0x%040x" % i
+
+
+class ReachClient(FakeClient):
+    def portfolio(self, addr):
+        return []
+
+    def clearinghouse(self, addr):
+        return {"assetPositions": []}
+
+    def open_orders(self, addr):
+        return []
+
+
+class RobustnessTests(unittest.TestCase):
+    setUp = RunTests.setUp
+    run_grader = RunTests.run_grader
+
+    def test_discovery_survives_dropped_feed(self):
+        async def dropped(*, seconds, found=None, **_):
+            for i in range(3):
+                found.add(ADDR(i + 1))
+            raise websockets.ConnectionClosedError(None, None)
+
+        meta = run(self.data, NOW, 300, ReachClient(), dropped, seed=lambda: [])
+        self.assertTrue(any(e.startswith("discover: ConnectionClosedError") for e in meta["errors"]), meta["errors"])
+        for kind in ("levels_latest", "scorecard", "meta"):
+            self.assertEqual(validate(kind, json.loads((self.data / f"{kind}.json").read_text())), [])
+        self.assertEqual(meta["wallets_known"], 3)
+
+    def test_meta_ctxs_http_error_writes_meta_and_skips_publish(self):
+        self.run_grader()
+        before = {k: (self.data / f"{k}.json").read_bytes() for k in ("levels_latest", "scorecard")}
+        state = load(self.data)
+
+        class Down(FakeClient):
+            def meta_ctxs(self):
+                raise urllib.error.HTTPError("https://api.hyperliquid.xyz/info", 500, "boom", {}, None)
+
+        meta = self.run_grader(NOW + MINUTE_MS, Down())
+        self.assertTrue(any("HTTPError" in e for e in meta["errors"]), meta["errors"])
+        self.assertEqual(json.loads((self.data / "meta.json").read_text()), meta)
+        self.assertEqual(validate("meta", meta), [])
+        for kind, data in before.items():
+            self.assertEqual((self.data / f"{kind}.json").read_bytes(), data)
+        self.assertEqual(load(self.data)["watermark"], state["watermark"])
+
+    def test_candle_failure_writes_meta_and_skips_publish(self):
+        self.run_grader()
+        before = (self.data / "scorecard.json").read_bytes()
+
+        class NoCandles(FakeClient):
+            def candles(self, *a):
+                raise urllib.error.URLError("offline")
+
+        meta = self.run_grader(NOW + MINUTE_MS, NoCandles())
+        self.assertTrue(any("URLError" in e for e in meta["errors"]), meta["errors"])
+        self.assertEqual((self.data / "scorecard.json").read_bytes(), before)
+
+    def poll(self, budget, big=10, small=40):
+        registry = Registry()
+        notional = {}
+        for i in range(big + small):
+            addr = ADDR(i + 1)
+            registry.add(addr, NOW, 1)
+            notional[addr] = (2_000_000 + i * 1000) if i < big else (50_000 + i)
+        calls = []
+
+        class Client:
+            weight_used = 0
+
+            def clearinghouse(self, addr):
+                return {"assetPositions": [{"position": {
+                    "coin": "BTC", "szi": "1", "entryPx": "100", "liquidationPx": None,
+                    "positionValue": str(notional[addr])}}]}
+
+            def open_orders(self, addr):
+                calls.append(addr)
+                return []
+
+            def portfolio(self, addr):
+                return []
+
+        # Positions are known before the order phase, as for wallets polled in earlier runs.
+        for addr, usd in notional.items():
+            registry.record_positions(addr, {"BTC": (1, 100, None, usd)}, NOW)
+        poll_wallets(Client(), registry, NOW, 10**9, lambda: 0, [], weight_budget=budget)
+        return calls, notional
+
+    def test_order_poll_budget(self):
+        calls, notional = self.poll(3000)
+        self.assertLessEqual(len(calls) * 20, 0.35 * 3000)
+        self.assertEqual(len(calls), 50)  # 1,050 weight fits all 50 wallets
+        usd = [notional[a] for a in calls]
+        self.assertEqual(usd[:10], sorted(usd[:10], reverse=True))
+        self.assertTrue(all(u >= 1_000_000 for u in usd[:10]))
+        small_budget, _ = self.poll(600)  # 210 weight: only the 10 big wallets
+        self.assertEqual(len(small_budget), 10)
+        self.assertTrue(all(notional[a] >= 1_000_000 for a in small_budget))
+        leftover, _ = self.poll(1000)  # 350 weight: 10 big and 7 small
+        self.assertEqual(len(leftover), 17)
+        self.assertEqual([notional[a] >= 1_000_000 for a in leftover], [True] * 10 + [False] * 7)

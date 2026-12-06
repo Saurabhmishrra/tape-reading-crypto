@@ -56,6 +56,8 @@ export interface ScoreRow {
   holdout_mean: number | null;
   verdict: Verdict;
   confirmed: boolean;
+  /** Discovery interval excludes 0; absent on the reference scorecard, which keeps its original rule. */
+  exploratory?: boolean;
   swept_real: number | null;
   swept_placebo: number | null;
   rev15_median_bps: number | null;

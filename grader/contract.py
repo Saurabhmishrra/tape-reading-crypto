@@ -186,7 +186,11 @@ def _validate_scorecard(obj, errs):
                       "rows": lambda v: isinstance(v, list)}, "", errs)
     if isinstance(obj, dict) and isinstance(obj.get("rows"), list):
         for i, row in enumerate(obj["rows"]):
-            _check_dict(row, ROW, "rows[%d]" % i, errs)
+            # `exploratory` is optional: the reference scorecard keeps its original rule and omits it.
+            if isinstance(row, dict) and "exploratory" in row and not _bool(row["exploratory"]):
+                errs.append("rows[%d].exploratory: invalid value %r" % (i, row["exploratory"]))
+            _check_dict({k: v for k, v in row.items() if k != "exploratory"} if isinstance(row, dict) else row,
+                        ROW, "rows[%d]" % i, errs)
 
 
 def validate(kind, obj):

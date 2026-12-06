@@ -20,6 +20,7 @@ from .stats import scorecard
 
 HOUR_MS = 60 * cfg.MINUTE_MS
 PUBLISH_RESERVE_S = 120
+API_ERRORS = (OSError, ValueError, KeyError, TypeError, DeadlineExceeded)
 
 
 def candle_rows(raw, end_ms, span):
@@ -49,18 +50,24 @@ def price_context(result):
     return prices, open_interest
 
 
-def poll_wallets(client, registry, now_ms, deadline, clock, errors):
+def poll_wallets(client, registry, now_ms, deadline, clock, errors, weight_budget=None):
+    """Poll positions, trigger orders and PnL until the deadline. Orders may use at most ORDER_BUDGET_SHARE of
+    `weight_budget` (default: the polling window at the per-minute limit), wallets with positions of at least
+    ORDER_LARGE_USD first and largest first; smaller wallets only get what that cap leaves. Positions get the rest."""
     stopped = False
-    wallets_polled = orders_polled = 0
+    wallets_polled = orders_polled = order_attempts = 0
     elapsed_ms = lambda: now_ms + int((clock() - started) * 1000)
     started = clock()
+    if weight_budget is None:
+        weight_budget = max(0.0, deadline - started) / 60 * cfg.WEIGHT_PER_MINUTE
+    order_cap = int(cfg.ORDER_BUDGET_SHARE * weight_budget // cfg.ORDER_WEIGHT)
     picks = registry.choose(now_ms)
     positions = deque(picks["positions"])
     orders = deque(picks["orders"])
     pnls = deque(picks["pnl"])
 
     def poll(kind, addr):
-        nonlocal stopped, wallets_polled, orders_polled
+        nonlocal stopped, wallets_polled, orders_polled, order_attempts
         if clock() >= deadline:
             stopped = True
             return
@@ -70,6 +77,7 @@ def poll_wallets(client, registry, now_ms, deadline, clock, errors):
                 registry.record_positions(addr, p, elapsed_ms())
                 wallets_polled += 1
             elif kind == "orders":
+                order_attempts += 1
                 order_list = client.open_orders(addr)
                 p = registry.wallets[addr]["positions"]
                 registry.record_orders(addr, classify_orders(order_list, p), elapsed_ms())
@@ -89,13 +97,22 @@ def poll_wallets(client, registry, now_ms, deadline, clock, errors):
         poll("positions", positions.popleft())
         if stopped:
             break
+    def notional(addr):
+        wallet = registry.wallets[addr]
+        return sum(p[3] for p in wallet["positions"].values())
+
+    large = sorted((a for a in orders if notional(a) >= cfg.ORDER_LARGE_USD), key=lambda a: (-notional(a), a))
+    orders = deque(large + [a for a in orders if notional(a) < cfg.ORDER_LARGE_USD])
     while not stopped and (positions or orders or pnls):
         for _ in range(min(2 if orders else 8, len(positions))):
             poll("positions", positions.popleft())
             if stopped:
                 break
         if orders and not stopped:
-            poll("orders", orders.popleft())
+            if order_attempts >= order_cap:
+                orders.clear()
+            else:
+                poll("orders", orders.popleft())
         if pnls and not stopped:
             poll("pnl", pnls.popleft())
     return wallets_polled, orders_polled
@@ -148,7 +165,27 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
     book = EpisodeBook(previous["episodes"])
     watermarks = dict(previous["watermark"].get("coins", {}))
     errors = []
-    prices, oi = price_context(client.meta_ctxs())
+
+    def abort(message):
+        """A failed API call must not publish partial data: write meta (with the error) only."""
+        errors.append(message)
+        meta = {
+            "version": 1, "run_started_ms": now_ms, "run_ended_ms": now_ms + int((clock() - started) * 1000),
+            "watermark_ms": min(watermarks.get(c, 0) for c in COINS),
+            "wallets_known": len(registry.wallets), "wallets_polled": 0, "orders_polled": 0,
+            "weight_used": client.weight_used, "coverage": {c: 0.0 for c in COINS},
+            "candles_processed": 0, "episodes_open": len(book.open_real()), "episodes_closed": 0,
+            "gaps": list(previous["watermark"].get("gaps", [])), "errors": errors,
+        }
+        if issues := validate("meta", meta):
+            raise ValueError(f"invalid metadata: {issues}")
+        store.save_meta(data_dir, meta)
+        return meta
+
+    try:
+        prices, oi = price_context(client.meta_ctxs())
+    except API_ERRORS as exc:
+        return abort(f"hyperliquid meta unavailable: {type(exc).__name__}: {exc}")
 
     for_refresh = registry.seed_ms is None or now_ms - registry.seed_ms >= cfg.DAY_MS
     if for_refresh and clock() + 20 < poll_until:
@@ -165,16 +202,19 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
 
     wait = min(cfg.DISCOVERY_SECONDS, max(0, int(poll_until - clock() - 15)))
     if wait >= 5:
+        heard = set()
         try:
-            for addr in asyncio.run(listen(seconds=wait)):
-                registry.add(addr, now_ms)
-        except (OSError, RuntimeError, ValueError) as exc:
-            errors.append(f"trade discovery unavailable: {type(exc).__name__}")
+            heard.update(asyncio.run(listen(seconds=wait, found=heard)) or ())
+        except Exception as exc:  # a dropped feed must never crash the run or skip publishing
+            errors.append(f"discover: {type(exc).__name__}: {exc}"[:200])
+        for addr in heard:
+            registry.add(addr, now_ms)
 
     try:
         if isinstance(client, InfoClient):
             client.deadline = poll_until
-        wallets_polled, orders_polled = poll_wallets(client, registry, now_ms, poll_until, clock, errors)
+        budget = max(0.0, poll_until - clock()) / 60 * cfg.WEIGHT_PER_MINUTE
+        wallets_polled, orders_polled = poll_wallets(client, registry, now_ms, poll_until, clock, errors, budget)
     finally:
         if isinstance(client, InfoClient):
             client.deadline = deadline
@@ -191,15 +231,23 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
     candles_processed = 0
     last_done = now_ms // cfg.MINUTE_MS * cfg.MINUTE_MS - cfg.MINUTE_MS
 
+    fetched = {}
+    try:
+        for coin in COINS:
+            ready = watermarks.get(coin)
+            if ready is None:
+                ready = last_done - max(1, backfill_days * cfg.DAY_MS // cfg.MINUTE_MS) * cfg.MINUTE_MS
+            first = ready + cfg.MINUTE_MS
+            start = max(last_done - (cfg.CANDLE_LIMIT - 1) * cfg.MINUTE_MS,
+                        min(first - cfg.DAY_MS, last_done - cfg.DAY_MS))
+            daily = candle_rows(client.candles(coin, "1d", now_ms - 16 * cfg.DAY_MS, now_ms), now_ms, cfg.DAY_MS)
+            minute = candle_rows(client.candles(coin, "1m", start, now_ms), now_ms, cfg.MINUTE_MS)
+            fetched[coin] = first, daily, minute
+    except API_ERRORS as exc:
+        return abort(f"hyperliquid candles unavailable: {type(exc).__name__}: {exc}")
+
     for coin in COINS:
-        ready = watermarks.get(coin)
-        if ready is None:
-            ready = last_done - max(1, backfill_days * cfg.DAY_MS // cfg.MINUTE_MS) * cfg.MINUTE_MS
-        first = ready + cfg.MINUTE_MS
-        start = max(last_done - (cfg.CANDLE_LIMIT - 1) * cfg.MINUTE_MS,
-                    min(first - cfg.DAY_MS, last_done - cfg.DAY_MS))
-        daily = candle_rows(client.candles(coin, "1d", now_ms - 16 * cfg.DAY_MS, now_ms), now_ms, cfg.DAY_MS)
-        minute = candle_rows(client.candles(coin, "1m", start, now_ms), now_ms, cfg.MINUTE_MS)
+        first, daily, minute = fetched[coin]
         levels = levels_at(coin, snapshot_ms, daily, minute, prices[coin])
         for (kind, scope), rows in clusters[coin].items():
             for row in rows:

@@ -23,6 +23,7 @@ function toState(r: ScoreRow): Grade['state'] {
 
 /**
  * The single grading path. Walls look in `device` then `ref`; every other type looks in `live` then `ref`.
+ * A live or device row is used only when confirmed; the reference row is the fallback.
  * When no source has enough data the level is `collecting`, carrying the largest n seen.
  */
 export function gradeFor(
@@ -34,6 +35,11 @@ export function gradeFor(
   const order: Array<[Grade['source'], ScoreRow | null]> = level.type === 'wall'
     ? [['device', find(device, level)], ['ref', find(ref, level)]]
     : [['live', find(live, level)], ['ref', find(ref, level)]];
+  // Rows computed from our own data (live, device) count only when confirmed (R16); otherwise the reference
+  // row speaks. An unconfirmed row is shown (exploratory or random) only when no reference row has enough data.
+  for (const [source, r] of order) {
+    if (enough(r) && (source === 'ref' || r.confirmed)) return { state: toState(r), d: r.d_held, n: r.n, source };
+  }
   for (const [source, r] of order) {
     if (enough(r)) return { state: toState(r), d: r.d_held, n: r.n, source };
   }

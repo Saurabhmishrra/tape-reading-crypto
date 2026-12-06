@@ -83,3 +83,13 @@ def save(data_dir: Path, state, outputs):
     finally:
         for temp in staged.values():
             temp.unlink(missing_ok=True)
+
+
+def save_meta(data_dir: Path, meta):
+    """Replace only meta.json, for a run that must not publish levels, scorecard or state."""
+    path = data_dir / "meta.json"
+    temp = _stage(path, _json(meta) + b"\n")
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)

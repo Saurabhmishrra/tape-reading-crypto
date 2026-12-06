@@ -48,7 +48,8 @@ Top level: `version`, `source` (`grader`, `tape_reader` or `device`), `generated
 | `ci` | Block-bootstrap 95% interval of the difference, `null` when too few blocks |
 | `holdout_mean` | Mean difference on the newest 30% of blocks, or `null` |
 | `verdict` | `beats`, `worse`, `not_confirmed`, `unclear`, `too_few` |
-| `confirmed` | True when `n >= 20` |
+| `exploratory` | Optional (grader and device rows only). True when `n >= 20`, there are at least 10 blocks, and the bootstrap interval of the oldest 70% of blocks (discovery) excludes 0 |
+| `confirmed` | Grader and device rows (ruling R16): an exploratory row is confirmed when its newest 30% of blocks (held out), block-bootstrapped (1,000 draws, seed 1), put at most the Holm threshold of draws on the wrong side of 0, i.e. a one-sided 95% interval that excludes 0 after Holm correction at 0.05 across the exploratory rows only. The site uses a live row only when confirmed, otherwise it falls back to the reference row. Reference (`tape_reader`) rows keep the original rule: `n >= 20` with a `beats` or `worse` verdict. Shared test vectors: `fixtures/confirmation_vectors.json` |
 | `swept_real`, `swept_placebo` | Share swept (far-edge types), else `null` |
 | `rev15_median_bps`, `rev60_median_bps` | Median move back 15 and 60 min after a sweep, else `null` |
 | `pulled_share` | Share of wall episodes pulled before touch, else `null` |
@@ -69,7 +70,9 @@ stop_pool, round) have only the pooled and per-side rows.
 | `candles_processed` | Candles graded this run |
 | `episodes_open`, `episodes_closed` | Episode counts after the run |
 | `gaps` | List of `{from_ms, to_ms}` stretches not graded (beyond candle reach) |
-| `errors` | Error messages from the run |
+| `errors` | Error messages from the run: `discover: <type>: <msg>` when the trade feed dropped, `hyperliquid meta unavailable: ...` / `hyperliquid candles unavailable: ...` when an API call failed |
+
+When `meta_ctxs()` or `candles()` fails the run writes only `meta.json` (with the error) and publishes no levels, scorecard or state.
 
 ## Episode row (episodes/YYYY-MM-DD.jsonl.gz)
 

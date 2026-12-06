@@ -5,9 +5,6 @@ Pair = (block, d_held, real_row). d_held = held(real) - mean held(its closed pla
 resampled; the verdict uses the older blocks as discovery and the newest 30% as holdout.
 """
 import random
-from math import comb
-
-from .config import EPISODE_MS
 from collections import defaultdict
 
 H6_MS = 6 * 3600 * 1000
@@ -52,8 +49,8 @@ def pair_up(rows):
     return out
 
 
-def _boot(blocks, n_boot, seed):
-    """95% interval of the pooled mean when whole blocks (each [sum, n]) are resampled with replacement."""
+def _draws(blocks, n_boot, seed):
+    """Sorted pooled means when whole blocks (each [sum, n]) are resampled with replacement."""
     rnd = random.Random(seed)
     k = len(blocks)
     means = []
@@ -61,6 +58,12 @@ def _boot(blocks, n_boot, seed):
         pick = rnd.choices(blocks, k=k)
         means.append(sum(b[0] for b in pick) / sum(b[1] for b in pick))
     means.sort()
+    return means
+
+
+def _boot(blocks, n_boot, seed):
+    """95% interval of the pooled mean over block resamples."""
+    means = _draws(blocks, n_boot, seed)
     return means[int(0.025 * n_boot)], means[int(0.975 * n_boot) - 1]
 
 
@@ -95,37 +98,14 @@ def bootstrap(pairs, n_boot=1000, seed=1, min_blocks=10, holdout_frac=0.3):
     return out
 
 
-def _confirmation(pairs, verdict, placebos):
-    if len(pairs) < MIN_N or verdict not in ("beats", "worse"):
-        return 1.0
-    blocks = sorted({p[0] for p in pairs})
-    cutoff = blocks[len(blocks) - holdout_k(len(blocks))] * H6_MS
-    direction = 1 if verdict == "beats" else -1
-    windows = []
-    for block, effect, r in pairs:
-        episodes = [r, *placebos[r["id"]]]
-        start = min(q["open_ms"] for q in episodes)
-        end = max(max(q["close_ms"], q["open_ms"] + EPISODE_MS * (2 if q.get("far") is not None else 1))
-                  for q in episodes)
-        windows.append((start, end, r["id"], block, effect))
-    discovery = defaultdict(lambda: [0.0, 0])
-    holdout = defaultdict(lambda: [0.0, 0])
-    last_end = -1
-    for start, end, _, block, effect in sorted(windows):
-        if start <= last_end or end < start or block_of(start) != block or block_of(end) != block:
-            continue
-        slot = (discovery if end < cutoff else holdout)[block]
-        slot[0] += effect
-        slot[1] += 1
-        last_end = end
-    if any(len(group) < 6 or sum(b[1] for b in group.values()) < 10 for group in (discovery, holdout)):
-        return 1.0
-    lo, hi = _boot(list(discovery.values()), 1000, 1)
-    if not (lo > 0 if direction > 0 else hi < 0):
-        return 1.0
-    effects = [value for value, _ in holdout.values() if abs(value) > 1e-10]
-    signs = sum(value * direction > 0 for value in effects)
-    return sum(comb(len(effects), k) for k in range(signs, len(effects) + 1)) / 2 ** len(effects)
+def row_key(row):
+    """Stable string key for a scorecard row; `-` stands for a null scope."""
+    return "|".join("-" if row[k] is None else str(row[k]) for k in ("coin", "type", "scope", "side", "bucket"))
+
+
+def _p_wrong_side(blocks, direction, n_boot, seed):
+    """One-sided bootstrap p: share of block-resampled means that are not on the discovery side of 0."""
+    return sum(m * direction <= 0 for m in _draws(blocks, n_boot, seed)) / n_boot
 
 
 def _holm(probabilities, alpha=0.05):
@@ -133,6 +113,32 @@ def _holm(probabilities, alpha=0.05):
         if p_value > alpha / (len(probabilities) - rank):
             break
         yield index
+
+
+def confirm(rows, blocks, n_boot=1000, seed=1, min_blocks=10, alpha=0.05):
+    """Ruling R16, shared with web/src/grade/confirmation.ts and contract/fixtures/confirmation_vectors.json.
+
+    `blocks` maps row_key(row) to [[block, sum_d, count], ...]. A row is exploratory when n >= 20, it has at least
+    `min_blocks` blocks, and the bootstrap interval of its oldest 70% of blocks excludes 0. It is confirmed when its
+    newest 30% of blocks, block-bootstrapped, have a one-sided p (share of draws on the wrong side of 0) that passes
+    Holm at `alpha` across the exploratory rows only. Sets `exploratory` and `confirmed` on every row."""
+    pending = {}
+    for index, row in enumerate(rows):
+        row["exploratory"] = row["confirmed"] = False
+        ordered = sorted(blocks.get(row_key(row), []))
+        if row["n"] < MIN_N or len(ordered) < max(min_blocks, 2):
+            continue
+        k = holdout_k(len(ordered))
+        discovery = [[b[1], b[2]] for b in ordered[:len(ordered) - k]]
+        lo, hi = _boot(discovery, n_boot, seed)
+        if lo > 0 or hi < 0:
+            row["exploratory"] = True
+            pending[index] = _p_wrong_side([[b[1], b[2]] for b in ordered[len(ordered) - k:]],
+                                           1 if lo > 0 else -1, n_boot, seed)
+    keys = list(pending)
+    for position in _holm([pending[i] for i in keys], alpha):
+        rows[keys[position]]["confirmed"] = True
+    return rows
 
 
 def _median(xs):
@@ -193,9 +199,14 @@ def scorecard(rows, now_ms, window_days=28, source="grader"):
                                          order.get(k[4], 1), k[4]))
     out = [_row(*k, groups[k], plac_by_parent) for k in keys]
     if source != "tape_reader":
-        probabilities = [_confirmation(groups[k], row["verdict"], plac_by_parent) for k, row in zip(keys, out)]
-        confirmed = set(_holm(probabilities))
-        for index, row in enumerate(out):
-            row["confirmed"] = index in confirmed
+        per_block = {}
+        for k, row in zip(keys, out):
+            sums = {}
+            for b, d, _ in groups[k]:
+                cell = sums.setdefault(b, [b, 0.0, 0])
+                cell[1] += d
+                cell[2] += 1
+            per_block[row_key(row)] = list(sums.values())
+        confirm(out, per_block)
     return {"version": 1, "source": source, "generated_ms": now_ms,
             "window": {"from_ms": start, "to_ms": now_ms, "days": window_days}, "rows": out}

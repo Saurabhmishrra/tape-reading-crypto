@@ -27,17 +27,23 @@ def wallets_from_trade_msg(msg, min_usd=DISCOVERY_MIN_USD, coins=COINS):
     return wallets
 
 
-async def listen_trades(coins=COINS, seconds=DISCOVERY_SECONDS, min_usd=DISCOVERY_MIN_USD):
+async def listen_trades(coins=COINS, seconds=DISCOVERY_SECONDS, min_usd=DISCOVERY_MIN_USD, found=None):
+    """Collect wallets from large prints for `seconds`. Wallets seen so far are added to `found` as they arrive, so a
+    dropped feed (any exception) still leaves what was heard; the exception then propagates to the caller."""
     from websockets.asyncio.client import connect
 
-    wallets = set()
+    wallets = found if found is not None else set()
     try:
         async with asyncio.timeout(seconds):
             async with connect(WS_URL, open_timeout=min(10, seconds), close_timeout=2, ping_interval=25) as ws:
                 for coin in coins:
                     await ws.send(json.dumps({"method": "subscribe", "subscription": {"type": "trades", "coin": coin}}))
                 async for message in ws:
-                    wallets.update(wallets_from_trade_msg(json.loads(message), min_usd, coins))
+                    try:
+                        parsed = json.loads(message)
+                    except ValueError:
+                        continue
+                    wallets.update(wallets_from_trade_msg(parsed, min_usd, coins))
     except TimeoutError:
         pass
     return wallets

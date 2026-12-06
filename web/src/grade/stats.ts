@@ -1,36 +1,14 @@
 // Adapted from tape_reader/digest.py
 import type { EpisodeRow, Scorecard, ScoreRow } from '../types';
-import { mulberry32 } from './printEpisodes';
-import { holm, signP } from './confirmation';
+import { confirm, holdoutCount, interval, rowKey, type BlockSum } from './confirmation';
 
 const BLOCK = 6 * 60 * 60_000;
 const DAY = 24 * 60 * 60_000;
-const DRAWS = 1000;
 type Block = { sum: number; count: number };
+const pairs2 = (blocks: Block[]): [number, number][] => blocks.map(b => [b.sum, b.count]);
 export interface Observation { block: number; real: EpisodeRow; placebos: EpisodeRow[]; d: number }
 
-export function holdoutCount(blocks: number) {
-  const raw = .3 * blocks, lower = Math.floor(raw);
-  const k = raw - lower === .5 ? lower + lower % 2 : Math.round(raw);
-  return Math.min(Math.max(1, k), blocks - 1);
-}
-
-function interval(blocks: Block[]): [number, number] {
-  const rng = mulberry32(1);
-  const means = [];
-  for (let i = 0; i < DRAWS; i++) {
-    let sum = 0, count = 0;
-    for (let pick = 0; pick < blocks.length; pick++) {
-      const block = blocks[Math.floor(rng() * blocks.length)]!;
-      sum += block.sum;
-      count += block.count;
-    }
-    means.push(sum / count);
-  }
-  means.sort((a, b) => a - b);
-  return [means[25]!, means[974]!];
-}
-
+export { holdoutCount };
 export function summarize(pairs: Pick<Observation, 'block' | 'd'>[]) {
   const groups = new Map<number, Block>();
   for (const pair of pairs) {
@@ -50,40 +28,12 @@ export function summarize(pairs: Pick<Observation, 'block' | 'd'>[]) {
   const cut = blocks.length - holdoutCount(blocks.length);
   const holdout = blocks.slice(cut);
   const mean = holdout.reduce((sum, b) => sum + b.sum, 0) / holdout.reduce((count, b) => count + b.count, 0);
-  const [low, high] = interval(blocks.slice(0, cut));
-  result.ci = interval(blocks);
+  const [low, high] = interval(pairs2(blocks.slice(0, cut)));
+  result.ci = interval(pairs2(blocks));
   result.holdout_mean = mean;
   result.verdict = low > 0 ? (mean > 0 ? 'beats' : 'not_confirmed')
     : high < 0 ? (mean < 0 ? 'worse' : 'not_confirmed') : 'unclear';
   return result;
-}
-
-function confirmation(pairs: Observation[], verdict: ScoreRow['verdict']): number {
-  if (pairs.length < 20 || (verdict !== 'beats' && verdict !== 'worse')) return 1;
-  const blocks = [...new Set(pairs.map(p => p.block))].sort((a, b) => a - b);
-  const cutoff = blocks[blocks.length - holdoutCount(blocks.length)]! * BLOCK;
-  const direction = verdict === 'beats' ? 1 : -1;
-  const windows = pairs.map(p => ({
-    ...p, end: Math.max(p.real.open_ms + 3_600_000, p.real.close_ms, ...p.placebos.map(q => Math.max(q.open_ms + 3_600_000, q.close_ms))),
-    start: Math.min(p.real.open_ms, ...p.placebos.map(q => q.open_ms)),
-  })).sort((a, b) => a.start - b.start || a.end - b.end || a.real.id.localeCompare(b.real.id));
-  const discovery = new Map<number, Block>(), heldOut = new Map<number, Block>();
-  let end = -Infinity, nDiscovery = 0, nHeldOut = 0;
-  for (const p of windows) {
-    if (p.start <= end || p.end < p.start || Math.floor(p.start / BLOCK) !== p.block
-      || Math.floor(p.end / BLOCK) !== p.block) continue;
-    const training = p.end < cutoff, groups = training ? discovery : heldOut;
-    const block = groups.get(p.block) ?? { sum: 0, count: 0 };
-    block.sum += p.d;
-    block.count++;
-    groups.set(p.block, block);
-    end = p.end;
-    if (training) nDiscovery++;
-    else nHeldOut++;
-  }
-  if (discovery.size < 6 || heldOut.size < 6 || nDiscovery < 10 || nHeldOut < 10) return 1;
-  const [lo, hi] = interval([...discovery.values()]);
-  return (direction > 0 ? lo > 0 : hi < 0) ? signP([...heldOut.values()].map(b => b.sum), direction) : 1;
 }
 
 const held = (row: EpisodeRow) => Number(row.label === 'held' || row.label === 'front_run_hold');
@@ -122,10 +72,17 @@ export function scorecardFromRows(rows: EpisodeRow[], now: number): Scorecard {
       }
     }
   }
-  const probabilities: number[] = [];
+  const perBlock: Record<string, BlockSum[]> = {};
   const result = [...groups.values()].map(({ key, pairs }): ScoreRow => {
     const stats = summarize(pairs);
-    probabilities.push(confirmation(pairs, stats.verdict));
+    const sums = new Map<number, BlockSum>();
+    for (const p of pairs) {
+      const cell = sums.get(p.block) ?? [p.block, 0, 0];
+      cell[1] += p.d;
+      cell[2]++;
+      sums.set(p.block, cell);
+    }
+    perBlock[rowKey(key)] = [...sums.values()];
     const reals = pairs.map(p => p.real);
     const placebos = pairs.flatMap(p => p.placebos);
     const heldReal = average(reals.map(held));
@@ -140,6 +97,6 @@ export function scorecardFromRows(rows: EpisodeRow[], now: number): Scorecard {
       rev60_median_bps: hasSweep ? median(hits.map(r => r.rev60_bps)) : null,
       pulled_share: key.type === 'wall' ? average(reals.map(r => Number(r.label === 'pulled'))) : null };
   });
-  for (const i of holm(probabilities)) result[i]!.confirmed = true;
+  confirm(result, perBlock);
   return { version: 1, source: 'device', generated_ms: now, window: { from_ms: from, to_ms: now, days: 28 }, rows: result };
 }
