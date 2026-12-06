@@ -1,0 +1,250 @@
+[
+  {
+    "name": "too few blocks",
+    "pairs": [
+      {
+        "block": 0,
+        "d": 1
+      },
+      {
+        "block": 1,
+        "d": -1
+      },
+      {
+        "block": 2,
+        "d": 1
+      }
+    ],
+    "expected": {
+      "n": 3,
+      "blocks": 3,
+      "mean": 0.3333333333333333,
+      "holdout_mean": null,
+      "verdict": "too_few"
+    }
+  },
+  {
+    "name": "positive across blocks",
+    "pairs": [
+      {
+        "block": 0,
+        "d": 1
+      },
+      {
+        "block": 1,
+        "d": 1
+      },
+      {
+        "block": 2,
+        "d": 1
+      },
+      {
+        "block": 3,
+        "d": 1
+      },
+      {
+        "block": 4,
+        "d": 1
+      },
+      {
+        "block": 5,
+        "d": 1
+      },
+      {
+        "block": 6,
+        "d": 1
+      },
+      {
+        "block": 7,
+        "d": 1
+      },
+      {
+        "block": 8,
+        "d": 1
+      },
+      {
+        "block": 9,
+        "d": 1
+      },
+      {
+        "block": 10,
+        "d": 1
+      },
+      {
+        "block": 11,
+        "d": 1
+      }
+    ],
+    "expected": {
+      "n": 12,
+      "blocks": 12,
+      "mean": 1.0,
+      "holdout_mean": 1,
+      "verdict": "beats"
+    }
+  },
+  {
+    "name": "negative across blocks",
+    "pairs": [
+      {
+        "block": 0,
+        "d": -1
+      },
+      {
+        "block": 1,
+        "d": -1
+      },
+      {
+        "block": 2,
+        "d": -1
+      },
+      {
+        "block": 3,
+        "d": -1
+      },
+      {
+        "block": 4,
+        "d": -1
+      },
+      {
+        "block": 5,
+        "d": -1
+      },
+      {
+        "block": 6,
+        "d": -1
+      },
+      {
+        "block": 7,
+        "d": -1
+      },
+      {
+        "block": 8,
+        "d": -1
+      },
+      {
+        "block": 9,
+        "d": -1
+      },
+      {
+        "block": 10,
+        "d": -1
+      },
+      {
+        "block": 11,
+        "d": -1
+      }
+    ],
+    "expected": {
+      "n": 12,
+      "blocks": 12,
+      "mean": -1.0,
+      "holdout_mean": -1,
+      "verdict": "worse"
+    }
+  },
+  {
+    "name": "holdout disagrees",
+    "pairs": [
+      {
+        "block": 0,
+        "d": 1
+      },
+      {
+        "block": 1,
+        "d": 1
+      },
+      {
+        "block": 2,
+        "d": 1
+      },
+      {
+        "block": 3,
+        "d": 1
+      },
+      {
+        "block": 4,
+        "d": 1
+      },
+      {
+        "block": 5,
+        "d": 1
+      },
+      {
+        "block": 6,
+        "d": 1
+      },
+      {
+        "block": 7,
+        "d": -1
+      },
+      {
+        "block": 8,
+        "d": -1
+      },
+      {
+        "block": 9,
+        "d": -1
+      }
+    ],
+    "expected": {
+      "n": 10,
+      "blocks": 10,
+      "mean": 0.4,
+      "holdout_mean": -1,
+      "verdict": "not_confirmed"
+    }
+  },
+  {
+    "name": "zero",
+    "pairs": [
+      {
+        "block": 0,
+        "d": 0
+      },
+      {
+        "block": 1,
+        "d": 0
+      },
+      {
+        "block": 2,
+        "d": 0
+      },
+      {
+        "block": 3,
+        "d": 0
+      },
+      {
+        "block": 4,
+        "d": 0
+      },
+      {
+        "block": 5,
+        "d": 0
+      },
+      {
+        "block": 6,
+        "d": 0
+      },
+      {
+        "block": 7,
+        "d": 0
+      },
+      {
+        "block": 8,
+        "d": 0
+      },
+      {
+        "block": 9,
+        "d": 0
+      }
+    ],
+    "expected": {
+      "n": 10,
+      "blocks": 10,
+      "mean": 0.0,
+      "holdout_mean": 0,
+      "verdict": "unclear"
+    }
+  }
+]

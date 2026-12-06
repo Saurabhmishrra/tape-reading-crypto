@@ -51,3 +51,12 @@ Span 11.4 days (3896 real episodes).
 | ETH | tp_cluster | everyone | 44 | 27.1 |
 | ETH | tp_cluster | pnl | 30 | 18.4 |
 | ETH | wall | — | 960 | 590.3 |
+
+## Live grader smoke run
+
+6 Dec 2026 IST. A four-minute budget with a three-day Hyperliquid backfill finished in 115 seconds.
+It processed 8,640 closed BTC and ETH candles, closed 205 real episodes, and wrote 18 scorecard rows.
+The budget reached 182 position polls and 4 trigger-order polls. Coverage was 9.9% for BTC and
+11.1% for ETH. The snapshot contained 23 BTC and 22 ETH pivot, round and stop-pool levels.
+No clusters cleared the published thresholds during this short run. The run reported zero time gaps
+and zero errors.

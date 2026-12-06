@@ -1,0 +1,63 @@
+name: Grade levels
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      backfill_days:
+        description: Days of closed candles to backfill on the first run
+        type: number
+        default: 0
+
+concurrency:
+  group: grader
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  grade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - name: Check repository visibility
+        id: visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          private=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)
+          if [ "$private" = false ]; then
+            printf '%s\n' 'public=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.visibility.outputs.public == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.visibility.outputs.public == 'true'
+        with:
+          python-version: '3.11'
+      - name: Restore the latest data
+        id: restore
+        if: steps.visibility.outputs.public == 'true'
+        run: |
+          branch=$(git ls-remote --heads origin refs/heads/data)
+          if [ -n "$branch" ]; then
+            git fetch --depth=1 origin refs/heads/data
+            git worktree add --detach data FETCH_HEAD
+            printf 'base_sha=%s\n' "$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+          else
+            mkdir -p data
+          fi
+      - name: Run the grader
+        if: steps.visibility.outputs.public == 'true'
+        env:
+          BACKFILL_DAYS: ${{ inputs.backfill_days || 0 }}
+        run: |
+          python -m pip install -r grader/requirements.txt
+          python -m grader.run --data-dir data --max-seconds 600 --backfill-days "$BACKFILL_DAYS"
+      - name: Publish the data branch
+        if: steps.visibility.outputs.public == 'true'
+        env:
+          DATA_BASE_SHA: ${{ steps.restore.outputs.base_sha }}
+        run: grader/publish.sh data origin data
