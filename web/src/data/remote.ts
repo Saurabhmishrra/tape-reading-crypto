@@ -9,6 +9,14 @@ export type RemoteData = {
 };
 
 const baseUrl = import.meta.env.VITE_DATA_BASE || DATA_BASE;
+const requestedPollMs = Number(import.meta.env.VITE_DATA_POLL_MS);
+export const DATA_POLL_MS = Number.isFinite(requestedPollMs) && requestedPollMs > 0 ? requestedPollMs : 5 * 60_000;
+
+export function gradeUpdatedAt({ levels, scorecard, meta }: Pick<RemoteData, 'levels' | 'scorecard' | 'meta'>) {
+  if (!levels || !scorecard || !meta) return null;
+  const oldest = Math.min(levels.generated_ms, scorecard.generated_ms);
+  return oldest >= meta.run_started_ms ? meta.run_ended_ms : oldest;
+}
 
 export async function loadRemote(fetchFn = fetch, now = Date.now(), previous?: RemoteData, base = baseUrl): Promise<RemoteData> {
   try {
@@ -19,13 +27,15 @@ export async function loadRemote(fetchFn = fetch, now = Date.now(), previous?: R
       return response.json();
     };
     const [levels, scorecard, meta] = await Promise.all([read('levels_latest'), read('scorecard'), read('meta')]);
-    if (levels?.version !== 1 || !levels.coins || !['BTC', 'ETH'].every(coin =>
+    if (levels?.version !== 1 || !levels.coins || !Number.isFinite(levels.generated_ms) || !['BTC', 'ETH'].every(coin =>
       Array.isArray(levels.coins[coin]?.levels) && Number.isFinite(levels.coins[coin]?.price) && levels.coins[coin]?.coverage)
       || scorecard?.version !== 1 || scorecard.source !== 'grader' || !Array.isArray(scorecard.rows)
-      || !scorecard.window || !Number.isFinite(meta?.run_ended_ms) || meta?.version !== 1) {
+      || !scorecard.window || !Number.isFinite(scorecard.generated_ms)
+      || !Number.isFinite(meta?.run_started_ms) || !Number.isFinite(meta?.run_ended_ms) || meta?.version !== 1) {
       throw new Error('Invalid grader bundle');
     }
-    const state = now - meta.run_ended_ms > STALE_AFTER_MIN * 60_000 ? 'stale' : 'ok';
+    const updatedAt = gradeUpdatedAt({ levels, scorecard, meta })!;
+    const state = now - updatedAt > STALE_AFTER_MIN * 60_000 ? 'stale' : 'ok';
     return { levels, scorecard, meta, state };
   } catch {
     return { levels: previous?.levels ?? null, scorecard: previous?.scorecard ?? null,

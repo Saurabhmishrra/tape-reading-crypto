@@ -4,8 +4,8 @@ import '@fontsource/space-grotesk/700.css';
 import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
 import './ui/styles.css';
-import { VENUES } from './config';
-import { loadRemote, type RemoteData } from './data/remote';
+import { STALE_AFTER_MIN, VENUES } from './config';
+import { DATA_POLL_MS, gradeUpdatedAt, loadRemote, type RemoteData } from './data/remote';
 import { fetchKlines } from './engine/candles';
 import { gradeFor } from './grade/gradeFor';
 import { hourOfWeekProfile, sessionLabel, utcHourOfWeek } from './session/clock';
@@ -73,8 +73,11 @@ function tick() {
   if (demoMode) top.setAge('demo data', 'offline');
   else if (!remote || remote.state === 'offline') top.setAge('grader offline', 'offline');
   else {
-    const age = Math.max(0, Math.floor((now - remote.meta!.run_ended_ms) / 60_000));
-    top.setAge(`data ${age} min old`, age > 45 || remote.state === 'stale' ? 'stale' : 'live');
+    const updatedAt = gradeUpdatedAt(remote);
+    if (updatedAt === null) return;
+    const age = Math.max(0, Math.floor((now - updatedAt) / 60_000));
+    const label = age === 0 ? 'Grades just updated' : `Grades · ${age} min old`;
+    top.setAge(label, now - updatedAt > STALE_AFTER_MIN * 60_000 || remote.state === 'stale' ? 'stale' : 'live');
   }
 }
 
@@ -218,17 +221,22 @@ function wireWorker() {
 }
 
 async function refreshRemote() {
-  remote = await loadRemote(fetch, Date.now(), remote);
-  lab.setLive(remote.scorecard);
-  worker?.postMessage({ kind: 'levels', levels: remote.levels?.coins[coin].levels ?? [] } satisfies WorkerIn);
-  gradeLevels();
+  const previous = remote;
+  remote = await loadRemote(fetch, Date.now(), previous);
+  const gradesChanged = remote.scorecard?.generated_ms !== previous?.scorecard?.generated_ms;
+  const levelsChanged = remote.levels?.generated_ms !== previous?.levels?.generated_ms;
+  if (gradesChanged) lab.setLive(remote.scorecard);
+  if (levelsChanged) {
+    worker?.postMessage({ kind: 'levels', levels: remote.levels?.coins[coin].levels ?? [] } satisfies WorkerIn);
+  }
+  if (gradesChanged || levelsChanged) gradeLevels();
   tick();
+  setTimeout(() => void refreshRemote(), DATA_POLL_MS);
 }
 
 if (!demoMode) {
   wireWorker();
   void refreshRemote();
-  setInterval(() => void refreshRemote(), 5 * 60_000);
 }
 setCoin(coin);
 setInterval(tick, 15_000);

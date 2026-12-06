@@ -13,7 +13,7 @@ import { CandleBuilder } from '../src/engine/candles';
 import { ColumnScheduler } from '../src/engine/columns';
 import { fromVolume } from '../src/quality/metrics';
 import { hourOfWeekProfile, sessionLabel, utcHourOfWeek } from '../src/session/clock';
-import { loadRemote, loadEpisodes } from '../src/data/remote';
+import { gradeUpdatedAt, loadRemote, loadEpisodes } from '../src/data/remote';
 import { ladderRows } from '../src/ui/ladder';
 import type { Candle } from '../src/types';
 
@@ -118,6 +118,20 @@ describe('grader data and clock', () => {
     const fallback = await loadRemote(missing, now, live, '/fixtures');
     expect(fallback.state).toBe('offline');
     expect(fallback.levels).toBe(live.levels);
+  });
+
+  it('shows old data when a run kept its previous scorecard', async () => {
+    const now = JSON.parse(fixture('meta')).run_ended_ms;
+    const old = now - 46 * 60_000;
+    const read = (async (url: string) => {
+      const name = url.split('/').at(-1)!.replace('.json', '');
+      const data = JSON.parse(fixture(name));
+      if (name === 'scorecard') data.generated_ms = old;
+      return Response.json(data);
+    }) as typeof fetch;
+    const result = await loadRemote(read, now, undefined, '/fixtures');
+    expect(result.state).toBe('stale');
+    expect(gradeUpdatedAt(result)).toBe(old);
   });
 
   it('loads gzip JSONL and treats missing episode days as empty', async () => {
