@@ -66,7 +66,7 @@ export function mountLab(panel: HTMLElement): LabHandle {
       ? 'Held vs random: how much more (or less) often real levels held than random levels at the same distance, in percentage points. The whisker is a 95% interval.'
       : 'Swept: how often the far edge of a cluster was reached, real vs random, with the median move back afterwards. Descriptive only. Walls show how often they were pulled first.';
     plot.textContent = '';
-    const svg = renderForest(rows, { width: Math.max(760, plot.clientWidth || panel.clientWidth - 32 || 960) });
+    const svg = renderForest(rows, { width: Math.max(760, plot.clientWidth || panel.clientWidth - 32 || 960), view: f.view });
     svg.addEventListener('click', (e) => {
       const g = (e.target as Element).closest('g.row');
       if (!g) return;

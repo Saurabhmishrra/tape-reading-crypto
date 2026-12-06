@@ -137,7 +137,7 @@ function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, 
 const LABEL_W = 200;
 const COL_RATES = 128;
 const COL_N = 52;
-const COL_VERDICT = 190;
+const COL_VERDICT = 250;
 const ROW_H = 36;
 const TOP = 44;
 
@@ -150,11 +150,13 @@ export function xRange(rows: ForestRow[], base = 60): number {
   return Math.ceil(m / 10) * 10;
 }
 
-export function renderForest(rows: ForestRow[], opts: { width: number; xRangePts?: number }): SVGSVGElement {
+export function renderForest(rows: ForestRow[], opts: { width: number; xRangePts?: number; view?: 'held' | 'swept' }): SVGSVGElement {
   const right = COL_RATES + COL_N + COL_VERDICT;
   const plotW = Math.max(220, opts.width - LABEL_W - right - 24);
-  const W = LABEL_W + plotW + right + 24;
-  const H = TOP + rows.length * ROW_H + 34;
+  const W = LABEL_W + 12 + plotW + 24 + right + 12;
+  const H = TOP + rows.length * ROW_H + 6 + 44;
+  const swept = opts.view === 'swept';
+  const anyLive = rows.some((r) => r.source === 'live');
   const R = opts.xRangePts ?? xRange(rows);
   const x0 = LABEL_W + 12;
   const sx = (pts: number) => x0 + ((pts + R) / (2 * R)) * plotW;
@@ -172,9 +174,9 @@ export function renderForest(rows: ForestRow[], opts: { width: number; xRangePts
   }
   svg.append(el('text', { x: sx(0), y: axisY + 32, 'text-anchor': 'middle', fill: PALETTE.muted, 'font-size': 10.5 }, 'points vs random'));
   svg.append(el('line', { class: 'zero', x1: sx(0), x2: sx(0), y1: TOP - 10, y2: axisY, stroke: PALETTE.text, 'stroke-width': 1.25, 'stroke-opacity': 0.8 }));
-  svg.append(el('text', { x: sx(0), y: TOP - 18, 'text-anchor': 'middle', fill: PALETTE.text, 'font-size': 11.5, 'font-weight': 500 }, 'no better than random'));
-  svg.append(el('text', { x: sx(0) - 8, y: TOP - 2, 'text-anchor': 'end', fill: PALETTE.muted, 'font-size': 10.5 }, '◂ worse'));
-  svg.append(el('text', { x: sx(0) + 8, y: TOP - 2, fill: PALETTE.muted, 'font-size': 10.5 }, 'beats ▸'));
+  svg.append(el('text', { x: sx(0), y: TOP - 18, 'text-anchor': 'middle', fill: PALETTE.text, 'font-size': 11.5, 'font-weight': 500 }, swept ? 'same as random' : 'no better than random'));
+  svg.append(el('text', { x: sx(0) - 8, y: TOP - 2, 'text-anchor': 'end', fill: PALETTE.muted, 'font-size': 10.5 }, swept ? '◂ less often' : '◂ worse'));
+  svg.append(el('text', { x: sx(0) + 8, y: TOP - 2, fill: PALETTE.muted, 'font-size': 10.5 }, swept ? 'more often ▸' : 'beats ▸'));
 
   const colRates = x0 + plotW + 24;
   const colN = colRates + COL_RATES;
@@ -188,7 +190,8 @@ export function renderForest(rows: ForestRow[], opts: { width: number; xRangePts
   rows.forEach((r, i) => {
     const cy = TOP + i * ROW_H + ROW_H / 2;
     const g = el('g', { class: `row ${r.source}${r.collecting ? ' collecting' : ''}`, 'data-type': r.type, transform: `translate(0 ${cy})` });
-    if (r.source === 'ref') g.setAttribute('opacity', '0.4');
+    // R15: ref rows dim only when live rows share the plot; an all-ref plot draws at full strength.
+    if (r.source === 'ref' && anyLive) g.setAttribute('opacity', '0.4');
     g.append(el('rect', { x: 0, y: -ROW_H / 2, width: W, height: ROW_H, fill: 'transparent' }));
     g.append(el('line', { x1: 8, x2: W - 8, y1: ROW_H / 2, y2: ROW_H / 2, stroke: PALETTE.rule, 'stroke-width': 1 }));
     g.append(el('text', { x: 8, y: 4.5, fill: PALETTE.text, 'font-size': 13 }, r.label));

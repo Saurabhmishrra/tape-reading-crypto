@@ -93,3 +93,33 @@ describe('renderForest', () => {
     expect(svg.querySelectorAll('g.row.ref').length).toBe(rows.filter((r) => r.source === 'ref').length);
   });
 });
+
+describe('renderForest opacity and wording (R15)', () => {
+  const dimmed = (svg: SVGSVGElement) => svg.querySelectorAll('g.row[opacity]').length;
+  it('all-ref plot is not dimmed but keeps the ref chip', () => {
+    const svg = renderForest(forestRows(null, ref, F), { width: 900 });
+    expect(dimmed(svg)).toBe(0);
+    expect(svg.querySelectorAll('text.chip').length).toBeGreaterThan(0);
+  });
+  it('mixed plot dims the ref rows only', () => {
+    const rows = forestRows(card('grader', [row({})]), ref, F);
+    const svg = renderForest(rows, { width: 900 });
+    expect(dimmed(svg)).toBe(rows.filter((r) => r.source === 'ref').length);
+    expect(svg.querySelectorAll('g.row.live[opacity]').length).toBe(0);
+  });
+  it('swept view uses swept wording, held view unchanged', () => {
+    const rows = forestRows(null, ref, { ...F, view: 'swept' });
+    const t = renderForest(rows, { width: 900, view: 'swept' }).textContent!;
+    expect(t).toContain('same as random');
+    expect(t).toContain('less often');
+    expect(t).not.toContain('no better than random');
+    expect(renderForest(rows, { width: 900 }).textContent).toContain('no better than random');
+  });
+  it('all text stays inside the svg width and the axis title inside its height', () => {
+    const svg = renderForest(forestRows(null, ref, F), { width: 1200 });
+    const [, , W, H] = svg.getAttribute('viewBox')!.split(' ').map(Number);
+    expect(Number(svg.getAttribute('width'))).toBe(W);
+    const title = [...svg.querySelectorAll('text')].find((t) => t.textContent === 'points vs random')!;
+    expect(Number(title.getAttribute('y'))).toBeLessThan(H! - 4);
+  });
+});
