@@ -85,7 +85,8 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
       if (state === 'up') live++;
       const dot = dots.querySelector<HTMLElement>(`[data-venue="${v.id}"]`)!;
       dot.dataset.state = state;
-      dot.title = `${v.label}: ${STATE_WORD[state]}, ${v.quote} prices`;
+      const title = `${v.label}: ${STATE_WORD[state]}, ${v.quote} prices`;
+      if (dot.title !== title) dot.title = title;
     }
     count.textContent = opts.demo ? 'Simulated market' : `${live} of ${VENUES.length} venues live`;
     dots.hidden = !!opts.demo;

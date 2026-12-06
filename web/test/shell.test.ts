@@ -91,7 +91,7 @@ describe('drawer bar', () => {
     expect(drawer.el.dataset.open).toBe('false');
     drawer.el.querySelector<HTMLButtonElement>('.drawer-toggle')!.click();
     expect(drawer.el.dataset.open).toBe('true');
-    expect(drawer.panel('lab').hidden).toBe(false);
+    expect(drawer.panel('study').hidden).toBe(false);
   });
   it('updates the summary when the reference card arrives', () => {
     const store = createStore('BTC');
@@ -100,6 +100,103 @@ describe('drawer bar', () => {
     expect(drawer.el.querySelector('.drawer-summary b')!.textContent).toBe('1 held less often than random');
     store.setCoin('ETH');
     expect(drawer.el.querySelector('.drawer-summary')!.textContent).toContain('No level type');
+  });
+});
+
+describe('drawer behaviour', () => {
+  const key = (el: HTMLElement, k: string) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+
+  it('keeps aria-expanded in step with the panel', () => {
+    const drawer = mountDrawer(createStore('BTC'));
+    const toggle = drawer.el.querySelector<HTMLButtonElement>('.drawer-toggle')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    toggle.click();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    toggle.click();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('closes on Escape and returns focus to the toggle', () => {
+    const drawer = mountDrawer(createStore('BTC'));
+    document.body.append(drawer.el);
+    drawer.select('flow');
+    key(drawer.el.querySelector<HTMLElement>('.drawer-body')!, 'Escape');
+    expect(drawer.el.dataset.open).toBe('false');
+    expect(document.activeElement).toBe(drawer.el.querySelector('.drawer-toggle'));
+    drawer.el.remove();
+  });
+
+  it('roves between tabs with the arrow keys, in order and wrapping', () => {
+    const drawer = mountDrawer(createStore('BTC'));
+    document.body.append(drawer.el);
+    const tab = (id: string) => drawer.el.querySelector<HTMLButtonElement>(`#tab-${id}`)!;
+    key(tab('lab'), 'ArrowRight');
+    expect(document.activeElement).toBe(tab('flow'));
+    expect(drawer.panel('flow').hidden).toBe(false);
+    key(tab('flow'), 'ArrowRight');
+    expect(document.activeElement).toBe(tab('study'));
+    key(tab('study'), 'ArrowLeft');
+    key(tab('flow'), 'ArrowLeft');
+    key(tab('lab'), 'ArrowLeft');
+    expect(document.activeElement).toBe(tab('notes'));
+    drawer.el.remove();
+  });
+
+  it('resizes with the keyboard on the grip', () => {
+    const drawer = mountDrawer(createStore('BTC'));
+    const grip = drawer.el.querySelector<HTMLElement>('.drawer-grip')!;
+    const body = drawer.el.querySelector<HTMLElement>('.drawer-body')!;
+    body.getBoundingClientRect = () => ({ height: 300 } as DOMRect);
+    drawer.select('lab');
+    key(grip, 'ArrowUp');
+    expect(drawer.el.style.getPropertyValue('--drawer-h')).toBe('324px');
+    key(grip, 'ArrowDown');
+    expect(drawer.el.style.getPropertyValue('--drawer-h')).toBe('276px');
+    expect(grip.getAttribute('aria-valuenow')).toBe('276');
+  });
+
+  it('fires research:change with the tab id, and with an empty id on close', () => {
+    const drawer = mountDrawer(createStore('BTC'));
+    const seen: string[] = [];
+    drawer.el.addEventListener('research:change', e => seen.push((e as CustomEvent<string>).detail));
+    drawer.select('replay');
+    drawer.select('notes');
+    drawer.el.querySelector<HTMLButtonElement>('.drawer-toggle')!.click();
+    expect(seen).toEqual(['replay', 'notes', '']);
+  });
+
+  it('reopens the last tab from the toggle, and Open the Lab always opens Lab', () => {
+    const drawer = mountDrawer(createStore('BTC'));
+    const toggle = drawer.el.querySelector<HTMLButtonElement>('.drawer-toggle')!;
+    const openLab = drawer.el.querySelector<HTMLButtonElement>('.drawer-open')!;
+    expect(openLab.hidden).toBe(true);
+    drawer.select('notes');
+    toggle.click();
+    expect(drawer.el.dataset.open).toBe('false');
+    expect(toggle.textContent).toBe('Reopen Notes');
+    expect(openLab.hidden).toBe(false);
+    toggle.click();
+    expect(drawer.panel('notes').hidden).toBe(false);
+    toggle.click();
+    openLab.click();
+    expect(drawer.el.dataset.open).toBe('true');
+    expect(drawer.panel('lab').hidden).toBe(false);
+    expect(drawer.panel('notes').hidden).toBe(true);
+  });
+
+  it('redraws the summary only when its text changes', () => {
+    const store = createStore('BTC');
+    const drawer = mountDrawer(store);
+    const summary = drawer.el.querySelector<HTMLElement>('.drawer-summary')!;
+    let writes = 0;
+    const original = summary.replaceChildren.bind(summary);
+    summary.replaceChildren = (...nodes: (Node | string)[]) => { writes++; original(...nodes); };
+    const remote = (g: number) => ({ levels: null, scorecard: card([row('stop_cluster')]), meta: null, state: 'ok' as const, g });
+    store.set({ remote: remote(1) });
+    store.set({ remote: remote(2) });
+    expect(writes).toBe(1);
+    store.set({ remote: { ...remote(3), scorecard: card([]) } });
+    expect(writes).toBe(2);
   });
 });
 

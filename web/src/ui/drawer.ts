@@ -28,6 +28,7 @@ export function mountDrawer(store: Store) {
     <div class="drawer-bar">
       <div class="drawer-tabs" role="tablist" aria-label="Research views"></div>
       <span class="drawer-summary" aria-live="polite"></span>
+      <button type="button" class="drawer-open" hidden>Open the Lab</button>
       <button type="button" class="drawer-toggle" aria-expanded="false" aria-controls="research-content">Open the Lab</button>
     </div>`;
   const tabs = el.querySelector<HTMLElement>('.drawer-tabs')!;
@@ -35,16 +36,20 @@ export function mountDrawer(store: Store) {
   const panelsEl = el.querySelector<HTMLElement>('.drawer-panels')!;
   const toggle = el.querySelector<HTMLButtonElement>('.drawer-toggle')!;
   const grip = el.querySelector<HTMLElement>('.drawer-grip')!;
+  const openLab = el.querySelector<HTMLButtonElement>('.drawer-open')!;
   const summary = el.querySelector<HTMLElement>('.drawer-summary')!;
   const buttons = new Map<DrawerTab, HTMLButtonElement>();
   const panels = new Map<DrawerTab, HTMLElement>();
   let active: DrawerTab = 'lab';
   let open = false;
+  let lastSummary = '';
 
   function update() {
     el.dataset.open = String(open);
     body.hidden = !open;
-    toggle.textContent = open ? 'Close' : 'Open the Lab';
+    const name = TABS.find(t => t.id === active)!.label;
+    toggle.textContent = open ? 'Close' : active === 'lab' ? 'Open the Lab' : `Reopen ${name}`;
+    openLab.hidden = open || active === 'lab';
     toggle.setAttribute('aria-expanded', String(open));
     for (const [id, button] of buttons) {
       button.setAttribute('aria-selected', String(open && active === id));
@@ -63,6 +68,9 @@ export function mountDrawer(store: Store) {
   function drawSummary() {
     const { remote, reference, coin } = store.get();
     const { before, strong, after } = labSummaryParts(remote?.scorecard ?? null, reference, coin);
+    const key = `${before}|${strong}|${after}`;
+    if (key === lastSummary) return;
+    lastSummary = key;
     const bold = document.createElement('b');
     bold.textContent = strong;
     summary.replaceChildren(before, ...(strong ? [bold] : []), after);
@@ -99,8 +107,9 @@ export function mountDrawer(store: Store) {
   }
 
   toggle.addEventListener('click', () => {
-    if (open) { open = false; update(); } else select('lab');
+    if (open) { open = false; update(); } else select(active);
   });
+  openLab.addEventListener('click', () => select('lab'));
   body.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
     open = false;
