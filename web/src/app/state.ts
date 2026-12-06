@@ -7,12 +7,18 @@ import type { Hit } from './hits';
 
 type Msg<K extends WorkerOut['kind']> = Extract<WorkerOut, { kind: K }>;
 
-/** One entry of the tape rail, newest first. `t` orders it. */
-export type TapeItem =
-  | ({ kind: 'print' } & Trade)
+/** Entries of the tape rail. Prints and notes live in separate buffers so a print flood cannot evict notes. */
+export type TapePrint = { kind: 'print' } & Trade;
+export type TapeNote =
   | ({ kind: 'sweep' } & Sweep)
   | ({ kind: 'hit' } & Hit)
   | ({ kind: 'absorb' } & Absorb);
+export type TapeItem = TapePrint | TapeNote;
+
+/** Newest-first merge by `t` (stable: on a tie, prints come before notes), at most `limit` entries. */
+export function mergeTape(prints: TapePrint[], notes: TapeNote[], limit: number): TapeItem[] {
+  return [...prints, ...notes].sort((a, b) => b.t - a.t).slice(0, limit);
+}
 
 export interface AppState {
   coin: Coin;
@@ -34,14 +40,17 @@ export interface AppState {
   sweeps: Sweep[];
   absorbs: Absorb[];
   hits: Hit[];
-  tapeItems: TapeItem[];
+  /** Newest first, prints only. */
+  tapePrints: TapePrint[];
+  /** Newest first: sweeps, hits, absorbs. */
+  tapeNotes: TapeNote[];
 }
 
-export const CAPS = { sweeps: 200, absorbs: 200, hits: 200, tapeItems: 400 } as const;
+export const CAPS = { sweeps: 200, absorbs: 200, hits: 200, tapePrints: 400, tapeNotes: 200 } as const;
 
 const perCoin = (): Partial<AppState> => ({
   device: null, walls: [], gradedLevels: [], lastPx: 0, statuses: [], referenceVenue: null, pace: null, lanes: null,
-  ladder: null, sweeps: [], absorbs: [], hits: [], tapeItems: [],
+  ladder: null, sweeps: [], absorbs: [], hits: [], tapePrints: [], tapeNotes: [],
 });
 
 const cohort = (a: Absorb) => `${a.venue}|${a.side}|${a.px}|${a.t}`;
@@ -50,7 +59,7 @@ const newest = <T>(items: T[], cap: number) => items.length > cap ? items.slice(
 export function createStore(coin: Coin = 'BTC') {
   let state: AppState = {
     coin, epoch: 0, reference: null, remote: undefined, ...perCoin() as Pick<AppState, 'device' | 'walls' | 'gradedLevels'
-    | 'lastPx' | 'statuses' | 'referenceVenue' | 'pace' | 'lanes' | 'ladder' | 'sweeps' | 'absorbs' | 'hits' | 'tapeItems'>,
+    | 'lastPx' | 'statuses' | 'referenceVenue' | 'pace' | 'lanes' | 'ladder' | 'sweeps' | 'absorbs' | 'hits' | 'tapePrints' | 'tapeNotes'>,
     ladderVenue: 'all',
   };
   const listeners = new Map<keyof AppState, Set<(value: never) => void>>();
@@ -78,36 +87,38 @@ export function createStore(coin: Coin = 'BTC') {
     setCoin(next: Coin) { set({ ...perCoin(), coin: next, epoch: state.epoch + 1 }); },
     pushSweeps(items: Sweep[]) {
       if (!items.length) return;
-      set({ sweeps: newest([...state.sweeps, ...items], CAPS.sweeps), tapeItems: addTape(items.map(s => ({ kind: 'sweep', ...s }))) });
+      set({ sweeps: newest([...state.sweeps, ...items], CAPS.sweeps), tapeNotes: addNotes(items.map(s => ({ kind: 'sweep', ...s }))) });
     },
     pushHits(items: Hit[]) {
       if (!items.length) return;
-      set({ hits: newest([...state.hits, ...items], CAPS.hits), tapeItems: addTape(items.map(h => ({ kind: 'hit', ...h }))) });
+      set({ hits: newest([...state.hits, ...items], CAPS.hits), tapeNotes: addNotes(items.map(h => ({ kind: 'hit', ...h }))) });
     },
     /** Upserts by (venue, side, px, t): a re-emit replaces the earlier item and updates its tape entry in place. */
     pushAbsorbs(items: Absorb[]) {
       if (!items.length) return;
       const absorbs = [...state.absorbs];
-      let tape = [...state.tapeItems];
-      const fresh: TapeItem[] = [];
+      const tape = [...state.tapeNotes];
+      const fresh: TapeNote[] = [];
       for (const item of items) {
         const at = absorbs.findIndex(a => cohort(a) === cohort(item));
         if (at >= 0) absorbs[at] = item; else absorbs.push(item);
-        const note: TapeItem = { kind: 'absorb', ...item };
+        const note: TapeNote = { kind: 'absorb', ...item };
         const spot = tape.findIndex(n => n.kind === 'absorb' && cohort(n) === cohort(item));
         if (spot >= 0) tape[spot] = note; else fresh.push(note);
       }
-      set({ absorbs: newest(absorbs, CAPS.absorbs), tapeItems: addTape(fresh, tape) });
+      set({ absorbs: newest(absorbs, CAPS.absorbs), tapeNotes: addNotes(fresh, tape) });
     },
     pushTape(items: Trade[]) {
-      if (items.length) set({ tapeItems: addTape(items.map(t => ({ kind: 'print', ...t }))) });
+      if (!items.length) return;
+      const added = items.map((t): TapePrint => ({ kind: 'print', ...t }));
+      set({ tapePrints: [...added, ...state.tapePrints].sort((a, b) => b.t - a.t).slice(0, CAPS.tapePrints) });
     },
   };
 
-  /** Merge into the tape, newest first by `t` (stable), keeping 400. */
-  function addTape(items: TapeItem[], base = state.tapeItems): TapeItem[] {
+  /** Merge into the notes, newest first by `t` (stable), keeping 200. */
+  function addNotes(items: TapeNote[], base = state.tapeNotes): TapeNote[] {
     if (!items.length) return base;
-    return [...items, ...base].sort((a, b) => b.t - a.t).slice(0, CAPS.tapeItems);
+    return [...items, ...base].sort((a, b) => b.t - a.t).slice(0, CAPS.tapeNotes);
   }
   return store;
 }

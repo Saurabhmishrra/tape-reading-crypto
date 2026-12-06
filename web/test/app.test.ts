@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createStore, type TapeItem } from '../src/app/state';
+import { createStore, mergeTape, type TapeNote } from '../src/app/state';
 import { detectHits } from '../src/app/hits';
 import type { GradedLevel } from '../src/ui/map/renderer';
 import type { Absorb, Sweep } from '../src/worker/protocol';
@@ -89,18 +89,18 @@ describe('store', () => {
     const s = store.get();
     expect(s.coin).toBe('ETH');
     expect(s.epoch).toBe(epoch + 1);
-    expect([s.sweeps, s.absorbs, s.hits, s.tapeItems, s.walls, s.gradedLevels]).toEqual([[], [], [], [], [], []]);
+    expect([s.sweeps, s.absorbs, s.hits, s.tapePrints, s.tapeNotes, s.walls, s.gradedLevels]).toEqual([[], [], [], [], [], [], []]);
     expect([s.lastPx, s.lanes, s.ladder, s.pace]).toEqual([0, null, null, null]);
     expect(s.ladderVenue).toBe('okx_perp');
   });
-  it('caps hold at 200 / 200 / 200 / 400', () => {
+  it('caps hold at 200 sweeps / 200 hits / 200 absorbs / 400 prints / 200 notes', () => {
     const store = createStore('BTC');
     store.pushSweeps(Array.from({ length: 250 }, (_, i) => sweep({ t: i })));
     store.pushHits(Array.from({ length: 250 }, (_, i) => ({ t: i, levelId: 'x', px: 1, side: 'buy' as const, usd: 1, sweep: false })));
     store.pushAbsorbs(Array.from({ length: 250 }, (_, i) => ({ t: i, venue: 'binance_perp' as const, side: 'bid' as const, px: 1, refills: 2, takerUsd: 1 })));
     store.pushTape(Array.from({ length: 500 }, (_, i) => trade({ t: i })));
     const s = store.get();
-    expect([s.sweeps.length, s.hits.length, s.absorbs.length, s.tapeItems.length]).toEqual([200, 200, 200, 400]);
+    expect([s.sweeps.length, s.hits.length, s.absorbs.length, s.tapePrints.length, s.tapeNotes.length]).toEqual([200, 200, 200, 400, 200]);
     expect(s.sweeps.at(-1)!.t).toBe(249);
   });
   it('absorbs upsert by (venue, side, px, t); the tape entry updates in place', () => {
@@ -113,9 +113,27 @@ describe('store', () => {
     const s = store.get();
     expect(s.absorbs).toHaveLength(2);
     expect(s.absorbs.find(x => x.t === 10)).toMatchObject({ refills: 3, takerUsd: 9 });
-    const notes = s.tapeItems.filter((i): i is Extract<TapeItem, { kind: 'absorb' }> => i.kind === 'absorb');
+    const notes = s.tapeNotes.filter((i): i is Extract<TapeNote, { kind: 'absorb' }> => i.kind === 'absorb');
     expect(notes).toHaveLength(2);
     expect(notes.find(n => n.t === 10)!.refills).toBe(3);
-    expect(s.tapeItems.map(i => i.t)).toEqual([20, 11, 10]);
+    expect(s.tapeNotes.map(i => i.t)).toEqual([11, 10]);
+    expect(s.tapePrints.map(i => i.t)).toEqual([20]);
+    store.pushAbsorbs([{ ...a, refills: 4 }]);
+    expect(store.get().tapeNotes.map(i => i.t)).toEqual([11, 10]);
+  });
+  it('a flood of prints leaves an earlier sweep note in tapeNotes', () => {
+    const store = createStore('BTC');
+    store.pushSweeps([sweep({ t: 5 })]);
+    for (let k = 0; k < 5; k++) store.pushTape(Array.from({ length: 200 }, (_, i) => trade({ t: 100 + k * 200 + i })));
+    expect(store.get().tapePrints).toHaveLength(400);
+    expect(store.get().tapeNotes.map(n => n.kind)).toEqual(['sweep']);
+  });
+  it('mergeTape orders prints and notes newest first and honours the limit', () => {
+    const store = createStore('BTC');
+    store.pushTape([trade({ t: 30 }), trade({ t: 10 })]);
+    store.pushSweeps([sweep({ t: 20 })]);
+    const { tapePrints, tapeNotes } = store.get();
+    expect(mergeTape(tapePrints, tapeNotes, 10).map(i => `${i.kind}${i.t}`)).toEqual(['print30', 'sweep20', 'print10']);
+    expect(mergeTape(tapePrints, tapeNotes, 2).map(i => i.t)).toEqual([30, 20]);
   });
 });
