@@ -24,10 +24,17 @@ export function mountMarket() {
     <div class="market-book-tape">
       <section class="market-section market-book">
         <div class="market-heading"><h2>Order book</h2><select aria-label="Order book venue"></select></div>
+        <div class="book-heading num"><span>Price</span><span>Resting size</span></div>
         <div class="book-body"></div>
       </section>
       <section class="market-section market-tape">
-        <div class="market-heading"><h2>Time &amp; Sales</h2><span class="tape-zone">IST</span></div>
+        <div class="market-heading">
+          <h2>Time &amp; Sales</h2>
+          <div class="tape-tools">
+            <span class="tape-zone">IST</span>
+            <select aria-label="Tape trade size"><option value="all">All prints</option><option value="large">Large prints</option></select>
+          </div>
+        </div>
         <div class="tape-heading num"><span>Time</span><span>Venue</span><span>Price</span><span>Size</span></div>
         <div class="tape-body"></div>
       </section>
@@ -35,7 +42,8 @@ export function mountMarket() {
     <div class="market-levels" hidden></div>`;
   const panels = el.querySelector<HTMLElement>('.market-book-tape')!;
   const levels = el.querySelector<HTMLElement>('.market-levels')!;
-  const select = el.querySelector<HTMLSelectElement>('select')!;
+  const select = el.querySelector<HTMLSelectElement>('.market-book select')!;
+  const tapeFilter = el.querySelector<HTMLSelectElement>('.market-tape select')!;
   const body = el.querySelector<HTMLElement>('.book-body')!;
   const tape = el.querySelector<HTMLElement>('.tape-body')!;
   const tabs = el.querySelectorAll<HTMLButtonElement>('.market-tabs button');
@@ -50,6 +58,7 @@ export function mountMarket() {
 
   let depth: DepthQuote[] = [];
   let trades: Trade[] = [];
+  let largeTrades: Trade[] = [];
   const askTitle = 'Asks';
   const bidTitle = 'Bids';
 
@@ -66,8 +75,8 @@ export function mountMarket() {
       empty(body, select.value ? 'Waiting for this venue’s book' : 'Waiting for order book data');
       return;
     }
-    const bids = book.bids.slice(0, 5);
-    const asks = book.asks.slice(0, 5);
+    const bids = book.bids.slice(0, 7);
+    const asks = book.asks.slice(0, 7);
     const max = Math.max(...[...bids, ...asks].map(([price, size]) => price * size));
     function side(orders: DepthQuote['asks'], style: 'ask' | 'bid', title: string) {
       const list = document.createElement('div');
@@ -94,12 +103,14 @@ export function mountMarket() {
   }
 
   function renderTape() {
-    if (!trades.length) {
-      empty(tape, 'Waiting for trades');
+    const large = tapeFilter.value === 'large';
+    const shown = large ? largeTrades : trades;
+    if (!shown.length) {
+      empty(tape, large ? 'Waiting for large prints' : 'Waiting for trades');
       return;
     }
     const scrollTop = tape.scrollTop;
-    tape.replaceChildren(...trades.map(trade => {
+    tape.replaceChildren(...shown.map(trade => {
       const row = document.createElement('div');
       row.className = `tape-print num taker-${trade.side}`;
       row.setAttribute('aria-label', `${trade.side === 'buy' ? 'Buy' : 'Sell'} trade on ${labelFor[trade.venue]}`);
@@ -114,14 +125,25 @@ export function mountMarket() {
   }
 
   select.addEventListener('change', renderBook);
+  tapeFilter.addEventListener('change', renderTape);
   renderBook();
   renderTape();
+  function newest(previous: Trade[], items: Trade[]) {
+    return [...items, ...previous].sort((a, b) => b.t - a.t).slice(0, TAPE_LIMIT);
+  }
+
   return { el, levels,
     setDepth(rows: DepthQuote[]) { depth = rows; renderBook(); },
     addTrades(items: Trade[]) {
-      trades = [...items, ...trades].sort((a, b) => b.t - a.t).slice(0, TAPE_LIMIT);
-      renderTape();
+      if (!items.length) return;
+      trades = newest(trades, items);
+      if (tapeFilter.value !== 'large') renderTape();
     },
-    reset() { depth = []; trades = []; renderBook(); renderTape(); },
+    addLargeTrades(items: Trade[]) {
+      if (!items.length) return;
+      largeTrades = newest(largeTrades, items);
+      if (tapeFilter.value === 'large') renderTape();
+    },
+    reset() { depth = []; trades = []; largeTrades = []; renderBook(); renderTape(); },
   };
 }

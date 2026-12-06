@@ -2,11 +2,9 @@
 
 A BTC/ETH liquidity map that checks whether its plotted levels hold more or less often than matched random levels.
 
-![Tape reading-Crypto desktop with heatmap, order book, Time & Sales and Lab](docs/screens/desktop.png)
-
 ## Market data
 
-The browser reads public books and trades from Binance perps and spot, Bybit, OKX, Coinbase Exchange, and Hyperliquid. The heatmap starts collecting when the tab opens. The order book shows the nearest bids and asks from a selected venue, and Time & Sales shows recent prints across connected venues. Binance perp provides the one-minute candles. The Venues tab shows spread, observed depth and market-impact estimates.
+The browser reads public books and trades from Binance perps and spot, Bybit, OKX, Coinbase Exchange, and Hyperliquid. The heatmap starts collecting when the tab opens. A price-aligned profile shows current depth across connected books. The order book shows the nearest bids and asks from a selected venue, and Time & Sales shows recent prints across connected venues. Use the controls above the chart to change the time window, switch depth colors, or toggle overlays. Open the Lab, Venues, and Notes in the research drawer below the chart. Binance perp provides the one-minute candles. The Venues tab shows spread, observed depth and market-impact estimates.
 
 ## Grading
 

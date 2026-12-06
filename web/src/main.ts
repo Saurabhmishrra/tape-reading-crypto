@@ -13,6 +13,7 @@ import type { Coin, GridColumn, Level, Scorecard } from './types';
 import { mountDrawer } from './ui/drawer';
 import { mountFooter } from './ui/footer';
 import { showLevels } from './ui/ladder';
+import { mountChartControls } from './ui/map/controls';
 import { mountLab } from './ui/lab/lab';
 import { MapRenderer } from './ui/map/renderer';
 import { mountMarket } from './ui/market';
@@ -32,37 +33,27 @@ const drawer = mountDrawer();
 const market = mountMarket();
 const lab = mountLab(drawer.panel('lab'), setCoin);
 const venues = mountVenues(drawer.panel('venues'));
-const phoneLevels = document.createElement('section');
-phoneLevels.className = 'phone-levels';
-phoneLevels.setAttribute('aria-label', 'Nearest graded levels');
-phoneLevels.innerHTML = '<h2>Nearest levels</h2><div></div>';
-
 const stage = document.createElement('main');
 stage.className = 'stage';
 stage.innerHTML = `
   <section class="map map-live" aria-label="Liquidity map">
-    <div class="map-controls">
-      <span class="map-reference num"></span>
-      <div class="map-mode" role="group" aria-label="Heatmap coloring">
-        <button type="button" data-mode="size" aria-pressed="true">Size</button>
-        <button type="button" data-mode="sides" aria-pressed="false">Bid / ask</button>
-      </div>
-    </div>
+    <div class="map-controls"></div>
     <div class="map-surface"><canvas class="map-canvas" role="img"></canvas></div>
   </section>`;
 stage.append(market.el);
-app.append(top.el, stage, drawer.el, phoneLevels, mountFooter());
+app.append(top.el, stage, drawer.el, mountFooter());
+top.el.querySelector('.research-link')!.addEventListener('click', () => {
+  drawer.select('lab');
+  drawer.el.querySelector<HTMLButtonElement>('#tab-lab')!.focus({ preventScroll: true });
+  drawer.el.scrollIntoView({ block: 'start' });
+});
 
 const canvas = stage.querySelector<HTMLCanvasElement>('canvas')!;
 canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simulated orders and trades'
-  : 'Live liquidity heatmap with candles, large trades and graded levels');
+  : 'Live liquidity heatmap with candles, large trades, graded levels, and aggregate depth by price');
 const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');
-const source = stage.querySelector<HTMLElement>('.map-reference')!;
-const mode = stage.querySelectorAll<HTMLButtonElement>('.map-mode button');
-mode.forEach(button => button.addEventListener('click', () => {
-  mode.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
-  map.setMode(button.dataset.mode === 'sides' ? 'sides' : 'size');
-}));
+const chart = mountChartControls(stage, map, demoMode);
+canvas.addEventListener('map:zoom', chart.clearRangeSelection);
 
 let reference: Scorecard | null = null;
 let remote: RemoteData | undefined;
@@ -105,7 +96,6 @@ function gradeLevels() {
   map.setLevels(graded);
   const share = demoMode ? null : snapshot?.coverage.share ?? null;
   showLevels(market.levels, graded, px, share);
-  showLevels(phoneLevels.querySelector('div')!, graded, px, share, 2);
 }
 
 function setCoin(next: Coin) {
@@ -124,7 +114,8 @@ function setCoin(next: Coin) {
   map.reset();
   market.reset();
   venues.reset();
-  source.textContent = `${coin} · 1m`;
+  chart.setQuote(coin, null, demoMode ? 'Demo' : 'Connecting');
+  top.setBookCount(0, demoMode);
   VENUES.forEach(v => top.setLamp(v.id, 'off'));
   gradeLevels();
   tick();
@@ -161,11 +152,15 @@ async function startDemo(active: Coin, request: number) {
     const current = column(index);
     const available = candles.filter(c => c.t <= current.t);
     lastPx = available.at(-1)?.c ?? 0;
+    chart.setQuote(active, lastPx || null, 'Demo · 1m candles');
+    map.setPrice(lastPx);
     map.setCandles(available);
     const since = history ? 0 : column(index - 1).t;
     const inRange = (event: { t: number }) => event.t > since && event.t <= current.t;
-    market.addTrades(prints.filter(inRange));
-    map.addPrints(prints.filter(inRange));
+    const printsNow = prints.filter(inRange);
+    market.addTrades(printsNow);
+    market.addLargeTrades(printsNow);
+    map.addPrints(printsNow);
     map.addLiqs(liqs.filter(inRange));
     const price = lastPx;
     const depth: DepthQuote = { venue: 'binance_perp', t: current.t, bids: [], asks: [] };
@@ -199,16 +194,20 @@ function wireWorker() {
       case 'gap': break; // The strip's fixed cadence leaves the missing interval blank.
       case 'tick':
         lastPx = data.px;
-        source.textContent = `${coin} · ${VENUES.find(v => v.id === data.venue)?.label ?? data.venue}`;
+        const label = VENUES.find(v => v.id === data.venue)?.label ?? data.venue;
+        chart.setQuote(coin, data.px, data.venue === 'binance_perp' ? `${label} · 1m` : label);
+        map.setPrice(data.px);
         gradeLevels();
         break;
       case 'candles': map.setCandles(data.candles); break;
-      case 'prints': map.addPrints(data.items); break;
+      case 'prints': map.addPrints(data.items); market.addLargeTrades(data.items); break;
       case 'tape': market.addTrades(data.items); break;
       case 'liqs': map.addLiqs(data.items); break;
       case 'depth': market.setDepth(data.quotes); break;
       case 'status':
-        map.setFeedAvailable(data.venues.some(v => v.state === 'up'));
+        const ready = data.venues.filter(v => v.state === 'up').length;
+        map.setFeedAvailable(ready > 0);
+        top.setBookCount(ready);
         for (const item of data.venues) top.setLamp(item.id, item.state === 'up' ? 'ok' : item.state === 'gap' ? 'warn' : 'off');
         break;
       case 'quality': venues.setRows(data.rows); break;

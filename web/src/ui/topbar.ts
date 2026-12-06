@@ -6,6 +6,7 @@ export interface TopbarHandle {
   setCoin(c: Coin): void;
   setClock(text: string): void;
   setAge(text: string, state: 'live' | 'stale' | 'offline'): void;
+  setBookCount(count: number, demo?: boolean): void;
   setLamp(id: string, state: 'ok' | 'warn' | 'off'): void;
 }
 
@@ -15,8 +16,9 @@ export function mountTopbar(onCoin: (c: Coin) => void): TopbarHandle {
   el.innerHTML = `
     <div class="wordmark" aria-label="Tape reading-Crypto"><span class="wm-mark" aria-hidden="true"></span>Tape reading<span class="wm-dash">-</span>Crypto</div>
     <div class="coin-switch" role="group" aria-label="Coin"></div>
-    <ul class="lamps" aria-label="Venue status"></ul>
+    <div class="books-status"><ul class="lamps" aria-label="Venue status"></ul><span class="book-count num"></span></div>
     <div class="spacer"></div>
+    <button type="button" class="research-link">Lab</button>
     <div class="clock num" data-slot="clock" title="Session clock">--:-- IST</div>
     <div class="age" data-state="offline" data-slot="age"><span class="age-dot"></span><span class="num age-text">no data yet</span></div>`;
 
@@ -49,6 +51,10 @@ export function mountTopbar(onCoin: (c: Coin) => void): TopbarHandle {
       const a = el.querySelector<HTMLElement>('[data-slot=age]')!;
       a.dataset.state = state;
       a.querySelector('.age-text')!.textContent = t;
+    },
+    setBookCount(count, demo = false) {
+      const status = el.querySelector('.book-count')!;
+      status.textContent = demo ? '' : `${count}/${VENUES.length} books`;
     },
     setLamp(id, state) {
       const li = lamps.querySelector<HTMLElement>(`[data-venue="${id}"]`);
