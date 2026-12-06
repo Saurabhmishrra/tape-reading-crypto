@@ -1,0 +1,88 @@
+export type Coin = 'BTC' | 'ETH';
+export type VenueId =
+  | 'binance_perp' | 'binance_spot' | 'bybit_perp' | 'okx_perp' | 'coinbase_spot' | 'hyperliquid_perp';
+export type LevelType =
+  | 'liq_cluster' | 'stop_cluster' | 'forced_flow' | 'tp_cluster' | 'stop_pool' | 'pivot' | 'round' | 'wall';
+export type Scope = 'everyone' | 'pnl' | null;
+export type LevelSide = 'support' | 'resistance';
+export type Verdict = 'beats' | 'worse' | 'not_confirmed' | 'unclear' | 'too_few';
+
+/** Taker side. */
+export interface Trade { venue: VenueId; coin: Coin; t: number; px: number; usd: number; side: 'buy' | 'sell' }
+/** `side` is the liquidated position. */
+export interface Liq { venue: VenueId; coin: Coin; t: number; px: number; usd: number; side: 'long' | 'short' }
+export interface Candle { t: number; o: number; h: number; l: number; c: number; v: number }
+export interface GridColumn { t: number; p0: number; bin: number; bids: Float32Array; asks: Float32Array }
+
+export interface Level {
+  id: string;
+  coin: Coin;
+  type: LevelType;
+  scope: Scope;
+  side: LevelSide;
+  price: number;
+  lo: number;
+  hi: number;
+  far: number | null;
+  usd: number | null;
+  name: string | null;
+  source: 'hyperliquid';
+}
+
+export interface CoinLevels {
+  price: number;
+  coverage: { map_usd: number; oi_usd: number; share: number };
+  levels: Level[];
+}
+export interface LevelsFile {
+  version: 1;
+  generated_ms: number;
+  snapshot_ms: number;
+  coins: Record<Coin, CoinLevels>;
+}
+
+export interface ScoreRow {
+  coin: Coin;
+  type: LevelType;
+  scope: Scope;
+  side: LevelSide | '*';
+  bucket: string;
+  n: number;
+  blocks: number;
+  held_real: number;
+  held_placebo: number;
+  d_held: number;
+  ci: [number, number] | null;
+  holdout_mean: number | null;
+  verdict: Verdict;
+  confirmed: boolean;
+  swept_real: number | null;
+  swept_placebo: number | null;
+  rev15_median_bps: number | null;
+  rev60_median_bps: number | null;
+  pulled_share: number | null;
+}
+export interface Scorecard {
+  version: 1;
+  source: 'grader' | 'tape_reader' | 'device';
+  generated_ms: number;
+  window: { from_ms: number; to_ms: number; days: number };
+  rows: ScoreRow[];
+}
+
+export interface Meta {
+  version: 1;
+  run_started_ms: number;
+  run_ended_ms: number;
+  watermark_ms: number;
+  wallets_known: number;
+  wallets_polled: number;
+  orders_polled: number;
+  weight_used: number;
+  coverage: Record<Coin, number>;
+  candles_processed: number;
+  episodes_open: number;
+  episodes_closed: number;
+  gaps: { from_ms: number; to_ms: number }[];
+  errors: string[];
+}
