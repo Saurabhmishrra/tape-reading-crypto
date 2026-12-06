@@ -33,7 +33,7 @@ export function mountDrawer(): DrawerHandle {
     p.role = 'tabpanel';
     p.id = `panel-${t.id}`;
     p.setAttribute('aria-labelledby', b.id);
-    p.innerHTML = `<p class="placeholder">${t.body}</p>`;
+    if (t.id === 'venues') p.innerHTML = `<p class="placeholder">${t.body}</p>`;
     body.append(p);
   }
   function select(id: string) {

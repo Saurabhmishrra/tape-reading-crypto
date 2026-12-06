@@ -116,3 +116,33 @@ button { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: no-preference) {
   .lamp, .age-dot { transition: background 0.3s, box-shadow 0.3s; }
 }
+
+/* Lab: forest plot scorecard */
+.lab-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 22px; margin-bottom: 10px; }
+.lab-filter { display: flex; flex-direction: column; gap: 3px; }
+.lab-filter-label { font-size: 11px; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+.seg { display: flex; border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; }
+.seg button { background: transparent; border: 0; padding: 4px 12px; cursor: pointer; font: 500 12.5px var(--font-ui); color: var(--muted); }
+.seg button + button { border-left: 1px solid var(--rule); }
+.seg button[aria-pressed='true'] { background: var(--rule); color: var(--text); }
+.share-btn { margin-left: auto; background: transparent; border: 1px solid var(--heat-1); color: var(--heat-2); border-radius: 4px; padding: 5px 14px; cursor: pointer; font: 500 12.5px var(--font-ui); }
+.share-btn:hover:not(:disabled) { background: var(--heat-0); }
+.share-btn:disabled { border-color: var(--rule); color: var(--random); cursor: not-allowed; }
+.lab-intro, .lab-note { color: var(--muted); font-size: 12.5px; margin: 0 0 8px; max-width: 90ch; }
+.lab-note { margin-top: 8px; }
+.lab-plot { overflow-x: auto; }
+.forest g.row { cursor: pointer; }
+.forest g.row:hover rect { fill: rgb(255 255 255 / 0.03); }
+
+/* Notes */
+.notes { max-width: 78ch; }
+.notes h3 { margin: 18px 0 6px; font-size: 13px; font-weight: 500; color: var(--heat-2); letter-spacing: 0.04em; text-transform: uppercase; }
+.notes section:first-child h3 { margin-top: 0; }
+.notes p, .notes li { color: var(--text); margin: 0 0 6px; }
+.notes ul { padding-left: 18px; margin: 0; }
+.notes-table { border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+.notes-table th { text-align: left; font-weight: 400; color: var(--muted); padding: 3px 18px 3px 0; }
+.notes-table td { padding: 3px 18px 3px 0; border-top: 1px solid var(--rule); }
+.graveyard { list-style: none; padding: 0; }
+.graveyard li { display: flex; justify-content: space-between; gap: 18px; border-top: 1px solid var(--rule); padding: 4px 0; color: var(--muted); }
+.graveyard li .num { color: var(--random); white-space: nowrap; }

@@ -1,0 +1,63 @@
+import type { Scorecard } from '../types';
+import { fmtPts } from '../util/format';
+import { TYPE_NAME } from './map/levels';
+
+const GRAVEYARD: Array<[string, string]> = [
+  ['Funding as a contrarian signal', 'Sep 2026'],
+  ['Donchian breakouts', 'Sep 2026'],
+  ['Hour-of-day return seasonality', 'Sep 2026'],
+  ['"Global M2 leads BTC"', 'Sep 2026'],
+  ['Fed net liquidity', 'Sep 2026'],
+  ['Exchange netflows', 'Sep 2026'],
+  ['VIX level', 'Sep 2026'],
+  ['Stablecoin supply growth', 'Sep 2026'],
+  ['Every CPR pattern (narrow, developing, virgin, overshoot): placebo levels bounced identically', 'Sep 2026'],
+  ['MA-reclaim scalps: the entry itself was negatively predictive', 'Sep 2026'],
+  ['RSI range shifts: no edge, and it decays after 2022', 'Sep 2026'],
+  ['Fading liquidations, OI flushes and stop sweeps (tape_reader)', 'Dec 2026'],
+];
+
+const HEADLINE: Array<['BTC' | 'ETH', 'forced_flow' | 'stop_cluster' | 'wall' | 'pivot']> = [
+  ['BTC', 'forced_flow'], ['BTC', 'stop_cluster'], ['BTC', 'wall'], ['BTC', 'pivot'],
+  ['ETH', 'wall'], ['ETH', 'pivot'],
+];
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+function headlineTable(ref: Scorecard | null): string {
+  if (!ref) return '<p class="placeholder">Reference numbers are loading.</p>';
+  const rows = HEADLINE.map(([coin, type]) => {
+    const r = ref.rows.find((x) => x.coin === coin && x.type === type && (x.scope === 'everyone' || x.scope === null) && x.side === '*' && x.bucket === '*');
+    if (!r) return '';
+    return `<tr><td>${coin} ${TYPE_NAME[type]}</td><td class="num">${pct(r.held_real)} vs ${pct(r.held_placebo)}</td><td class="num">${fmtPts(r.d_held)}</td><td class="num">${r.n}</td></tr>`;
+  }).join('');
+  return `<table class="notes-table"><thead><tr><th>Level</th><th>Held, real vs random</th><th>Difference</th><th>n</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+/** Static copy; the reference table is filled from reference.json. */
+export function renderNotes(panel: HTMLElement, ref: Scorecard | null): void {
+  panel.classList.add('notes');
+  panel.innerHTML = `
+    <section>
+      <h3>Reference sample</h3>
+      <p>Before this page had any data of its own, the same grading was run on tape_reader's episodes from 24 Nov to 6 Dec 2026. It is one regime: the 3–5 Dec crash. Read the numbers below as what happened in that window, not as a law.</p>
+      ${headlineTable(ref)}
+    </section>
+    <section>
+      <h3>The graveyard</h3>
+      <p>Ideas tested out of sample that did not survive. The page grades its own ideas the same way.</p>
+      <ul class="graveyard">${GRAVEYARD.map(([t, d]) => `<li><span>${t}</span><span class="num">${d}</span></li>`).join('')}</ul>
+    </section>
+    <section>
+      <h3>How grading works</h3>
+      <ul>
+        <li>A level counts as approached when price comes within 0.3% of it.</li>
+        <li>Each real level gets 3 placebo levels at ±20% of the same distance from price, tracked the same way.</li>
+        <li>The outcome is read over the next 60 minutes: did the level hold, or was it broken?</li>
+        <li>The difference in held rate (real minus placebo) gets a 95% interval from a 6-hour block bootstrap, which resamples whole 6-hour windows so neighbouring episodes are not counted as independent.</li>
+        <li>The newest 30% of the data is held out. A row is confirmed only if the older data and the held-out data agree.</li>
+        <li>A grade needs n ≥ 20 pairs. With fewer, the page says "not enough data" and shows no number.</li>
+        <li>Nothing is corrected for the number of things tested. This is a lead, not proof.</li>
+      </ul>
+    </section>`;
+}

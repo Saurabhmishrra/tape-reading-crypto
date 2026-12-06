@@ -27,3 +27,10 @@ export function fmtIst(ms: number): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())} IST`;
 }
+
+/** UTC milliseconds as an IST calendar day, e.g. "6 Dec 2026". */
+export function fmtDay(ms: number): string {
+  const d = new Date(ms + 330 * 60_000);
+  const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()]!;
+  return `${d.getUTCDate()} ${m} ${d.getUTCFullYear()}`;
+}

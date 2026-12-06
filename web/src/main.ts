@@ -11,6 +11,8 @@ import { fmtIst } from './util/format';
 import { demoLiveScorecard, synthetic, SYNTH_LIVE_START } from './dev/synthetic';
 import { gradeFor } from './grade/gradeFor';
 import { MapRenderer } from './ui/map/renderer';
+import { mountLab } from './ui/lab/lab';
+import { renderNotes } from './ui/notes';
 import type { Scorecard } from './types';
 
 const app = document.getElementById('app')!;
@@ -46,10 +48,12 @@ for (const c of data.columns.slice(0, SYNTH_LIVE_START)) demo.pushColumn(c);
 const tHist = data.columns[SYNTH_LIVE_START - 1]!.t;
 demo.addPrints(data.prints.filter((p) => p.t <= tHist));
 demo.addLiqs(data.liqs.filter((l) => l.t <= tHist));
+const lab = mountLab(drawer.panel('lab'));
+renderNotes(drawer.panel('notes'), null);
 let ref: Scorecard | null = null;
 const grade = () => demo.setLevels(data.levels.map((l) => ({ ...l, grade: gradeFor(l, demoLiveScorecard(), ref) })));
 grade();
-fetch(`${import.meta.env.BASE_URL}reference.json`).then((r) => r.json()).then((j: Scorecard) => { ref = j; grade(); }).catch(() => { /* offline: levels stay collecting */ });
+fetch(`${import.meta.env.BASE_URL}reference.json`).then((r) => r.json()).then((j: Scorecard) => { ref = j; grade(); lab.setRef(j); renderNotes(drawer.panel('notes'), j); }).catch(() => { /* offline: levels stay collecting */ });
 let next = SYNTH_LIVE_START;
 setInterval(() => {
   if (next >= data.columns.length) return;

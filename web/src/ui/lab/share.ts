@@ -1,0 +1,56 @@
+import { fmtDay, fmtPts } from '../../util/format';
+import { FONT_NUM, FONT_UI, PALETTE } from '../map/palette';
+import { MIN_N } from '../../grade/gradeFor';
+import { verdictWords, xRange, type ForestRow } from './forest';
+
+export const CARD_W = 1200;
+export const CARD_H = 627;
+export const CREDIT = 'Designed and specified by @Saurabhmishrra · built with Claude.';
+
+/** 1200x627 PNG of the live, confirmed rows. Drawn straight onto a 2D canvas (webfonts in SVG-as-image are unreliable). */
+export function shareCard(rows: ForestRow[], meta: { window: { from_ms: number; to_ms: number }; generated_ms: number }): Promise<Blob> {
+  const live = rows.filter((r) => r.source === 'live' && r.confirmed && !r.collecting && r.d != null).slice(0, 8);
+  const cv = document.createElement('canvas');
+  cv.width = CARD_W;
+  cv.height = CARD_H;
+  const g = cv.getContext('2d')!;
+  g.fillStyle = PALETTE.ink; g.fillRect(0, 0, CARD_W, CARD_H);
+  const ramp = g.createLinearGradient(0, 0, CARD_W, 0);
+  PALETTE.ramp.forEach((c, i) => ramp.addColorStop(i / 3, c));
+  g.fillStyle = ramp; g.fillRect(0, 0, CARD_W, 6);
+  g.textBaseline = 'alphabetic';
+  g.fillStyle = PALETTE.text; g.font = `700 34px ${FONT_UI}`; g.fillText('Tape reading-Crypto', 48, 72);
+  g.fillStyle = PALETTE.muted; g.font = `400 20px ${FONT_UI}`;
+  g.fillText(`Do liquidity levels hold better than random ones? ${fmtDay(meta.window.from_ms)} to ${fmtDay(meta.window.to_ms)}`, 48, 104);
+
+  const x0 = 300, x1 = 760, top = 190, rh = 48;
+  const R = xRange(live);
+  const sx = (pts: number) => x0 + ((pts + R) / (2 * R)) * (x1 - x0);
+  g.strokeStyle = PALETTE.text; g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(sx(0), top - 28); g.lineTo(sx(0), top + live.length * rh); g.stroke();
+  g.fillStyle = PALETTE.text; g.textAlign = 'center'; g.font = `500 16px ${FONT_UI}`;
+  g.fillText('no better than random', sx(0), top - 40);
+  g.textAlign = 'left';
+  if (!live.length) {
+    g.fillStyle = PALETTE.muted; g.font = `400 20px ${FONT_UI}`; g.fillText('No confirmed live rows yet.', 48, top + 20);
+  }
+  live.forEach((r, i) => {
+    const cy = top + i * rh + rh / 2;
+    const col = r.verdict === 'beats' ? PALETTE.holds : r.verdict === 'worse' ? PALETTE.breaks : PALETTE.muted;
+    g.fillStyle = PALETTE.text; g.font = `500 20px ${FONT_UI}`; g.fillText(r.label, 48, cy + 7);
+    if (r.ci) {
+      g.strokeStyle = col; g.lineWidth = 3;
+      g.beginPath(); g.moveTo(sx(r.ci[0] * 100), cy); g.lineTo(sx(r.ci[1] * 100), cy); g.stroke();
+    }
+    g.fillStyle = col; g.beginPath(); g.arc(sx(r.d! * 100), cy, 8, 0, Math.PI * 2); g.fill();
+    g.fillStyle = PALETTE.text; g.font = `500 18px ${FONT_NUM}`;
+    g.fillText(`${fmtPts(r.d!)}`, 790, cy + 6);
+    g.fillStyle = PALETTE.muted; g.font = `400 16px ${FONT_NUM}`;
+    g.fillText(`n=${r.n}  ${verdictWords(r)}`, 890, cy + 6);
+  });
+  g.fillStyle = PALETTE.muted; g.font = `400 16px ${FONT_UI}`;
+  g.fillText(`Each row: real levels vs 3 random placebo levels at the same distance. Rows need n ≥ ${MIN_N}. A lead, not proof.`, 48, CARD_H - 74);
+  g.fillText('Market data, not trade advice.', 48, CARD_H - 46);
+  g.fillText(CREDIT, 48, CARD_H - 22);
+  return new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('canvas export failed'))), 'image/png'));
+}
