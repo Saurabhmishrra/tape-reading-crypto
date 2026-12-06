@@ -2,13 +2,17 @@
 import type { Coin } from '../types';
 import { decode, liq, orders, trade, type FeedEvent } from './types';
 
-const venue = 'bybit_perp';
-export const urls = () => 'wss://stream.bybit.com/v5/public/linear';
-export function subscribe(ws: WebSocket, coin: Coin) {
-  ws.send(JSON.stringify({ op: 'subscribe', args: [`publicTrade.${coin}USDT`, `allLiquidation.${coin}USDT`, `orderbook.1000.${coin}USDT`] }));
+export type BybitVenue = 'bybit_perp' | 'bybit_spot';
+export const urls = (venue: BybitVenue = 'bybit_perp') =>
+  `wss://stream.bybit.com/v5/public/${venue === 'bybit_spot' ? 'spot' : 'linear'}`;
+export function subscribe(ws: WebSocket, coin: Coin, venue: BybitVenue = 'bybit_perp') {
+  const args = venue === 'bybit_spot'
+    ? [`publicTrade.${coin}USDT`, `orderbook.200.${coin}USDT`]
+    : [`publicTrade.${coin}USDT`, `allLiquidation.${coin}USDT`, `orderbook.1000.${coin}USDT`];
+  ws.send(JSON.stringify({ op: 'subscribe', args }));
 }
 
-export function parse(raw: string, { coin }: { coin: Coin }): FeedEvent[] {
+export function parse(raw: string, { coin, venue = 'bybit_perp' }: { coin: Coin; venue?: BybitVenue }): FeedEvent[] {
   const m = decode(raw);
   const topic = m?.topic;
   if (typeof topic !== 'string' || !topic.endsWith(`.${coin}USDT`)) return [];
@@ -22,7 +26,7 @@ export function parse(raw: string, { coin }: { coin: Coin }): FeedEvent[] {
     return m.data.flatMap(d => d.S === 'Buy' || d.S === 'Sell'
       ? trade(venue, coin, +d.T, +d.p, +d.v, d.S === 'Buy' ? 'buy' : 'sell', d.i) : []);
   }
-  if (topic.startsWith('allLiquidation.')) {
+  if (venue === 'bybit_perp' && topic.startsWith('allLiquidation.')) {
     return m.data.flatMap(d => d.S === 'Buy' || d.S === 'Sell'
       ? liq(venue, coin, +d.T, +d.p, +d.v, d.S === 'Buy' ? 'long' : 'short') : []);
   }

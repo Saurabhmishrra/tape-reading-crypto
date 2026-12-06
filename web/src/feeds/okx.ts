@@ -2,22 +2,25 @@
 import type { Coin } from '../types';
 import { decode, jsonAt, liq, orders, positive, trade, type BookMsg, type FeedEvent } from './types';
 
-const venue = 'okx_perp';
-const instrument = (coin: Coin) => `${coin}-USDT-SWAP`;
+export type OkxVenue = 'okx_perp' | 'okx_spot';
+const instrument = (coin: Coin, venue: OkxVenue = 'okx_perp') => venue === 'okx_spot' ? `${coin}-USDT` : `${coin}-USDT-SWAP`;
 export const fallback = { BTC: 0.01, ETH: 0.1 };
-export const urls = () => 'wss://ws.okx.com:8443/ws/v5/public';
+// OKX retires port 8443; the same public socket serves perp and spot on 443.
+export const urls = () => 'wss://ws.okx.com/ws/v5/public';
 
-export function subscribe(ws: WebSocket, coin: Coin) {
-  const instId = instrument(coin);
-  ws.send(JSON.stringify({ op: 'subscribe', args: [{ channel: 'trades', instId },
-    { channel: 'books', instId }, { channel: 'liquidation-orders', instType: 'SWAP' }] }));
+export function subscribe(ws: WebSocket, coin: Coin, venue: OkxVenue = 'okx_perp') {
+  const instId = instrument(coin, venue);
+  const args: Record<string, string>[] = [{ channel: 'trades', instId }, { channel: 'books', instId }];
+  if (venue === 'okx_perp') args.push({ channel: 'liquidation-orders', instType: 'SWAP' });
+  ws.send(JSON.stringify({ op: 'subscribe', args }));
 }
 
-export function parse(raw: string, { coin, scale }: { coin: Coin; scale: number }): FeedEvent[] {
+/** Spot sizes are already base coin, so the caller passes scale 1. */
+export function parse(raw: string, { coin, scale, venue = 'okx_perp' }: { coin: Coin; scale: number; venue?: OkxVenue }): FeedEvent[] {
   const m = decode(raw);
   if (!m || !Array.isArray(m.data)) return [];
-  const instId = instrument(coin);
-  if (m.arg?.channel === 'liquidation-orders') {
+  const instId = instrument(coin, venue);
+  if (venue === 'okx_perp' && m.arg?.channel === 'liquidation-orders') {
     return m.data.filter(d => d.instId === instId && Array.isArray(d.details)).flatMap(d => d.details.flatMap(
       (o: Record<string, string>) => o.posSide === 'long' || o.posSide === 'short'
         ? liq(venue, coin, Number(o.ts), Number(o.bkPx), Number(o.sz) * scale, o.posSide) : []));
@@ -45,6 +48,6 @@ export async function fullBook(coin: Coin, scale: number): Promise<BookMsg> {
   const response = await jsonAt(`https://www.okx.com/api/v5/market/books-full?instId=${instrument(coin)}&sz=5000`);
   const data = response.data?.[0];
   if (!data) throw new Error('OKX full book unavailable');
-  return { kind: 'snapshot', venue, coin, t: +data.ts, source: 'rest',
+  return { kind: 'snapshot', venue: 'okx_perp', coin, t: +data.ts, source: 'rest',
     bids: orders(data.bids, scale), asks: orders(data.asks, scale) };
 }

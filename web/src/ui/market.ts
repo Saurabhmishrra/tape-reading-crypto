@@ -6,7 +6,8 @@ import { fullPrice } from './ladder';
 
 const labelFor = Object.fromEntries(VENUES.map(v => [v.id, v.label])) as Partial<Record<VenueId, string>>;
 const short: Partial<Record<VenueId, string>> = { binance_perp: 'BN perp', binance_spot: 'BN spot',
-  bybit_perp: 'Bybit', okx_perp: 'OKX', coinbase_spot: 'CB', hyperliquid_perp: 'HL' };
+  bybit_perp: 'Bybit', okx_perp: 'OKX', coinbase_spot: 'CB', hyperliquid_perp: 'HL',
+  bybit_spot: 'Bybit spot', okx_spot: 'OKX spot', bitget_perp: 'Bitget' };
 const tapeTime = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 });

@@ -45,7 +45,7 @@ export class VenueBook {
       }
       this.bids.clear();
       this.asks.clear();
-      // Coverage is what the snapshot showed. Deltas can add far levels, but those do not widen it.
+      // Binance only: coverage is what the snapshot showed (see coverage()).
       this.covBid = edge(m.bids, Math.min);
       this.covAsk = edge(m.asks, Math.max);
       this.needsSnapshot = false;
@@ -140,11 +140,21 @@ export class VenueBook {
   }
 
   /**
-   * Price edges the book covers contiguously: what the last snapshot showed (a delta that deletes the edge
-   * level does not shrink it, and far diff levels do not widen it), plus the supplement where it extends past.
+   * Price edges the book covers contiguously (R22).
+   * Binance perp and spot: what the last snapshot showed. Their diff stream can carry levels past the
+   * depth-limited REST snapshot, so a far diff level does not widen it and a deleted edge does not shrink it.
+   * Every other venue's stream maintains the whole book, so coverage is the live outermost level on each side.
+   * Either way the supplement (OKX perp full book) extends it where it reaches past.
    */
   coverage(): { bid: number | null; ask: number | null } {
-    let bid = this.covBid, ask = this.covAsk;
+    let bid: number | null, ask: number | null;
+    if (this.venue === 'binance_perp' || this.venue === 'binance_spot') {
+      bid = this.covBid;
+      ask = this.covAsk;
+    } else {
+      bid = this.nativeLevels('bid').at(-1)?.[0] ?? null;
+      ask = this.nativeLevels('ask').at(-1)?.[0] ?? null;
+    }
     if (this.extension && bid !== null && ask !== null) {
       for (const [px, size] of this.extension.bids) if (size > 0 && px < bid) bid = px;
       for (const [px, size] of this.extension.asks) if (size > 0 && px > ask) ask = px;

@@ -107,14 +107,34 @@ async function bybitKlines(coin: Coin, interval: Interval, limit: number, fetchF
 }
 
 /**
- * Candle history from a reference venue's REST, ascending, with `v` as quote volume (USD).
- * Extension point: Task 23 adds the Bitget fetcher here.
+ * Bitget USDT-FUTURES candles, ascending, up to 1000 a page, paged back with `endTime` (inclusive).
+ * Index 6 is quote volume (USDT). The granularities are 1m and 1H (upper case H).
  */
+async function bitgetKlines(coin: Coin, interval: Interval, limit: number, fetchFn: typeof fetch) {
+  const out: Candle[] = [];
+  let end: number | null = null;
+  while (out.length < limit) {
+    const want = Math.min(1000, limit - out.length);
+    const url: string = `https://api.bitget.com/api/v2/mix/market/candles?symbol=${coin}USDT&productType=USDT-FUTURES`
+      + `&granularity=${interval === '1h' ? '1H' : '1m'}&limit=${want}` + (end === null ? '' : `&endTime=${end}`);
+    const body = await getJson(url, fetchFn);
+    if (body?.code !== '00000' || !Array.isArray(body.data)) throw new Error('Invalid candle payload');
+    const page = body.data.filter((r: unknown) => Array.isArray(r) && r.length >= 7);
+    if (!page.length) break;
+    for (const r of page) out.push({ t: Number(r[0]), o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]), v: Number(r[6]) });
+    end = Math.min(...page.map((r: string[]) => Number(r[0]))) - 1;
+    if (page.length < want) break;
+  }
+  return finite(out).slice(-limit);
+}
+
+/** Candle history from a reference venue's REST, ascending, with `v` as quote volume (USD). */
 export function fetchVenueKlines(venue: VenueId, coin: Coin, interval: Interval, limit: number, fetchFn: typeof fetch = fetch) {
   switch (venue) {
     case 'binance_perp': return fetchKlines(coin, interval, limit, true, fetchFn);
     case 'okx_perp': return okxKlines(coin, interval, limit, fetchFn);
     case 'bybit_perp': return bybitKlines(coin, interval, limit, fetchFn);
+    case 'bitget_perp': return bitgetKlines(coin, interval, limit, fetchFn);
     default: return Promise.reject(new Error(`Kline fetcher not wired for ${venue}`));
   }
 }

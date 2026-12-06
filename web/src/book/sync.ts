@@ -13,10 +13,14 @@ export function continuity(venue: VenueId, msg: BookMsg, last: number | undefine
     const target = futures ? last : last + 1;
     return firstSeq <= target && seq >= target ? 'ok' : 'gap';
   }
-  if (venue === 'okx_perp') {
+  if (venue === 'okx_perp' || venue === 'okx_spot') {
     // Equal seq IDs can be keepalives. A prevSeq match also permits OKX's sequence resets.
     return prevSeq === last ? 'ok' : 'gap';
   }
   if (venue === 'bybit_perp') return seq > last ? 'ok' : 'ignored';
+  // Bybit spot orderbook.200 deltas carry u in steps of one, so a skipped u is a gap.
+  if (venue === 'bybit_spot') return seq <= last ? 'ignored' : seq === last + 1 ? 'ok' : 'gap';
+  // Bitget seq only rises, not by one: a repeat or a step back means the stream is not trustworthy.
+  if (venue === 'bitget_perp') return seq > last ? 'ok' : 'gap';
   return 'gap';
 }

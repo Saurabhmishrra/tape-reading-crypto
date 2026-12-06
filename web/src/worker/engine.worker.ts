@@ -1,6 +1,7 @@
 import { VENUES } from '../config';
 import type { Coin, EpisodeRow, Liq, Trade, VenueId } from '../types';
 import * as binance from '../feeds/binance';
+import * as bitget from '../feeds/bitget';
 import * as bybit from '../feeds/bybit';
 import * as coinbase from '../feeds/coinbase';
 import * as hyperliquid from '../feeds/hyperliquid';
@@ -110,6 +111,13 @@ export class Market {
       raw => bybit.parse(raw, { coin }), 20_000, () => '{"op":"ping"}');
     this.openOther('okx_perp', okx.urls(), ws => okx.subscribe(ws, coin),
       raw => okx.parse(raw, { coin, scale: this.okxScale }), 20_000, () => 'ping');
+    this.openOther('bybit_spot', bybit.urls('bybit_spot'), ws => bybit.subscribe(ws, coin, 'bybit_spot'),
+      raw => bybit.parse(raw, { coin, venue: 'bybit_spot' }), 20_000, () => '{"op":"ping"}');
+    // OKX spot sizes are base coin already, so there is no contract multiplier to wait for.
+    this.openOther('okx_spot', okx.urls(), ws => okx.subscribe(ws, coin, 'okx_spot'),
+      raw => okx.parse(raw, { coin, scale: 1, venue: 'okx_spot' }), 20_000, () => 'ping');
+    this.openOther('bitget_perp', bitget.urls(), ws => bitget.subscribe(ws, coin),
+      raw => bitget.parse(raw, { coin }), 30_000, () => 'ping');
     this.openOther('hyperliquid_perp', hyperliquid.urls(), ws => hyperliquid.subscribe(ws, coin),
       raw => {
         const m = decode(raw);

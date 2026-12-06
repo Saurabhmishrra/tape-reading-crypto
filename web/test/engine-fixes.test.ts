@@ -244,7 +244,8 @@ describe('venue config', () => {
   it('gives every live venue a kind and a quote', () => {
     const quote = Object.fromEntries(VENUES.map(v => [v.id, `${v.kind}/${v.quote}`]));
     expect(quote).toEqual({ binance_perp: 'perp/USDT', binance_spot: 'spot/USDT', bybit_perp: 'perp/USDT',
-      okx_perp: 'perp/USDT', coinbase_spot: 'spot/USD', hyperliquid_perp: 'perp/USDC' });
+      bybit_spot: 'spot/USDT', okx_perp: 'perp/USDT', okx_spot: 'spot/USDT', bitget_perp: 'perp/USDT',
+      coinbase_spot: 'spot/USD', hyperliquid_perp: 'perp/USDC' });
   });
 });
 
@@ -282,9 +283,9 @@ describe('venue klines', () => {
     expect(candles[1]).toMatchObject({ o: 10, c: 11, v: 22 });
   });
 
-  it('reads Binance klines with quote volume and has a clear gap for Bitget', async () => {
+  it('reads Binance klines with quote volume and has a clear gap for venues without a fetcher', async () => {
     const fetchFn = (async () => json([[0, '1', '2', '0.5', '1.5', '10', 1, '15.5']])) as unknown as typeof fetch;
     expect((await fetchVenueKlines('binance_perp', coin, '1m', 1, fetchFn))[0]!.v).toBe(15.5);
-    await expect(fetchVenueKlines('bitget_perp', coin, '1m', 1, fetchFn)).rejects.toThrow(/not wired/);
+    await expect(fetchVenueKlines('deribit_perp', coin, '1m', 1, fetchFn)).rejects.toThrow(/not wired/);
   });
 });

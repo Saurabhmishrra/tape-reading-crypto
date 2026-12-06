@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { parse as binance } from '../src/feeds/binance';
 import { parse as bybit } from '../src/feeds/bybit';
 import { parse as okx } from '../src/feeds/okx';
+import { parse as bitget } from '../src/feeds/bitget';
 import { parse as coinbase } from '../src/feeds/coinbase';
 import { ReconnectingSocket } from '../src/feeds/socket';
 import type { BookMsg } from '../src/feeds/types';
@@ -161,6 +162,9 @@ it('decodes recorded venue traffic through the same adapters', async () => {
     binance_spot: (raw: string, coin: 'BTC' | 'ETH') => binance(raw, { coin, venue: 'binance_spot' }),
     bybit_perp: (raw: string, coin: 'BTC' | 'ETH') => bybit(raw, { coin }),
     okx_perp: (raw: string, coin: 'BTC' | 'ETH') => okx(raw, { coin, scale: coin === 'BTC' ? .01 : .1 }),
+    bybit_spot: (raw: string, coin: 'BTC' | 'ETH') => bybit(raw, { coin, venue: 'bybit_spot' }),
+    okx_spot: (raw: string, coin: 'BTC' | 'ETH') => okx(raw, { coin, scale: 1, venue: 'okx_spot' }),
+    bitget_perp: (raw: string, coin: 'BTC' | 'ETH') => bitget(raw, { coin }),
     coinbase_spot: (raw: string, coin: 'BTC' | 'ETH') => coinbase(raw, { coin }),
     hyperliquid_perp: (raw: string, coin: 'BTC' | 'ETH') => hyperliquid(raw, { coin }),
   };

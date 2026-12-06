@@ -2,13 +2,17 @@ import type { Coin, LevelType, VenueId, VenueKind, VenueQuote } from './types';
 
 export const COINS: Coin[] = ['BTC', 'ETH'];
 
+// Strip lane order: perps first, then spot. Deribit perp, Kraken and Bitfinex join in Task 24.
 export const VENUES: { id: VenueId; label: string; kind: VenueKind; quote: VenueQuote }[] = [
   { id: 'binance_perp', label: 'Binance perp', kind: 'perp', quote: 'USDT' },
-  { id: 'binance_spot', label: 'Binance spot', kind: 'spot', quote: 'USDT' },
   { id: 'bybit_perp', label: 'Bybit perp', kind: 'perp', quote: 'USDT' },
   { id: 'okx_perp', label: 'OKX perp', kind: 'perp', quote: 'USDT' },
-  { id: 'coinbase_spot', label: 'Coinbase spot', kind: 'spot', quote: 'USD' },
+  { id: 'bitget_perp', label: 'Bitget perp', kind: 'perp', quote: 'USDT' },
   { id: 'hyperliquid_perp', label: 'Hyperliquid perp', kind: 'perp', quote: 'USDC' },
+  { id: 'binance_spot', label: 'Binance spot', kind: 'spot', quote: 'USDT' },
+  { id: 'bybit_spot', label: 'Bybit spot', kind: 'spot', quote: 'USDT' },
+  { id: 'okx_spot', label: 'OKX spot', kind: 'spot', quote: 'USDT' },
+  { id: 'coinbase_spot', label: 'Coinbase', kind: 'spot', quote: 'USD' },
 ];
 
 export const LEVEL_TYPES: LevelType[] = [
