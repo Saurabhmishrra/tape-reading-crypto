@@ -22,6 +22,14 @@ export class SnapshotBackoff {
     return Math.max(0, at - now);
   }
 
+  /** A steady-poll success: counts toward the per-minute cap but never lengthens the wait. */
+  settle(now: number) {
+    this.ends = this.ends.filter(t => t > now - WINDOW_MS);
+    this.ends.push(now);
+    this.level = 0;
+    this.allowedAt = now;
+  }
+
   fail(now: number) { this.finish(now, false); }
   ok(now: number) { this.finish(now, true); }
 
@@ -34,4 +42,15 @@ export class SnapshotBackoff {
     this.allowedAt = now + Math.min(CAP_MS, STEP_MS * 2 ** this.level);
     this.level++;
   }
+}
+
+/** A poll that runs every `steadyMs` while healthy and backs off like a snapshot retry after failures. */
+export class SteadyPoll {
+  private backoff = new SnapshotBackoff();
+  private steadyAt = 0;
+  constructor(private steadyMs: number) {}
+  due(now: number) { return now >= this.steadyAt && this.backoff.next(now) === 0; }
+  ok(now: number) { this.backoff.settle(now); this.steadyAt = now + this.steadyMs; }
+  fail(now: number) { this.backoff.fail(now); this.steadyAt = 0; }
+  wait(now: number) { return Math.max(this.steadyAt - now, this.backoff.next(now)); }
 }

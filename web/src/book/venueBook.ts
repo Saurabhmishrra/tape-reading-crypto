@@ -139,15 +139,22 @@ export class VenueBook {
     return bid === null || ask === null ? null : (bid + ask) / 2;
   }
 
-  /** Contiguous coverage in bps from the mid: the snapshot edge, or the supplement's edge where one extends it. */
-  reach() {
-    const mid = this.mid();
-    if (mid === null || this.covBid === null || this.covAsk === null) return { bid: 0, ask: 0 };
+  /**
+   * Price edges the book covers contiguously: what the last snapshot showed (a delta that deletes the edge
+   * level does not shrink it, and far diff levels do not widen it), plus the supplement where it extends past.
+   */
+  coverage(): { bid: number | null; ask: number | null } {
     let bid = this.covBid, ask = this.covAsk;
-    if (this.extension) {
+    if (this.extension && bid !== null && ask !== null) {
       for (const [px, size] of this.extension.bids) if (size > 0 && px < bid) bid = px;
       for (const [px, size] of this.extension.asks) if (size > 0 && px > ask) ask = px;
     }
+    return { bid, ask };
+  }
+
+  reach() {
+    const mid = this.mid(), { bid, ask } = this.coverage();
+    if (mid === null || bid === null || ask === null) return { bid: 0, ask: 0 };
     return { bid: Math.max(0, (mid - bid) / mid * 10_000), ask: Math.max(0, (ask - mid) / mid * 10_000) };
   }
 

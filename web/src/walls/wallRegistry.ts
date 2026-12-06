@@ -40,7 +40,8 @@ export class WallRegistry {
     const buckets = new Map<string, { usd: number; bin: number; side: BookSide }>();
     for (const side of ['bid', 'ask'] as const) {
       const levels = book.levels(side);
-      const edge = levels.at(-1)![0];
+      const edge = book.coverage()[side];
+      if (edge === null) continue;
       for (const [px, units] of levels) {
         if (Math.abs(px - mid) > mid * .02) continue;
         const bin = Math.floor(px / size);
@@ -57,8 +58,8 @@ export class WallRegistry {
     for (const wall of this.tracked.values()) {
       if (wall.venue !== venue) continue;
       const { lo, hi, side } = wall;
-      const edge = book.levels(side).at(-1)![0];
-      if (side === 'bid' ? lo < edge || hi > mid : hi > edge || lo < mid) {
+      const edge = book.coverage()[side];
+      if (edge === null || (side === 'bid' ? lo < edge || hi > mid : hi > edge || lo < mid)) {
         this.tracked.delete(wall.id);
         continue;
       }

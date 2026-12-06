@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { aggregate } from '../src/book/grid';
+import { WallRegistry } from '../src/walls/wallRegistry';
 import { VenueBook } from '../src/book/venueBook';
-import { SnapshotBackoff } from '../src/engine/backoff';
+import { SnapshotBackoff, SteadyPoll } from '../src/engine/backoff';
 import { pickReference } from '../src/engine/reference';
 import { validateLevels, offlineLabel } from '../src/data/remote';
 import { subscribe, nSigFigsFor } from '../src/feeds/hyperliquid';
@@ -65,6 +67,86 @@ describe('book reach', () => {
     const copy = new VenueBook(venue);
     copy.restore(book.snapshot());
     expect(copy.reach()).toEqual(book.reach());
+  });
+});
+
+describe('far diff levels reach every consumer', () => {
+  const synced = () => {
+    const book = new VenueBook(venue);
+    book.apply(snapshot());
+    book.apply(delta({ firstSeq: 90, seq: 101, prevSeq: 99 }));
+    return book;
+  };
+  const farDiff = delta({ seq: 102, firstSeq: 102, prevSeq: 101, bids: [[1000, 12.4], [59_000, 1000]], asks: [[460_100, 3]] });
+
+  it('keeps the grid reach at the snapshot edge', () => {
+    const book = synced();
+    book.apply(farDiff);
+    const col = aggregate([book], coin, 59_520, 0);
+    expect(col.reach![0]).toBeCloseTo(bids.at(-1)![0], 6);
+    expect(col.reach![1]).toBeCloseTo(asks.at(-1)![0], 6);
+  });
+
+  it('keeps the wall edge at the snapshot edge, so a wall beyond coverage is not eligible', () => {
+    const book = synced();
+    book.apply(farDiff);
+    const reg = new WallRegistry(coin);
+    reg.sample(venue, book, 0);
+    expect(reg.walls()).toEqual([]);
+    // The same size inside coverage does qualify.
+    book.apply(delta({ seq: 103, firstSeq: 103, prevSeq: 102, bids: [[59_400, 1000]] }));
+    reg.sample(venue, book, 5000);
+    expect(reg.walls()).toHaveLength(1);
+    expect(reg.walls()[0]!.lo).toBeGreaterThan(59_300);
+  });
+
+  it('keeps coverage at the snapshot edge when a delta deletes the edge level (intended: what the snapshot showed)', () => {
+    const book = synced();
+    const edge = bids.at(-1)![0];
+    expect(book.coverage().bid).toBe(edge);
+    book.apply(delta({ seq: 102, firstSeq: 102, prevSeq: 101, bids: [[edge, 0]] }));
+    expect(book.levels('bid').at(-1)![0]).toBeGreaterThan(edge);
+    expect(book.coverage().bid).toBe(edge);
+  });
+});
+
+describe('steady polls', () => {
+  it('keeps the base interval through 10 successful polls, doubles on a failure, and recovers on success', () => {
+    const poll = new SteadyPoll(20_000);
+    let now = 0;
+    for (let i = 0; i < 10; i++) {
+      expect(poll.due(now)).toBe(true);
+      poll.ok(now);
+      expect(poll.wait(now)).toBe(20_000);
+      now += 20_000;
+    }
+    poll.fail(now);
+    expect(poll.wait(now)).toBe(1000);
+    expect(poll.due(now + 1000)).toBe(true);
+    poll.fail(now + 1000);
+    expect(poll.wait(now + 1000)).toBe(2000);
+    now += 3000;
+    poll.ok(now);
+    expect(poll.wait(now)).toBe(20_000);
+    expect(poll.due(now + 20_000)).toBe(true);
+  });
+
+  it('backs off a failing OKX-style 60 s supplement poll instead of retrying at once', () => {
+    const poll = new SteadyPoll(60_000);
+    poll.ok(0);
+    expect(poll.due(59_999)).toBe(false);
+    expect(poll.due(60_000)).toBe(true);
+    const waits: number[] = [];
+    let now = 60_000;
+    for (let i = 0; i < 5; i++) { poll.fail(now); waits.push(poll.wait(now)); now += poll.wait(now); }
+    expect(waits).toEqual([1000, 2000, 4000, 8000, 16_000]);
+  });
+
+  it('never exceeds 6 requests per minute even when polls succeed fast', () => {
+    const poll = new SteadyPoll(1000);
+    const starts: number[] = [];
+    for (let now = 0; now < 300_000; now += 100) if (poll.due(now)) { starts.push(now); poll.ok(now); }
+    for (const t of starts) expect(starts.filter(x => x >= t && x < t + 60_000).length).toBeLessThanOrEqual(6);
   });
 });
 

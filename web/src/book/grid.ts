@@ -11,9 +11,11 @@ export function aggregate(books: Iterable<VenueBook>, coin: Coin, mid: number, t
     if (!book.ready) continue;
     for (const [side, cells] of [['bid', bids], ['ask', asks]] as [BookSide, Float32Array][]) {
       const levels = book.levels(side);
-      const edge = levels.at(-1)![0];
-      low = Math.min(low, edge);
-      high = Math.max(high, edge);
+      const edge = book.coverage()[side];
+      if (edge !== null) {
+        low = Math.min(low, edge);
+        high = Math.max(high, edge);
+      }
       for (const [px, size] of levels) {
         const idx = Math.floor((px - p0) / bin);
         if (idx >= 0 && idx < cells.length) cells[idx] = cells[idx]! + px * size;

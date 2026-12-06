@@ -10,7 +10,7 @@ import { decode, type BookMsg, type FeedEvent, type Order } from '../feeds/types
 import { VenueBook } from '../book/venueBook';
 import { aggregate } from '../book/grid';
 import { CandleBuilder, fetchVenueKlines } from '../engine/candles';
-import { SnapshotBackoff } from '../engine/backoff';
+import { SnapshotBackoff, SteadyPoll } from '../engine/backoff';
 import { CandleThrottle, pickReference } from '../engine/reference';
 import { ColumnScheduler } from '../engine/columns';
 import { fromVolume, HourlyVolume } from '../quality/metrics';
@@ -114,15 +114,15 @@ class Market {
       return coinbase.parse(raw, { coin });
     });
 
-    const coinbaseBackoff = new SnapshotBackoff();
+    const coinbasePoll = new SteadyPoll(10_000);
     const readCoinbase = () => {
       if (this.books.get('coinbase_spot')!.ready && !useRest) return;
-      if (coinbaseBackoff.next(Date.now()) > 0) return;
+      if (!coinbasePoll.due(Date.now())) return;
       void coinbase.fetchSnapshot(coin).then(book => {
-        coinbaseBackoff.ok(Date.now());
+        coinbasePoll.ok(Date.now());
         if (this.closed || this.books.get('coinbase_spot')!.ready && !useRest) return;
         this.events([book]);
-      }).catch(() => coinbaseBackoff.fail(Date.now()));
+      }).catch(() => coinbasePoll.fail(Date.now()));
     };
     this.every(readCoinbase, 10_000);
     void okx.multiplier(coin).then(scale => {
@@ -132,15 +132,18 @@ class Market {
       this.okxExtra = null;
       this.okxSocket?.reconnect();
     }).catch(() => {});
+    const okxPoll = new SteadyPoll(60_000);
     const fillOkx = () => {
+      if (!okxPoll.due(Date.now())) return;
       void okx.fullBook(coin, this.okxScale).then(snapshot => {
+        okxPoll.ok(Date.now());
         if (this.closed || !bookClock(snapshot, Date.now(), SUPPLEMENT_MAX_AGE)) return;
         this.okxExtra = snapshot;
         this.updateSupplement(Date.now());
-      }).catch(() => {});
+      }).catch(() => okxPoll.fail(Date.now()));
     };
     fillOkx();
-    this.every(fillOkx, 60_000);
+    this.every(fillOkx, 5000);
     const readDerivatives = () => void derivativeSnapshots(coin, context => this.context(context));
     readDerivatives();
     this.every(readDerivatives, 60_000);
