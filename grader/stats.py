@@ -150,7 +150,7 @@ def _p_t_test(means, direction):
     mean = sum(means) / k
     var = sum((m - mean) ** 2 for m in means) / (k - 1)
     if var <= 1e-24:
-        return 0.0 if mean * direction > 1e-12 else 1.0
+        return 1.0  # identical block means are too little evidence to confirm
     return t_sf(direction * mean / sqrt(var / k), k - 1)
 
 

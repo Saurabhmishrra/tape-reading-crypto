@@ -11,6 +11,11 @@ import random
 from grader.stats import confirm, row_key
 
 FIRST_BLOCK = 7_000_000 // 4  # an arbitrary run of consecutive 6-hour block ids
+COMMENT = ("Python (grader/stats.py) and TypeScript (web/src/grade/confirmation.ts) share the rule and this data but "
+           "not the RNG stream: the discovery bootstrap uses random.Random(1) in Python and mulberry32(1) in "
+           "TypeScript, so `exploratory` flags can differ on borderline rows. Cases with exact `expected` flags are "
+           "built so that every row is far from a threshold; the noise cases b and f assert `confirmed` only (plus "
+           "max_confirmed_total) and an `expected_exploratory_count_range` that both languages satisfy.")
 OUT = Path(__file__).resolve().parents[2] / "contract" / "fixtures" / "confirmation_vectors.json"
 
 
@@ -76,6 +81,9 @@ def build():
             blocks[row_key(r)] = b
     cases.append({"name": "f_false_confirm_5x186_noise_rows", "rows": rows, "blocks": blocks, "family_size": 186,
                   "max_confirmed_total": 1, "expected": []})
+    # (i) five identical positive held-out block means after a positive discovery: exploratory, never confirmed.
+    cases.append(single("i_zero_variance_holdout", 7, [[FIRST_BLOCK + i, 2.0, 5] for i in range(17)],
+                        {"exploratory": True, "confirmed": False}))
     # (g) a negative effect confirms on the negative side.
     cases.append(single("g_negative_effect_confirmed", 6, make_blocks(rnd, 40, 35, lambda i: (.4, .6)),
                         {"exploratory": True, "confirmed": True}))
@@ -101,7 +109,12 @@ def main():
             total = sum(r["confirmed"] for r in rows)
             print(case["name"], "confirmed", total)
             assert total <= case["max_confirmed_total"], case["name"]
-    OUT.write_text(json.dumps(cases, separators=(",", ":")) + "\n")
+    for case in cases:
+        if case["name"].startswith(("b_", "f_")):
+            count = sum(r["exploratory"] for r in run_case(case))
+            case["expected_exploratory_count_range"] = [int(count * .75), int(count * 1.25) + 1]
+            print(case["name"], "exploratory", count, case["expected_exploratory_count_range"])
+    OUT.write_text(json.dumps({"comment": COMMENT, "cases": cases}, separators=(",", ":")) + "\n")
     print(f"wrote {OUT} ({OUT.stat().st_size} bytes, {len(cases)} cases)")
 
 

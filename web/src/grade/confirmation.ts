@@ -120,7 +120,7 @@ export function tSf(t: number, df: number): number {
 function tTestP(means: number[], direction: number): number {
   const k = means.length, mean = means.reduce((a, b) => a + b, 0) / k;
   const variance = means.reduce((a, m) => a + (m - mean) ** 2, 0) / (k - 1);
-  if (variance <= 1e-24) return mean * direction > 1e-12 ? 0 : 1;
+  if (variance <= 1e-24) return 1; // identical block means are too little evidence to confirm
   return tSf(direction * mean / Math.sqrt(variance / k), k - 1);
 }
 

@@ -87,9 +87,13 @@ class StatsTests(unittest.TestCase):
     def test_scorecard_marks_exploratory_and_confirmed_per_r16(self):
         short = scorecard(rows_for(n_pairs=10, blocks=10), NOW)["rows"]
         self.assertTrue(all(not r["exploratory"] and not r["confirmed"] for r in short))
-        strong = scorecard(rows_for(n_pairs=44, blocks=44), NOW)["rows"]
-        self.assertTrue(all(r["verdict"] == "beats" and r["exploratory"] and r["confirmed"] for r in strong))
-        self.assertEqual(validate("scorecard", scorecard(rows_for(n_pairs=44, blocks=44), NOW)), [])
+        flat = scorecard(rows_for(n_pairs=44, blocks=44), NOW)["rows"]  # identical block means: never confirmed
+        self.assertTrue(all(r["verdict"] == "beats" and r["exploratory"] and not r["confirmed"] for r in flat))
+        varied = [dict(r, label="none") if not r["placebo"] and int(r["id"].split("_")[0][1:]) % 7 == 0 else r
+                  for r in rows_for(n_pairs=88, blocks=44)]
+        card = scorecard(varied, NOW)
+        self.assertTrue(all(r["verdict"] == "beats" and r["exploratory"] and r["confirmed"] for r in card["rows"]))
+        self.assertEqual(validate("scorecard", card), [])
 
     def test_reference_source_keeps_its_original_rule(self):
         rows = scorecard(rows_for(n_pairs=44, blocks=44), NOW, source="tape_reader")["rows"]

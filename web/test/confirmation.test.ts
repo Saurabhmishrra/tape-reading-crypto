@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { confirm, rowKey, tSf } from '../src/grade/confirmation';
-import vectors from '../../contract/fixtures/confirmation_vectors.json';
+import fixture from '../../contract/fixtures/confirmation_vectors.json';
 import tVectors from '../../contract/fixtures/t_sf_vectors.json';
 
-describe('confirmation rule (R16) shared vectors', () => {
+const vectors = fixture.cases as any[];
+describe('confirmation rule (R16, R18) shared vectors', () => {
+  it('states that the languages do not share an RNG stream', () => {
+    expect(fixture.comment).toContain('RNG');
+  });
   it('has at least the five required cases', () => {
     expect(vectors.length).toBeGreaterThanOrEqual(5);
   });
@@ -13,6 +17,11 @@ describe('confirmation rule (R16) shared vectors', () => {
       const rows: any[] = [];
       for (let i = 0; i < c.rows.length; i += size) rows.push(...confirm(c.rows.slice(i, i + size).map((r: any) => ({ ...r })), c.blocks));
       if (c.max_confirmed_total !== undefined) expect(rows.filter(r => r.confirmed).length).toBeLessThanOrEqual(c.max_confirmed_total);
+      if (c.expected_exploratory_count_range) {
+        const [lo, hi] = c.expected_exploratory_count_range, count = rows.filter(r => r.exploratory).length;
+        expect(count).toBeGreaterThanOrEqual(lo);
+        expect(count).toBeLessThanOrEqual(hi);
+      }
       expect(rows.length).toBe(c.rows.length);
       c.expected.forEach((want: any, i: number) => {
         for (const [key, value] of Object.entries(want)) expect([key, rows[i][key], rowKey(rows[i])]).toEqual([key, value, rowKey(rows[i])]);
@@ -24,7 +33,7 @@ describe('confirmation rule (R16) shared vectors', () => {
   });
   it('never confirms with fewer than five held-out blocks', () => {
     const row = { coin: 'BTC', type: 'round', scope: null, side: '*', bucket: 'all', n: 100 } as any;
-    const mk = (n: number, noise: number) => ({ [rowKey(row)]: Array.from({ length: n }, (_, i) => [i, 2 + (i % 2) * noise, 5] as [number, number, number]) });
+    const mk = (n: number, noise: number) => ({ [rowKey(row)]: Array.from({ length: n }, (_, i) => [i, 2 + (i % 2) * (noise || .5), 5] as [number, number, number]) });
     expect(confirm([{ ...row }], mk(16, 0))[0]!.confirmed).toBe(true);
     const out = confirm([{ ...row }], mk(13, .1))[0]!;
     expect([out.exploratory, out.confirmed]).toEqual([true, false]);
