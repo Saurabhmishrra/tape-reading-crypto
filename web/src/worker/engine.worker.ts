@@ -12,7 +12,11 @@ import * as okx from '../feeds/okx';
 import { ReconnectingSocket } from '../feeds/socket';
 import { decode, type BookMsg, type FeedEvent, type Order } from '../feeds/types';
 import { VenueBook } from '../book/venueBook';
-import { aggregate } from '../book/grid';
+import { aggregate, binFor } from '../book/grid';
+import { SweepDetector, type Sweep } from '../engine/sweeps';
+import { LaneBuckets } from '../engine/lanes';
+import { PaceMeter } from '../engine/pace';
+import { ladderBins, TradedRing } from '../engine/ladder';
 import { CandleBuilder, fetchVenueKlines } from '../engine/candles';
 import { GapReconnect, SnapshotBackoff, SteadyPoll } from '../engine/backoff';
 import { CandleThrottle, pickReference } from '../engine/reference';
@@ -37,6 +41,8 @@ const DEPTH_LEVELS = 8;
 const HIDDEN_STOP_MS = 10 * 60_000;
 const MAX_PENDING_ABSORBS = 200;
 /** Venues with no sequence number: a book that stays stale this long is resubscribed (through the gap throttle). */
+const REFERENCE_HOLD_TICKS = 3;
+const MAX_PENDING_SWEEPS = 200;
 const STALE_RESUBSCRIBE = new Set<VenueId>(['kraken_spot', 'bitfinex_spot']);
 const STALE_RESUBSCRIBE_MS = 20_000;
 
@@ -47,6 +53,7 @@ const worker = self as unknown as {
 let current: Market | null = null;
 worker.onmessage = ({ data }: MessageEvent<WorkerIn>) => {
   if (data.kind === 'levels') return;
+  if (data.kind === 'ladderVenue') { current?.setLadderVenue(data.venue); return; }
   if (data.kind === 'record') { current?.setRecording(data.on); return; }
   if (data.kind === 'visibility') { current?.visibility(data.hidden); return; }
   // A coin switch keeps the user's recording choice and the hidden timer; the page shows the worker's health.
@@ -96,6 +103,14 @@ export class Market {
   private okxScale: number;
   private okxExtra: BookMsg | null = null;
   private absorbs: Absorb[] = [];
+  private sweeps: Sweep[] = [];
+  private sweepDetector: SweepDetector;
+  private lanes: LaneBuckets;
+  private pace: PaceMeter;
+  private traded: TradedRing;
+  private ladderVenue: VenueId | 'all' = 'all';
+  private pendingReference: { venue: VenueId | null; ticks: number } | null = null;
+  private paceKlines = new Map<VenueId, { at: number; state: 'loading' | 'done' | 'failed' }>();
   /** When the page went hidden, or null while it is visible. */
   hiddenSince: number | null = null;
 
@@ -109,6 +124,14 @@ export class Market {
     this.wallRegistry = new WallRegistry(coin);
     this.episodes = new PrintEpisodes(coin);
     this.okxScale = okx.fallback[coin];
+    this.sweepDetector = new SweepDetector(coin);
+    this.lanes = new LaneBuckets(clock);
+    this.pace = new PaceMeter(clock);
+    this.traded = new TradedRing(binFor(coin), clock);
+  }
+
+  setLadderVenue(venue: VenueId | 'all') {
+    this.ladderVenue = venue;
   }
 
   start() {
@@ -201,6 +224,9 @@ export class Market {
     this.every(() => this.flush(), 200);
     this.every(() => { this.sweep(); this.recorder.flush(); }, 1000);
     this.every(() => this.column(), 1000);
+    this.every(() => this.laneChunk(), 1000);
+    this.every(() => this.paceMessage(), 5000);
+    this.every(() => this.ladder(), 500);
     this.every(() => this.quality(), 2000);
     this.every(() => this.walls(), 5000);
     this.every(() => this.device(), 60_000);
@@ -471,6 +497,11 @@ export class Market {
     if (this.tape.length > 200) this.tape.shift();
     this.volumes.add(event);
     this.wallRegistry.onTrade(event);
+    const sweep = this.sweepDetector.add(event);
+    if (sweep) this.sweeps.push(sweep);
+    this.lanes.add(event);
+    this.traded.add(event);
+    if (event.venue === this.reference) this.pace.add(event);
     if (event.usd >= PRINT_FLOOR[this.coin]) {
       this.prints.push(event);
       if (this.prints.length > 1000) this.prints.shift();
@@ -490,6 +521,9 @@ export class Market {
     if (this.prints.length) this.send({ kind: 'prints', coin, items: this.prints.splice(0) });
     if (this.liqs.length) this.send({ kind: 'liqs', coin, items: this.liqs.splice(0) });
     if (this.absorbs.length) this.send({ kind: 'absorb', coin, items: this.absorbs.splice(0) });
+    this.sweeps.push(...this.sweepDetector.flush(this.clock()));
+    if (this.sweeps.length > MAX_PENDING_SWEEPS) this.sweeps.splice(0, this.sweeps.length - MAX_PENDING_SWEEPS);
+    if (this.sweeps.length) this.send({ kind: 'sweeps', coin, items: this.sweeps.splice(0) });
     if (this.candleDirty && this.reference && this.candlePosts.due(Date.now())) {
       this.send({ kind: 'candles', coin, candles: this.builder(this.reference).candles().slice(-300) });
       this.candleDirty = false;
@@ -503,23 +537,73 @@ export class Market {
     return b;
   }
 
-  /** Switches the reference venue: its candles, prints and wall episodes follow; the old venue's stop. */
+  /**
+   * Switches the reference venue: its candles, prints, pace and wall episodes follow; the old venue's stop.
+   * A new pick must hold for three consecutive calls (one per second) before it takes over, except the first
+   * pick from nothing. Every switch refetches the 1m candles, so the series has no gap, and the 1h pace baseline.
+   */
   private setReference(next: VenueId | null, now: number) {
-    if (next !== this.reference) {
+    let switched = false;
+    if (next === this.reference) this.pendingReference = null;
+    else if (this.reference === null) switched = true;
+    else {
+      const p = this.pendingReference;
+      this.pendingReference = p && p.venue === next ? { venue: next, ticks: p.ticks + 1 } : { venue: next, ticks: 1 };
+      switched = this.pendingReference.ticks >= REFERENCE_HOLD_TICKS;
+    }
+    if (switched) {
+      this.pendingReference = null;
       this.reference = next;
       this.latest = null;
       this.candleDirty = true;
+      this.pace.reset(now);
     }
-    if (!next) return;
-    const k = this.klines.get(next);
-    if (k && (k.state !== 'failed' || now - k.at < 30_000)) return;
-    this.klines.set(next, { at: now, state: 'loading' });
-    void fetchVenueKlines(next, this.coin, '1m', 1500).then(candles => {
+    const venue = this.reference;
+    if (!venue) return;
+    const k = this.klines.get(venue);
+    if (switched || !k || k.state === 'failed' && now - k.at >= 30_000) this.fetchMinutes(venue, now);
+    const h = this.paceKlines.get(venue);
+    if (switched || !h || h.state === 'failed' && now - h.at >= 30_000) this.fetchHours(venue, now);
+  }
+
+  private fetchMinutes(venue: VenueId, now: number) {
+    this.klines.set(venue, { at: now, state: 'loading' });
+    void fetchVenueKlines(venue, this.coin, '1m', 1500).then(candles => {
       if (this.closed) return;
-      this.builder(next).seed(candles);
-      this.klines.set(next, { at: Date.now(), state: 'done' });
+      this.builder(venue).seed(candles);
+      this.klines.set(venue, { at: Date.now(), state: 'done' });
       this.candleDirty = true;
-    }).catch(() => { this.klines.set(next, { at: Date.now(), state: 'failed' }); });
+    }).catch(() => { this.klines.set(venue, { at: Date.now(), state: 'failed' }); });
+  }
+
+  private fetchHours(venue: VenueId, now: number) {
+    this.paceKlines.set(venue, { at: now, state: 'loading' });
+    void fetchVenueKlines(venue, this.coin, '1h', 720).then(candles => {
+      if (this.closed) return;
+      this.paceKlines.set(venue, { at: Date.now(), state: 'done' });
+      if (venue === this.reference) this.pace.setUsual(candles);
+    }).catch(() => { this.paceKlines.set(venue, { at: Date.now(), state: 'failed' }); });
+  }
+
+  private laneChunk() {
+    const chunk = this.lanes.drain(this.clock());
+    if (!chunk.n || this.closed) return;
+    worker.postMessage({ kind: 'lanes', coin: this.coin, ...chunk }, [chunk.buy.buffer as ArrayBuffer, chunk.sell.buffer as ArrayBuffer]);
+  }
+
+  private paceMessage() {
+    const now = this.clock();
+    this.send({ kind: 'pace', coin: this.coin, ratio: this.pace.ratio(now), usualPerMin: this.pace.usualPerMin(now), livePerMin: this.pace.livePerMin(now) });
+  }
+
+  /** Book levels around mid for the chosen venue, or summed over every live book like the heat grid. */
+  private ladder() {
+    const now = this.clock(), live = [...this.books.values()].filter(b => this.live(b.venue, now));
+    const books = this.ladderVenue === 'all' ? live : live.filter(b => b.venue === this.ladderVenue);
+    const mid = (books.find(b => b.venue === this.reference) ?? books[0])?.mid();
+    if (!mid) return;
+    const bins = ladderBins(books, this.coin, mid);
+    this.send({ kind: 'ladder', coin: this.coin, venue: this.ladderVenue, t: now, ...bins, ...this.traded.window(this.ladderVenue, bins.p0, now) });
   }
 
   private column() {

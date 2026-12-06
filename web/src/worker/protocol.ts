@@ -3,6 +3,7 @@ import type { Order } from '../feeds/types';
 import type { VenueQuality } from '../quality/metrics';
 import type { FlowRow } from '../research/flow';
 import type { Absorb, CaptureHealth, DerivativeContext } from '../research/types';
+import type { Sweep } from '../engine/sweeps';
 import type { Wall } from '../walls/wallRegistry';
 
 /**
@@ -11,9 +12,10 @@ import type { Wall } from '../walls/wallRegistry';
  * opened the cohort and never changes, so (venue, side, px, t) identifies a cohort and a consumer replaces the
  * earlier item.
  */
-export type { Absorb };
+export type { Absorb, Sweep };
 export type WorkerIn = { kind: 'start' | 'setCoin'; coin: Coin } | { kind: 'levels'; levels: Level[] }
-  | { kind: 'record'; on: boolean } | { kind: 'visibility'; hidden: boolean };
+  | { kind: 'record'; on: boolean } | { kind: 'visibility'; hidden: boolean }
+  | { kind: 'ladderVenue'; venue: VenueId | 'all' };
 export interface DepthQuote { venue: VenueId; bids: Order[]; asks: Order[]; t: number }
 export type FeedStatus = { id: VenueId; state: 'up' | 'gap' | 'down'; lagMs: number | null; receivedMs: number | null; exchangeMs: number | null };
 
@@ -25,6 +27,13 @@ export type WorkerOut = { coin: Coin } & (
   | { kind: 'prints' | 'tape'; items: Trade[] }
   | { kind: 'liqs'; items: Liq[] }
   | { kind: 'absorb'; items: Absorb[] }
+  | { kind: 'sweeps'; items: Sweep[] }
+  /** Completed 250 ms buckets, bucket-major: index `i * VENUES.length + venueIndex`, USD. */
+  | { kind: 'lanes'; t0: number; dt: number; n: number; buy: Float32Array; sell: Float32Array }
+  /** `ratio` and `usualPerMin` are null with no baseline; `livePerMin` is null for the first minute. */
+  | { kind: 'pace'; ratio: number | null; usualPerMin: number | null; livePerMin: number | null }
+  /** ±40 bins from p0 (81 each), USD per bin; traded arrays are taker USD over the last 5 minutes. */
+  | { kind: 'ladder'; venue: VenueId | 'all'; t: number; p0: number; bin: number; bids: number[]; asks: number[]; tradedBuy: number[]; tradedSell: number[] }
   | { kind: 'status'; venues: FeedStatus[]; reference: VenueId | null }
   | { kind: 'depth'; quotes: DepthQuote[] }
   | { kind: 'flow'; rows: FlowRow[]; basisVenue: VenueId | null; context: DerivativeContext[]; capture: CaptureHealth; venues: FeedStatus[] }
