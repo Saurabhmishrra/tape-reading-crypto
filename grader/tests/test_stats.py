@@ -121,6 +121,14 @@ class StatsTests(unittest.TestCase):
         self.assertIsNone(row["swept_real"])
         self.assertIsNone(row["pulled_share"])
 
+    def test_liq_and_tp_clusters_have_null_swept(self):
+        for typ in ("liq_cluster", "tp_cluster"):
+            rows = rows_for(12, 6, type=typ)
+            rows = [dict(r, swept_ms=5, rev15_bps=1.0, rev60_bps=2.0) for r in rows]
+            for row in scorecard(rows, NOW)["rows"]:
+                for k in ("swept_real", "swept_placebo", "rev15_median_bps", "rev60_median_bps"):
+                    self.assertIsNone(row[k], (typ, k))
+
     def test_wall_pulled_share(self):
         rows = [real("r%d" % i, "pulled" if i == 0 else "held", type="wall", scope=None, far=None,
                      open_ms=NOW - 1000) for i in range(4)]

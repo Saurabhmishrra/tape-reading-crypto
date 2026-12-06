@@ -10,7 +10,7 @@ from collections import defaultdict
 H6_MS = 6 * 3600 * 1000
 DAY_MS = 24 * 3600 * 1000
 MIN_N = 20
-FAR_TYPES = ("liq_cluster", "stop_cluster", "forced_flow", "tp_cluster")
+FAR_TYPES = ("stop_cluster", "forced_flow")
 BUCKETED = ("wall", "liq_cluster", "stop_cluster", "forced_flow", "tp_cluster")
 
 

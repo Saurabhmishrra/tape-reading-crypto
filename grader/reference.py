@@ -86,7 +86,7 @@ def rates_table(rows):
     reals = [r for r in rows if not r["placebo"]]
     span = max(r["open_ms"] for r in reals) - min(r["open_ms"] for r in reals)
     weeks = span / WEEK_MS
-    cnt = Counter((r["coin"], r["type"], r["scope"] or "-") for r in reals)
+    cnt = Counter((r["coin"], r["type"], r["scope"] or "—") for r in reals)
     lines = ["Span %.1f days (%d real episodes).\n" % (weeks * 7, len(reals)),
              "| coin | type | scope | real episodes | per week |", "|---|---|---|---:|---:|"]
     for (c, t, s), n in sorted(cnt.items()):
