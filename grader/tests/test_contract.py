@@ -78,6 +78,19 @@ class NegativeTests(unittest.TestCase):
         e["status"] = "open"
         self.assertEqual(len(contract.validate("episode_row", e)), 2)
 
+    def test_row_scope_only_everyone_pnl_null(self):
+        sc = load("scorecard")
+        for bad in ("-", "*"):
+            sc["rows"][0]["scope"] = bad
+            self.assertTrue(contract.validate("scorecard", sc), bad)
+        sc["rows"][0]["scope"] = None
+        self.assertEqual(contract.validate("scorecard", sc), [])
+
+    def test_levels_coins_must_be_object(self):
+        lv = load("levels_latest")
+        lv["coins"] = None
+        self.assertTrue(contract.validate("levels_latest", lv))
+
     def test_unknown_extra_key_rejected(self):
         m = load("meta")
         m["surprise"] = 1

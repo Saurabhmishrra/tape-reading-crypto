@@ -94,7 +94,7 @@ LEVEL = {
 
 ROW = {
     "coin": _COIN, "type": _TYPE,
-    "scope": _enum("everyone", "pnl", "-", "*"),
+    "scope": _null(_enum("everyone", "pnl")),  # never pooled
     "side": _enum("support", "resistance", "*"),
     "bucket": _str, "n": _int, "blocks": _int,
     "held_real": _num, "held_placebo": _num, "d_held": _num,
@@ -158,13 +158,10 @@ def _check_level(lv, path, coin, errs):
 
 def _validate_levels(obj, errs):
     _check_dict(obj, {"version": _version, "generated_ms": _int, "snapshot_ms": _int,
-                      "coins": lambda v: True}, "", errs)
+                      "coins": lambda v: isinstance(v, dict)}, "", errs)
     coins = obj.get("coins") if isinstance(obj, dict) else None
-    if coins is None:
-        return
     if not isinstance(coins, dict):
-        errs.append("coins: expected object")
-        return
+        return  # missing or non-object already reported above
     for c in coins:
         if c not in COINS:
             errs.append("coins.%s: unexpected coin" % c)

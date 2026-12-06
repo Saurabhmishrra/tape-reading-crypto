@@ -38,7 +38,7 @@ Top level: `version`, `source` (`grader`, `tape_reader` or `device`), `generated
 | Row field | Meaning |
 |---|---|
 | `coin`, `type` | Group keys |
-| `scope` | `everyone`, `pnl`, `-` (type has no scope), `*` (pooled) |
+| `scope` | `everyone`, `pnl` or `null` (type has no scope). Never pooled: scope is a key, only `side` and `bucket` pool |
 | `side` | `support`, `resistance`, `*` (pooled) |
 | `bucket` | Size bucket label (`<25M`, `25-50M`, `50M+`, `all` for unbucketed types), `*` pooled |
 | `n` | Real/placebo pairs |
@@ -52,6 +52,10 @@ Top level: `version`, `source` (`grader`, `tape_reader` or `device`), `generated
 | `swept_real`, `swept_placebo` | Share swept (far-edge types), else `null` |
 | `rev15_median_bps`, `rev60_median_bps` | Median move back 15 and 60 min after a sweep, else `null` |
 | `pulled_share` | Share of wall episodes pulled before touch, else `null` |
+
+Row set per (coin, type, scope): the pooled row (`side` `*`, `bucket` `*`), a row per side (`bucket` `*`), and for
+types with size buckets a row per bucket (`side` `*`) and per side and bucket. Types without buckets (pivot,
+stop_pool, round) have only the pooled and per-side rows.
 
 ## meta.json
 

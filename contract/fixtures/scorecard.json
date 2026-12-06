@@ -35,7 +35,7 @@
     {
       "coin": "BTC",
       "type": "wall",
-      "scope": "-",
+      "scope": null,
       "side": "support",
       "bucket": "25-50M",
       "n": 33,
@@ -59,7 +59,7 @@
     {
       "coin": "ETH",
       "type": "liq_cluster",
-      "scope": "-",
+      "scope": null,
       "side": "*",
       "bucket": "*",
       "n": 26,
@@ -83,7 +83,7 @@
     {
       "coin": "ETH",
       "type": "pivot",
-      "scope": "-",
+      "scope": null,
       "side": "*",
       "bucket": "all",
       "n": 7,
