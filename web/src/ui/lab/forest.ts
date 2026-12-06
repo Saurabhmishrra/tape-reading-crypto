@@ -128,7 +128,7 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 // The SVG namespace is an identifier, not a network host; built in parts so the host-allowlist scan skips it.
 const NS = ['http:', '', 'www.w3.org', '2000', 'svg'].join('/');
 function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}, text?: string): SVGElementTagNameMap[K] {
-  const e = document.createElementNS(NS, tag);
+  const e = document.createElementNS(NS, tag) as SVGElementTagNameMap[K];
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
   if (text !== undefined) e.textContent = text;
   return e;
