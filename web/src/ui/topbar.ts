@@ -1,26 +1,51 @@
-import { COINS, VENUES } from '../config';
+import { COINS, STALE_AFTER_MIN, VENUES } from '../config';
+import { gradeUpdatedAt, offlineLabel } from '../data/remote';
+import { sessionLabel } from '../session/clock';
+import type { Store } from '../app/state';
 import type { Coin } from '../types';
 
 export interface TopbarHandle {
   el: HTMLElement;
   setCoin(c: Coin): void;
-  setClock(text: string): void;
-  setAge(text: string, state: 'live' | 'stale' | 'offline'): void;
-  setBookCount(count: number, demo?: boolean): void;
-  setLamp(id: string, state: 'ok' | 'warn' | 'off'): void;
+  /** Redraws the clock, pace caption and grader age. `volRatio` is this hour's volatility against the usual. */
+  tick(now: number, volRatio: number | null): void;
 }
 
-export function mountTopbar(onCoin: (c: Coin) => void): TopbarHandle {
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const IST_MS = 330 * 60_000;
+const two = (n: number) => String(n).padStart(2, '0');
+const STATE_WORD = { up: 'live', gap: 'gap', down: 'down' } as const;
+const label = Object.fromEntries(VENUES.map(v => [v.id, v.label]));
+
+/** IST start of the UTC hour that holds `now`, e.g. "Monday 19:30". The baseline buckets by UTC hour, so it starts at :30 IST. */
+export function paceCaptionSlot(now: number): string {
+  const d = new Date(Math.floor(now / 3_600_000) * 3_600_000 + IST_MS);
+  return `${DAYS[d.getUTCDay()]} ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
+}
+
+export function istClock(now: number): string {
+  const d = new Date(now + IST_MS);
+  return `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())} IST`;
+}
+
+export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; demo?: boolean } = {}): TopbarHandle {
   const el = document.createElement('header');
   el.className = 'topbar';
   el.innerHTML = `
-    <div class="wordmark" aria-label="Tape reading-Crypto"><span class="wm-mark" aria-hidden="true"></span>Tape reading<span class="wm-dash">-</span>Crypto</div>
-    <div class="coin-switch" role="group" aria-label="Coin"></div>
-    <div class="books-status"><ul class="lamps" aria-label="Venue status"></ul><span class="book-count num"></span></div>
-    <div class="spacer"></div>
-    <button type="button" class="research-link">Lab</button>
-    <div class="clock num" data-slot="clock" title="Session clock">--:-- IST</div>
-    <div class="age" data-state="offline" data-slot="age"><span class="age-dot"></span><span class="num age-text">no data yet</span></div>`;
+    <div class="mark" aria-label="Tape reading-Crypto">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="6" width="2" height="6" fill="#5CC8E6"/><rect x="5" y="2" width="2" height="9" fill="#5CC8E6"/><rect x="9" y="9" width="2" height="8" fill="#EF8A74"/><rect x="13" y="5" width="2" height="5" fill="#5CC8E6"/></svg>
+      <span class="w">Tape reading<span>-Crypto</span></span>
+    </div>
+    <div class="seg coin-switch" role="group" aria-label="Coin"></div>
+    <div class="lamps"><span class="lamp-dots" role="list" aria-label="Venue status"></span><span class="lamp-count"></span></div>
+    <div class="pace">
+      <span class="lbl">Tape pace</span>
+      <span class="pace-val num">–</span>
+      <span class="meter" aria-hidden="true"><b></b><s></s></span>
+      <span class="pace-cap"></span>
+    </div>
+    <div class="clock"><span class="clock-t num">--:--:-- IST</span><span class="clock-v"></span></div>
+    <div class="grader" data-state="offline"><i></i><span class="grader-text"></span></div>`;
 
   const sw = el.querySelector<HTMLElement>('.coin-switch')!;
   for (const c of COINS) {
@@ -28,38 +53,100 @@ export function mountTopbar(onCoin: (c: Coin) => void): TopbarHandle {
     b.type = 'button';
     b.textContent = c;
     b.dataset.coin = c;
-    b.setAttribute('aria-pressed', String(c === 'BTC'));
-    b.addEventListener('click', () => { handle.setCoin(c); onCoin(c); });
+    b.addEventListener('click', () => {
+      handle.setCoin(c);
+      opts.onCoin?.(c);
+    });
     sw.append(b);
   }
-  const lamps = el.querySelector<HTMLElement>('.lamps')!;
+  const dots = el.querySelector<HTMLElement>('.lamp-dots')!;
   for (const v of VENUES) {
-    const li = document.createElement('li');
-    li.dataset.venue = v.id;
-    li.dataset.state = 'off';
-    li.title = v.label;
-    li.innerHTML = `<span class="lamp"></span><span class="lamp-name">${v.label}</span>`;
-    lamps.append(li);
+    const dot = document.createElement('i');
+    dot.setAttribute('role', 'listitem');
+    dot.dataset.venue = v.id;
+    dots.append(dot);
   }
+  const count = el.querySelector<HTMLElement>('.lamp-count')!;
+  const pace = el.querySelector<HTMLElement>('.pace')!;
+  const paceVal = el.querySelector<HTMLElement>('.pace-val')!;
+  const paceBar = el.querySelector<HTMLElement>('.meter b')!;
+  const paceCap = el.querySelector<HTMLElement>('.pace-cap')!;
+  const clockT = el.querySelector<HTMLElement>('.clock-t')!;
+  const clockV = el.querySelector<HTMLElement>('.clock-v')!;
+  const grader = el.querySelector<HTMLElement>('.grader')!;
+  const graderText = el.querySelector<HTMLElement>('.grader-text')!;
+  let lastNow = Date.now();
+
+  function drawLamps() {
+    const states = new Map(store.get().statuses.map(s => [s.id, s.state]));
+    let live = 0;
+    for (const v of VENUES) {
+      const state = states.get(v.id) ?? 'down';
+      if (state === 'up') live++;
+      const dot = dots.querySelector<HTMLElement>(`[data-venue="${v.id}"]`)!;
+      dot.dataset.state = state;
+      dot.title = `${v.label}: ${STATE_WORD[state]}, ${v.quote} prices`;
+    }
+    count.textContent = opts.demo ? 'Simulated market' : `${live} of ${VENUES.length} venues live`;
+    dots.hidden = !!opts.demo;
+  }
+
+  function drawPace() {
+    const { pace: p, referenceVenue } = store.get();
+    const ratio = p?.ratio ?? null;
+    pace.title = `Taker notional per minute on ${referenceVenue ? label[referenceVenue] : 'the reference venue'} over the last 5 minutes, `
+      + 'against the usual rate for this hour of the week.';
+    if (ratio === null || !(ratio > 0)) {
+      paceVal.textContent = '–';
+      paceBar.style.width = '0%';
+      paceCap.textContent = p?.usualPerMin == null ? 'No baseline for this hour yet' : 'Warming up';
+      return;
+    }
+    paceVal.textContent = `${ratio.toFixed(1)}×`;
+    paceBar.style.width = `${Math.max(4, Math.min(100, 50 + 50 * Math.log2(ratio) / 2))}%`;
+    paceCap.textContent = `vs usual for ${paceCaptionSlot(lastNow)}`;
+  }
+
+  function drawAge(now: number) {
+    const { remote } = store.get();
+    let text: string, state: 'live' | 'stale' | 'offline';
+    if (opts.demo) { text = 'Demo data'; state = 'offline'; }
+    else if (!remote) { text = 'Grader loading'; state = 'offline'; }
+    else {
+      const updatedAt = gradeUpdatedAt(remote);
+      if (remote.state === 'offline' || updatedAt === null) { text = offlineLabel(updatedAt, now); state = 'offline'; }
+      else {
+        const minutes = Math.max(0, Math.floor((now - updatedAt) / 60_000));
+        text = minutes === 0 ? 'Grader updated just now' : `Grader updated ${minutes} min ago`;
+        state = remote.state === 'stale' || now - updatedAt > STALE_AFTER_MIN * 60_000 ? 'stale' : 'live';
+      }
+    }
+    graderText.textContent = text;
+    grader.dataset.state = state;
+  }
+
   const handle: TopbarHandle = {
     el,
     setCoin(c) {
-      sw.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.coin === c)));
+      sw.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.coin === c)));
     },
-    setClock(t) { el.querySelector('[data-slot=clock]')!.textContent = t; },
-    setAge(t, state) {
-      const a = el.querySelector<HTMLElement>('[data-slot=age]')!;
-      a.dataset.state = state;
-      a.querySelector('.age-text')!.textContent = t;
-    },
-    setBookCount(count, demo = false) {
-      const status = el.querySelector('.book-count')!;
-      status.textContent = demo ? '' : `${count}/${VENUES.length} books`;
-    },
-    setLamp(id, state) {
-      const li = lamps.querySelector<HTMLElement>(`[data-venue="${id}"]`);
-      if (li) li.dataset.state = state;
+    tick(now, volRatio) {
+      lastNow = now;
+      clockT.textContent = istClock(now);
+      clockV.textContent = volRatio == null ? 'Volatility baseline loading'
+        : `${sessionLabel(volRatio)[0]!.toUpperCase()}${sessionLabel(volRatio).slice(1)} hour, ${volRatio.toFixed(1)}× usual volatility`;
+      drawPace();
+      drawAge(now);
     },
   };
+  handle.setCoin(store.get().coin);
+  drawLamps();
+  drawPace();
+  drawAge(lastNow);
+  store.on('coin', c => handle.setCoin(c));
+  store.on('statuses', drawLamps);
+  store.on('pace', drawPace);
+  store.on('referenceVenue', drawPace);
+  store.on('remote', () => drawAge(Date.now()));
   return handle;
 }

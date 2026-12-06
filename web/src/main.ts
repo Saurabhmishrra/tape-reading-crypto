@@ -4,14 +4,14 @@ import '@fontsource/space-grotesk/700.css';
 import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
 import './ui/styles.css';
-import { STALE_AFTER_MIN, VENUES } from './config';
+import { VENUES } from './config';
 import { createStore } from './app/state';
 import { detectHits } from './app/hits';
 import { REFERENCE_ORDER } from './engine/reference';
-import { DATA_POLL_MS, gradeUpdatedAt, loadRemote, offlineLabel } from './data/remote';
+import { DATA_POLL_MS, loadRemote } from './data/remote';
 import { fetchKlines } from './engine/candles';
 import { gradeFor } from './grade/gradeFor';
-import { hourOfWeekProfile, sessionLabel, utcHourOfWeek } from './session/clock';
+import { hourOfWeekProfile, utcHourOfWeek } from './session/clock';
 import type { Coin, GridColumn, Level, Scorecard } from './types';
 import { mountDrawer } from './ui/drawer';
 import { mountFooter } from './ui/footer';
@@ -24,41 +24,38 @@ import { mountResearch } from './ui/research';
 import { renderNotes } from './ui/notes';
 import { mountTopbar } from './ui/topbar';
 import { mountVenues } from './ui/venues';
-import { fmtIst } from './util/format';
 import type { DepthQuote, WorkerIn, WorkerOut } from './worker/protocol';
 
 const app = document.getElementById('app')!;
 const params = new URLSearchParams(location.search);
 const demoMode = params.get('demo') === '1';
 const store = createStore(params.get('coin') === 'ETH' ? 'ETH' : 'BTC');
-const top = mountTopbar(setCoin);
-const drawer = mountDrawer();
+const top = mountTopbar(store, { onCoin: setCoin, demo: demoMode });
+const drawer = mountDrawer(store);
 const market = mountMarket();
 const lab = mountLab(drawer.panel('lab'), setCoin);
 const venues = mountVenues(drawer.panel('venues'));
 const research = mountResearch(drawer.panel('flow'), drawer.panel('replay'), drawer.panel('study'), demoMode,
   on => worker?.postMessage({ kind: 'record', on } satisfies WorkerIn));
 drawer.el.addEventListener('research:change', event => research.show((event as CustomEvent<string>).detail));
-const stage = document.createElement('main');
-stage.className = 'stage';
-stage.innerHTML = `
-  <section class="map map-live" aria-label="Liquidity map">
-    <div class="map-controls"></div>
-    <div class="map-surface"><canvas class="map-canvas" role="img"></canvas></div>
-  </section>`;
-stage.append(market.el);
-app.append(top.el, stage, drawer.el, mountFooter());
-top.el.querySelector('.research-link')!.addEventListener('click', () => {
-  drawer.select('lab');
-  drawer.el.querySelector<HTMLButtonElement>('#tab-lab')!.focus({ preventScroll: true });
-  drawer.el.scrollIntoView({ block: 'start' });
-});
+// Layout A grid cells. The map and the rail hold the earlier renderers until Tasks 28 and 30 replace them;
+// the strip cell is an empty placeholder for Task 29.
+const mapCell = document.createElement('section');
+mapCell.className = 'map map-live';
+mapCell.setAttribute('aria-label', 'Liquidity map');
+mapCell.innerHTML = `
+  <div class="map-controls"></div>
+  <div class="map-surface"><canvas class="map-canvas" role="img"></canvas></div>`;
+const stripCell = document.createElement('section');
+stripCell.className = 'strip';
+stripCell.setAttribute('aria-hidden', 'true');
+app.append(top.el, mapCell, stripCell, market.el, drawer.el, mountFooter());
 
-const canvas = stage.querySelector<HTMLCanvasElement>('canvas')!;
+const canvas = mapCell.querySelector<HTMLCanvasElement>('canvas')!;
 canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simulated orders and trades'
   : 'Live liquidity heatmap with candles, large trades, graded levels, and aggregate depth by price');
 const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');
-const chart = mountChartControls(stage, map, demoMode);
+const chart = mountChartControls(mapCell, map, demoMode);
 canvas.addEventListener('map:zoom', chart.clearRangeSelection);
 document.addEventListener('visibilitychange', () => {
   map.setPaused(document.visibilityState === 'hidden');
@@ -72,17 +69,8 @@ let profile: number[] | null = null;
 let worker: Worker | null = null;
 
 function tick() {
-  const { remote } = store.get(), now = Date.now(), ratio = profile?.[utcHourOfWeek(now)];
-  top.setClock(ratio != null ? `${fmtIst(now)} · ${sessionLabel(ratio)} · ${ratio.toFixed(2)}×` : fmtIst(now));
-  if (demoMode) top.setAge('demo data', 'offline');
-  else if (!remote || remote.state === 'offline') top.setAge(offlineLabel(remote ? gradeUpdatedAt(remote) : null, now), 'offline');
-  else {
-    const updatedAt = gradeUpdatedAt(remote);
-    if (updatedAt === null) return;
-    const age = Math.max(0, Math.floor((now - updatedAt) / 60_000));
-    const label = age === 0 ? 'Grades just updated' : `Grades · ${age} min old`;
-    top.setAge(label, now - updatedAt > STALE_AFTER_MIN * 60_000 || remote.state === 'stale' ? 'stale' : 'live');
-  }
+  const now = Date.now();
+  top.tick(now, profile?.[utcHourOfWeek(now)] ?? null);
 }
 
 function gradeLevels() {
@@ -127,8 +115,6 @@ function setCoin(next: Coin) {
   venues.reset();
   research.setCoin(coin);
   chart.setQuote(coin, null, demoMode ? 'Demo' : 'Connecting');
-  top.setBookCount(0, demoMode);
-  VENUES.forEach(v => top.setLamp(v.id, 'off'));
   gradeLevels();
   tick();
   if (demoMode) {
@@ -238,10 +224,7 @@ function wireWorker() {
       case 'depth': market.setDepth(data.quotes); break;
       case 'status': {
         store.set({ statuses: data.venues, referenceVenue: data.reference });
-        const ready = data.venues.filter(v => v.state === 'up').length;
-        map.setFeedAvailable(ready > 0);
-        top.setBookCount(ready);
-        for (const item of data.venues) top.setLamp(item.id, item.state === 'up' ? 'ok' : item.state === 'gap' ? 'warn' : 'off');
+        map.setFeedAvailable(data.venues.some(v => v.state === 'up'));
         break;
       }
       case 'flow': research.update(data); break;
@@ -272,7 +255,7 @@ if (!demoMode) {
   void refreshRemote();
 }
 setCoin(store.get().coin);
-setInterval(tick, 15_000);
+setInterval(tick, 1000);
 renderNotes(drawer.panel('notes'), null);
 void fetch(`${import.meta.env.BASE_URL}reference.json`, { signal: AbortSignal.timeout(8000) })
   .then(response => {
