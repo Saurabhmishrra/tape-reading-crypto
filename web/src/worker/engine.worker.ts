@@ -3,15 +3,18 @@ import type { Coin, EpisodeRow, Liq, Trade, VenueId } from '../types';
 import * as binance from '../feeds/binance';
 import * as bitget from '../feeds/bitget';
 import * as bybit from '../feeds/bybit';
+import * as bitfinex from '../feeds/bitfinex';
 import * as coinbase from '../feeds/coinbase';
+import * as deribit from '../feeds/deribit';
 import * as hyperliquid from '../feeds/hyperliquid';
+import * as kraken from '../feeds/kraken';
 import * as okx from '../feeds/okx';
 import { ReconnectingSocket } from '../feeds/socket';
 import { decode, type BookMsg, type FeedEvent, type Order } from '../feeds/types';
 import { VenueBook } from '../book/venueBook';
 import { aggregate } from '../book/grid';
 import { CandleBuilder, fetchVenueKlines } from '../engine/candles';
-import { SnapshotBackoff, SteadyPoll } from '../engine/backoff';
+import { GapReconnect, SnapshotBackoff, SteadyPoll } from '../engine/backoff';
 import { CandleThrottle, pickReference } from '../engine/reference';
 import { ColumnScheduler } from '../engine/columns';
 import { fromVolume, HourlyVolume } from '../quality/metrics';
@@ -33,6 +36,9 @@ const DAY = 24 * 60 * 60_000;
 const DEPTH_LEVELS = 8;
 const HIDDEN_STOP_MS = 10 * 60_000;
 const MAX_PENDING_ABSORBS = 200;
+/** Venues with no sequence number: a book that stays stale this long is resubscribed (through the gap throttle). */
+const STALE_RESUBSCRIBE = new Set<VenueId>(['kraken_spot', 'bitfinex_spot']);
+const STALE_RESUBSCRIBE_MS = 20_000;
 
 const worker = self as unknown as {
   onmessage: (event: MessageEvent<WorkerIn>) => void;
@@ -65,6 +71,9 @@ export class Market {
   private lastContext = new Map<VenueId, number>();
   private gaps = new Set<VenueId>();
   private sockets: ReconnectingSocket[] = [];
+  private gates = new Map<VenueId, { gate: GapReconnect; socket: ReconnectingSocket }>();
+  private liveAt = new Map<VenueId, number>();
+  private openedAt = Date.now();
   private timers: ReturnType<typeof setInterval>[] = [];
   private closed = false;
   private time = new ColumnScheduler();
@@ -118,6 +127,8 @@ export class Market {
       raw => okx.parse(raw, { coin, scale: 1, venue: 'okx_spot' }), 20_000, () => 'ping');
     this.openOther('bitget_perp', bitget.urls(), ws => bitget.subscribe(ws, coin),
       raw => bitget.parse(raw, { coin }), 30_000, () => 'ping');
+    this.openOther('deribit_perp', deribit.urls(), ws => deribit.subscribe(ws, coin),
+      raw => deribit.parse(raw, { coin }), undefined, undefined, { reply: deribit.reply });
     this.openOther('hyperliquid_perp', hyperliquid.urls(), ws => hyperliquid.subscribe(ws, coin),
       raw => {
         const m = decode(raw);
@@ -136,6 +147,13 @@ export class Market {
       if (decode(raw)?.type === 'error') useRest = true;
       return coinbase.parse(raw, { coin });
     });
+
+    this.openOther('kraken_spot', kraken.urls(), ws => kraken.subscribe(ws, coin),
+      raw => kraken.parse(raw, { coin }), 30_000, kraken.ping);
+    // The chanId map belongs to one connection, so every (re)connect starts a new session.
+    let bitfinexSession = bitfinex.session();
+    this.openOther('bitfinex_spot', bitfinex.urls(), ws => { bitfinexSession = bitfinex.session(); bitfinex.subscribe(ws, coin); },
+      raw => bitfinex.parse(raw, { coin, session: bitfinexSession }), undefined, undefined, { wantsReconnect: bitfinex.wantsReconnect });
 
     const coinbasePoll = new SteadyPoll(10_000);
     const readCoinbase = () => {
@@ -214,6 +232,7 @@ export class Market {
     this.closed = true;
     this.timers.forEach(clearInterval);
     this.sockets.forEach(socket => socket.close());
+    this.gates.forEach(({ gate }) => gate.close());
     void this.recorder.close();
     this.persist();
   }
@@ -298,12 +317,18 @@ export class Market {
   }
 
   private openOther(venue: VenueId, url: string, onOpen: (ws: WebSocket) => void,
-                    parse: (raw: string) => FeedEvent[], pingMs?: number, ping?: () => string) {
+                    parse: (raw: string) => FeedEvent[], pingMs?: number, ping?: () => string,
+                    extra: { reply?: (raw: string) => string | null; wantsReconnect?: (raw: string) => boolean } = {}) {
     let connected = false;
-    const socket = new ReconnectingSocket(url, {
+    // R23: a gap asks for a new snapshot by resubscribing, which the snapshot backoff spaces out.
+    const gate = new GapReconnect(() => socket.reconnect());
+    const socket: ReconnectingSocket = new ReconnectingSocket(url, {
       onOpen, pingMs, ping,
       onMessage: raw => {
-        if (this.events(parse(raw))) socket.reconnect();
+        const answer = extra.reply?.(raw);
+        if (answer) socket.send(answer);
+        if (extra.wantsReconnect?.(raw)) gate.request();
+        if (this.events(parse(raw))) gate.request();
       },
       onStatus: state => {
         if (state === 'up') connected = true;
@@ -315,6 +340,7 @@ export class Market {
       },
     });
     if (venue === 'okx_perp') this.okxSocket = socket;
+    this.gates.set(venue, { gate, socket });
     this.sockets.push(socket);
   }
 
@@ -506,6 +532,11 @@ export class Market {
       const receivedMs = clock === undefined ? null : Math.max(0, now - clock.received);
       const exchangeMs = clock?.exchange == null ? null : Math.max(0, now - clock.exchange);
       const up = this.live(id, now);
+      if (up) this.liveAt.set(id, now);
+      else if (STALE_RESUBSCRIBE.has(id) && now - (this.liveAt.get(id) ?? this.openedAt) > STALE_RESUBSCRIBE_MS) {
+        const open = this.gates.get(id);
+        if (open?.socket.status === 'up') open.gate.request();
+      }
       if (!up && clock && !this.timedOut.has(id)) {
         this.timedOut.add(id);
         this.recorder.record({ at: now, kind: 'boundary', venue: id, channel: 'book', reason: 'stale' });

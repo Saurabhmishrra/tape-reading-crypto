@@ -54,3 +54,35 @@ export class SteadyPoll {
   fail(now: number) { this.backoff.fail(now); this.steadyAt = 0; }
   wait(now: number) { return Math.max(this.steadyAt - now, this.backoff.next(now)); }
 }
+
+/**
+ * Gap-triggered resubscribes (R23). A sequence gap on a websocket-snapshot venue clears the book and reconnects
+ * to ask for a new snapshot, which is a snapshot request: spaced 1, 2, 4 ... 60 s, at most six a minute, and
+ * restarting at 1 s after a stable minute. Requests that arrive while one is waiting merge into it.
+ */
+export class GapReconnect {
+  private backoff = new SnapshotBackoff();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private closed = false;
+
+  constructor(private fire: () => void) {}
+
+  request() {
+    if (this.closed || this.timer !== undefined) return;
+    const wait = this.backoff.next(Date.now());
+    if (wait > 0) this.timer = setTimeout(() => { this.timer = undefined; this.go(); }, wait);
+    else this.go();
+  }
+
+  close() {
+    this.closed = true;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+
+  private go() {
+    if (this.closed) return;
+    this.backoff.ok(Date.now());
+    this.fire();
+  }
+}

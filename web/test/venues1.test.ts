@@ -121,11 +121,14 @@ describe('VENUES order and labels', () => {
       ['bybit_perp', 'Bybit perp', 'perp', 'USDT'],
       ['okx_perp', 'OKX perp', 'perp', 'USDT'],
       ['bitget_perp', 'Bitget perp', 'perp', 'USDT'],
+      ['deribit_perp', 'Deribit perp', 'perp', 'USD'],
       ['hyperliquid_perp', 'Hyperliquid perp', 'perp', 'USDC'],
       ['binance_spot', 'Binance spot', 'spot', 'USDT'],
       ['bybit_spot', 'Bybit spot', 'spot', 'USDT'],
       ['okx_spot', 'OKX spot', 'spot', 'USDT'],
       ['coinbase_spot', 'Coinbase', 'spot', 'USD'],
+      ['kraken_spot', 'Kraken', 'spot', 'USD'],
+      ['bitfinex_spot', 'Bitfinex', 'spot', 'USD'],
     ]);
   });
 });

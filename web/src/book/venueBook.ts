@@ -1,6 +1,13 @@
 import type { VenueId } from '../types';
 import type { BookMsg, Order } from '../feeds/types';
-import { continuity } from './sync';
+import { continuity, UNSEQUENCED } from './sync';
+
+/**
+ * Venues whose stream sends the best N levels and never deletes one that slides past the edge: the client keeps
+ * the N nearest the mid. Without it stale far levels pile up and widen the live coverage edge (R22). Bitfinex
+ * `len: 250` is not listed because it sends a count-0 delete for each level that leaves the range.
+ */
+export const MAX_DEPTH: Partial<Record<VenueId, number>> = { kraken_spot: 1000 };
 
 export type BookSide = 'bid' | 'ask';
 
@@ -39,7 +46,7 @@ export class VenueBook {
   apply(m: BookMsg): 'ok' | 'gap' | 'ignored' {
     if (m.venue !== this.venue) return 'ignored';
     if (m.kind === 'snapshot') {
-      if (this.venue !== 'coinbase_spot' && this.venue !== 'hyperliquid_perp' && !Number.isSafeInteger(m.seq)) {
+      if (!UNSEQUENCED.has(this.venue) && !Number.isSafeInteger(m.seq)) {
         this.clear();
         return 'gap';
       }
@@ -59,6 +66,7 @@ export class VenueBook {
     }
     this.assign(this.bids, m.bids);
     this.assign(this.asks, m.asks);
+    this.trim();
     this.lastSeq = m.seq;
     this.t = m.t || Date.now();
     this.cached = {};
@@ -166,6 +174,19 @@ export class VenueBook {
     const mid = this.mid(), { bid, ask } = this.coverage();
     if (mid === null || bid === null || ask === null) return { bid: 0, ask: 0 };
     return { bid: Math.max(0, (mid - bid) / mid * 10_000), ask: Math.max(0, (ask - mid) / mid * 10_000) };
+  }
+
+  private trim() {
+    const cap = MAX_DEPTH[this.venue];
+    if (cap === undefined) return;
+    for (const [side, worst] of [[this.bids, Math.min], [this.asks, Math.max]] as const) {
+      // An update adds a few levels at most, so dropping the outermost one at a time is cheap.
+      while (side.size > cap) {
+        let out = Number.NaN;
+        for (const px of side.keys()) out = Number.isNaN(out) ? px : worst(out, px);
+        side.delete(out);
+      }
+    }
   }
 
   private assign(side: Map<number, number>, delta: Order[]) {

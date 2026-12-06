@@ -6,6 +6,9 @@ import { parse as bybit } from '../src/feeds/bybit';
 import { parse as okx } from '../src/feeds/okx';
 import { parse as bitget } from '../src/feeds/bitget';
 import { parse as coinbase } from '../src/feeds/coinbase';
+import * as bitfinex from '../src/feeds/bitfinex';
+import { parse as deribit } from '../src/feeds/deribit';
+import { parse as kraken } from '../src/feeds/kraken';
 import { ReconnectingSocket } from '../src/feeds/socket';
 import type { BookMsg } from '../src/feeds/types';
 import { VenueBook } from '../src/book/venueBook';
@@ -167,6 +170,13 @@ it('decodes recorded venue traffic through the same adapters', async () => {
     bitget_perp: (raw: string, coin: 'BTC' | 'ETH') => bitget(raw, { coin }),
     coinbase_spot: (raw: string, coin: 'BTC' | 'ETH') => coinbase(raw, { coin }),
     hyperliquid_perp: (raw: string, coin: 'BTC' | 'ETH') => hyperliquid(raw, { coin }),
+    deribit_perp: (raw: string, coin: 'BTC' | 'ETH') => deribit(raw, { coin }),
+    kraken_spot: (raw: string, coin: 'BTC' | 'ETH') => kraken(raw, { coin }),
+    // Bitfinex chanIds come from the recorded `subscribed` rows, so one session serves the whole file.
+    bitfinex_spot: (() => {
+      const session = bitfinex.session();
+      return (raw: string, coin: 'BTC' | 'ETH') => bitfinex.parse(raw, { coin, session });
+    })(),
   };
   for (const [name, parse] of Object.entries(adapters)) {
     const url = new URL(`./fixtures/raw/${name}.jsonl`, import.meta.url);
@@ -175,6 +185,8 @@ it('decodes recorded venue traffic through the same adapters', async () => {
     for (const line of lines) {
       const { coin, kind, m } = JSON.parse(line);
       const parsed = parse(JSON.stringify(m), coin);
+      // `meta` rows are replies, heartbeats and subscription acks that the adapters read but do not emit.
+      if (kind === 'meta') continue;
       expect(parsed.some(event => event.coin === coin && event.kind === kind && event.venue === name), [name, coin, kind].join(' ')).toBe(true);
     }
   }

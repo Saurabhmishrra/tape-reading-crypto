@@ -245,7 +245,8 @@ describe('venue config', () => {
     const quote = Object.fromEntries(VENUES.map(v => [v.id, `${v.kind}/${v.quote}`]));
     expect(quote).toEqual({ binance_perp: 'perp/USDT', binance_spot: 'spot/USDT', bybit_perp: 'perp/USDT',
       bybit_spot: 'spot/USDT', okx_perp: 'perp/USDT', okx_spot: 'spot/USDT', bitget_perp: 'perp/USDT',
-      coinbase_spot: 'spot/USD', hyperliquid_perp: 'perp/USDC' });
+      coinbase_spot: 'spot/USD', hyperliquid_perp: 'perp/USDC', deribit_perp: 'perp/USD', kraken_spot: 'spot/USD',
+      bitfinex_spot: 'spot/USD' });
   });
 });
 

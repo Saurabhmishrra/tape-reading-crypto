@@ -8,7 +8,8 @@ ALLOWED = {
     "fapi.binance.com", "stream.binance.com", "api.binance.com",
     "data-api.binance.vision", "stream.bybit.com", "api.bybit.com", "ws.okx.com",
     "www.okx.com", "ws-feed.exchange.coinbase.com", "api.exchange.coinbase.com",
-    "raw.githubusercontent.com", "github.com",
+    "ws.bitget.com", "api.bitget.com", "www.deribit.com", "ws.kraken.com", "api.kraken.com",
+    "api-pub.bitfinex.com", "raw.githubusercontent.com", "github.com",
 }
 URL_RE = re.compile(r"(?:https?|wss?)://([A-Za-z0-9.-]+)", re.I)
 SKIP_DIRS = {"__pycache__", ".venv", "node_modules"}

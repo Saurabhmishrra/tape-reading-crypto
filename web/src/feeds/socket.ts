@@ -31,6 +31,11 @@ export class ReconnectingSocket {
     this.update('down');
   }
 
+  /** Sends on the open connection; a message while it is down is dropped. */
+  send(data: string) {
+    if (this.ws?.readyState === 1) this.ws.send(data);
+  }
+
   reconnect() {
     if (!this.closed) this.ws?.close();
   }
