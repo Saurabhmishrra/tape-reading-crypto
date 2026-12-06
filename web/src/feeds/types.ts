@@ -1,0 +1,56 @@
+import type { Coin, Liq, Trade, VenueId } from '../types';
+
+export type Order = [price: number, size: number];
+export interface BookMsg {
+  kind: 'snapshot' | 'delta';
+  venue: VenueId;
+  coin: Coin;
+  t: number;
+  bids: Order[];
+  asks: Order[];
+  seq?: number;
+  prevSeq?: number;
+  firstSeq?: number;
+}
+export type FeedEvent = BookMsg | ({ kind: 'trade' } & Trade) | ({ kind: 'liquidation' } & Liq);
+
+// The adapters are the boundary for loosely typed vendor JSON.
+export type Wire = Record<string, any>;
+
+export function decode(raw: string): Wire | null {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value as Wire : null;
+  } catch {
+    return null;
+  }
+}
+
+export function orders(value: unknown, scale = 1): Order[] {
+  if (!Array.isArray(value)) return [];
+  const out: Order[] = [];
+  for (const row of value) {
+    if (!Array.isArray(row)) continue;
+    const price = Number(row[0]), size = Number(row[1]) * scale;
+    if (positive(price) && Number.isFinite(size) && size >= 0) out.push([price, size]);
+  }
+  return out;
+}
+
+export const positive = (value: number) => Number.isFinite(value) && value > 0;
+
+export function trade(venue: VenueId, coin: Coin, t: number, px: number, size: number, side: Trade['side']): FeedEvent[] {
+  const usd = px * size;
+  return positive(t) && positive(px) && positive(usd) ? [{ kind: 'trade', venue, coin, t, px, usd, side }] : [];
+}
+
+export function liq(venue: VenueId, coin: Coin, t: number, px: number, size: number, side: Liq['side']): FeedEvent[] {
+  const usd = px * size;
+  return positive(t) && positive(px) && positive(usd) ? [{ kind: 'liquidation', venue, coin, t, px, usd, side }] : [];
+}
+
+export async function jsonAt(url: string, request: RequestInit = {}): Promise<Wire> {
+  const response = await fetch(url, { ...request, signal: request.signal ?? AbortSignal.timeout(8000) });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json() as Promise<Wire>;
+}

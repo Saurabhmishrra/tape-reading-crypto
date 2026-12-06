@@ -24,8 +24,9 @@ const HEADLINE: Array<['BTC' | 'ETH', 'forced_flow' | 'stop_cluster' | 'wall' | 
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
-function headlineTable(ref: Scorecard | null): string {
-  if (!ref) return '<p class="placeholder">Reference numbers are loading.</p>';
+function headlineTable(ref: Scorecard | null, offline: boolean): string {
+  if (!ref) return offline ? '<p class="placeholder">The reference sample is unavailable.</p>'
+    : '<p class="placeholder">Reference numbers are loading.</p>';
   const rows = HEADLINE.map(([coin, type]) => {
     const r = ref.rows.find((x) => x.coin === coin && x.type === type && (x.scope === 'everyone' || x.scope === null) && x.side === '*' && x.bucket === '*');
     if (!r) return '';
@@ -35,13 +36,13 @@ function headlineTable(ref: Scorecard | null): string {
 }
 
 /** Static copy; the reference table is filled from reference.json. */
-export function renderNotes(panel: HTMLElement, ref: Scorecard | null): void {
+export function renderNotes(panel: HTMLElement, ref: Scorecard | null, offline = false): void {
   panel.classList.add('notes');
   panel.innerHTML = `
     <section>
       <h3>Reference sample</h3>
       <p>Before this page had any data of its own, the same grading was run on tape_reader's episodes from 24 Nov to 6 Dec 2026. It is one regime: the 3–5 Dec crash. Read the numbers below as what happened in that window, not as a law.</p>
-      ${headlineTable(ref)}
+      ${headlineTable(ref, offline)}
     </section>
     <section>
       <h3>The graveyard</h3>

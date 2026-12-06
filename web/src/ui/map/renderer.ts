@@ -40,12 +40,13 @@ export class MapRenderer {
 
   private view: View = { t0: 0, t1: 1, p0: 0, p1: 1 };
   private live = true;
+  private feedAvailable = false;
   private targetT1: number | null = null;
   private viewSet = false;
 
   private cols: Array<GridColumn | undefined> = [];
   private colT0 = 0;
-  private colMs = 5000;
+  private colMs: number;
   private bin = 1;
   private stripTop = 0; // price at the top edge of strip row 0
   private strip: HTMLCanvasElement;
@@ -67,6 +68,7 @@ export class MapRenderer {
   private raf = 0;
 
   constructor(private canvas: HTMLCanvasElement, private source: 'live' | 'demo' = 'live') {
+    this.colMs = source === 'demo' ? 5000 : 1000;
     this.ctx = canvas.getContext('2d')!;
     this.strip = document.createElement('canvas');
     this.sctx = this.strip.getContext('2d')!;
@@ -91,16 +93,42 @@ export class MapRenderer {
     this.invalidate();
   }
 
+  reset(): void {
+    this.view = { t0: 0, t1: 1, p0: 0, p1: 1 };
+    this.live = true;
+    this.viewSet = false;
+    this.feedAvailable = false;
+    this.targetT1 = null;
+    this.cols = [];
+    this.candles = [];
+    this.prints = [];
+    this.liqs = [];
+    this.levels = [];
+    this.winAt = 0;
+    this.strip.width = 0;
+    this.strip.height = 0;
+    this.invalidate();
+  }
+
+  setFeedAvailable(available: boolean): void {
+    if (this.feedAvailable === available) return;
+    this.feedAvailable = available;
+    this.invalidate();
+  }
+
   pushColumn(c: GridColumn): void {
     if (this.cols.length === 0) {
       this.colT0 = c.t;
       this.bin = c.bin;
       this.initStrip(c);
     }
-    if (this.cols.length === 1 && c.t > this.colT0) this.colMs = c.t - this.colT0; // cadence from the first pair
     let idx = Math.round((c.t - this.colT0) / this.colMs);
     if (idx < 0) return;
-    if (idx >= this.stripCap) { this.trim(Math.floor(this.stripCap / 4)); idx = Math.round((c.t - this.colT0) / this.colMs); }
+    if (idx >= this.stripCap) {
+      const drop = Math.max(Math.floor(this.stripCap / 4), idx - this.stripCap + 1);
+      this.trim(drop);
+      idx = Math.round((c.t - this.colT0) / this.colMs);
+    }
     this.cols[idx] = c;
     const top = c.p0 + c.bids.length * c.bin;
     if (c.p0 < this.stripTop - this.stripRows * this.bin || top > this.stripTop) {
@@ -119,7 +147,7 @@ export class MapRenderer {
 
   private initView(c: GridColumn): void {
     const last = this.candles[this.candles.length - 1];
-    const t1 = c.t + this.colMs, t0 = t1 - 25 * 60_000;
+    const t1 = c.t + this.colMs, t0 = t1 - (this.source === 'demo' ? 25 : 5) * 60_000;
     const vis = this.candles.filter((k) => k.t + 60_000 >= t0 && k.t <= t1);
     let mid = last ? last.c : c.p0 + (c.bids.length / 2) * c.bin;
     let half = (c.bids.length * c.bin) / 4;
@@ -171,13 +199,19 @@ export class MapRenderer {
       const bid = c.bids[i]!;
       const ask = c.asks[i]!;
       const usd = bid + ask;
-      if (usd <= 0) continue;
-      const row = Math.round((this.stripTop - (c.p0 + (i + 1) * c.bin)) / this.bin);
+      const price = c.p0 + (i + 1) * c.bin;
+      const row = Math.round((this.stripTop - price) / this.bin);
       if (row < 0 || row >= this.stripRows) continue;
+      const o = row * 4;
+      if (usd <= 0) {
+        if (c.reach && (price < c.reach[0] || price - c.bin > c.reach[1])) {
+          d[o] = 73; d[o + 1] = 90; d[o + 2] = 99; d[o + 3] = 28;
+        }
+        continue;
+      }
       const col = heatColor(Math.max(usd, wl), this.win.lo, this.win.hi, this.mode, bid >= ask ? 'bid' : 'ask');
       // below the window floor, fade out rather than hard-cut
       const a = usd >= this.win.lo ? 255 : Math.round(255 * Math.max(0, Math.min(1, (usd - wl) / (this.win.lo - wl))));
-      const o = row * 4;
       d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = a;
     }
     this.sctx.putImageData(img, idx, 0);
@@ -244,7 +278,8 @@ export class MapRenderer {
 
   private resize(): void {
     const rect = this.canvas.getBoundingClientRect();
-    this.dpr = window.devicePixelRatio || 1;
+    this.dpr = window.innerWidth < 768 ? 1 : window.devicePixelRatio || 1;
+    this.canvas.style.touchAction = window.innerWidth < 768 ? 'pan-y' : 'none';
     this.w = Math.max(1, Math.round(rect.width));
     this.h = Math.max(1, Math.round(rect.height));
     this.canvas.width = Math.round(this.w * this.dpr);
@@ -257,7 +292,6 @@ export class MapRenderer {
   private bindEvents(): void {
     const c = this.canvas;
     const pos = (e: MouseEvent) => { const r = c.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-    c.style.touchAction = 'none';
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
       const { x, y } = pos(e);
@@ -277,8 +311,10 @@ export class MapRenderer {
       this.invalidate();
     }, { passive: false });
     c.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
       c.setPointerCapture(e.pointerId);
-      this.drag = { ...pos(e), view: { ...this.view } };
+      this.mouse = pos(e);
+      this.drag = { ...this.mouse, view: { ...this.view } };
       c.style.cursor = 'grabbing';
     });
     c.addEventListener('pointermove', (e) => {
@@ -518,10 +554,15 @@ export class MapRenderer {
   private drawStatus(g: CanvasRenderingContext2D, p: { l: number; t: number; w: number; h: number }): void {
     g.font = `500 11px ${FONT_UI}`;
     g.textBaseline = 'middle'; g.textAlign = 'left';
-    const following = this.source === 'demo' ? 'DEMO' : 'LIVE';
+    let following = 'DEMO';
+    let readyColor: string = PALETTE.muted;
+    if (this.source === 'live') {
+      following = this.feedAvailable ? 'LIVE' : this.cols.length ? 'FEEDS PAUSED' : 'CONNECTING';
+      readyColor = this.feedAvailable ? PALETTE.holds : PALETTE.breaks;
+    }
     const paused = this.source === 'demo' ? 'DEMO PAUSED · double-click to resume' : 'PAUSED · double-click to return to live';
     const text = this.live ? following : paused;
-    const col = this.live ? (this.source === 'demo' ? PALETTE.muted : PALETTE.holds) : PALETTE.breaks;
+    const col = this.live ? readyColor : PALETTE.breaks;
     const wTxt = g.measureText(text).width;
     g.fillStyle = 'rgb(7 11 13 / 0.78)';
     g.fillRect(p.l + 10, p.t + 10, wTxt + 30, 22);

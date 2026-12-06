@@ -18,8 +18,22 @@ export function shareLayout(n: number) {
 export const CREDIT = 'Designed and specified by @Saurabhmishrra · built with Claude.';
 
 /** 1200x627 PNG of the live, confirmed rows. Drawn straight onto a 2D canvas (webfonts in SVG-as-image are unreliable). */
-export function shareCard(rows: ForestRow[], meta: { window: { from_ms: number; to_ms: number }; generated_ms: number }): Promise<Blob> {
-  const live = rows.filter((r) => r.source === 'live' && r.confirmed && !r.collecting && r.d != null).slice(0, 6);
+type CardMeta = { window: { from_ms: number; to_ms: number }; generated_ms: number };
+
+export function shareCard(rows: ForestRow[], meta: CardMeta): Promise<Blob> {
+  return exportCard(rows, meta, 'live');
+}
+
+export function shareReferenceCard(rows: ForestRow[], meta: CardMeta): Promise<Blob> {
+  return exportCard(rows, meta, 'ref');
+}
+
+async function exportCard(rows: ForestRow[], meta: CardMeta, source: ForestRow['source']): Promise<Blob> {
+  const live = rows.filter(r => r.source === source && r.confirmed && !r.collecting && r.d != null).slice(0, 6);
+  if (document.fonts) await Promise.all([
+    document.fonts.load(`700 34px ${FONT_UI}`), document.fonts.load(`500 20px ${FONT_UI}`),
+    document.fonts.load(`400 16px ${FONT_NUM}`), document.fonts.load(`500 18px ${FONT_NUM}`),
+  ]);
   const cv = document.createElement('canvas');
   cv.width = CARD_W;
   cv.height = CARD_H;
@@ -31,7 +45,9 @@ export function shareCard(rows: ForestRow[], meta: { window: { from_ms: number; 
   g.textBaseline = 'alphabetic';
   g.fillStyle = PALETTE.text; g.font = `700 34px ${FONT_UI}`; g.fillText('Tape reading-Crypto', 48, 72);
   g.fillStyle = PALETTE.muted; g.font = `400 20px ${FONT_UI}`;
-  g.fillText(`Do liquidity levels hold better than random ones? ${fmtDay(meta.window.from_ms)} to ${fmtDay(meta.window.to_ms)}`, 48, 104);
+  const range = `${fmtDay(meta.window.from_ms)} to ${fmtDay(meta.window.to_ms)}`;
+  const subtitle = source === 'ref' ? `Historical reference sample · ${range}` : `Held vs random · ${range}`;
+  g.fillText(subtitle, 48, 104);
 
   const L = shareLayout(live.length);
   const x0 = 360, x1 = 680, labelX = 48, top = L.top, rh = L.rh;
@@ -43,7 +59,7 @@ export function shareCard(rows: ForestRow[], meta: { window: { from_ms: number; 
   g.fillText('no better than random', sx(0), top - 40);
   g.textAlign = 'left';
   if (!live.length) {
-    g.fillStyle = PALETTE.muted; g.font = `400 20px ${FONT_UI}`; g.fillText('No confirmed live rows yet.', 48, top + 20);
+    g.fillStyle = PALETTE.muted; g.font = `400 20px ${FONT_UI}`; g.fillText('No confirmed rows in this sample.', 48, top + 20);
   }
   live.forEach((r, i) => {
     const cy = top + i * rh + rh / 2;

@@ -1,0 +1,48 @@
+import { DATA_BASE, STALE_AFTER_MIN } from '../config';
+import type { EpisodeRow, LevelsFile, Meta, Scorecard } from '../types';
+
+export type RemoteData = {
+  levels: LevelsFile | null;
+  scorecard: Scorecard | null;
+  meta: Meta | null;
+  state: 'ok' | 'stale' | 'offline';
+};
+
+const baseUrl = import.meta.env.VITE_DATA_BASE || DATA_BASE;
+
+export async function loadRemote(fetchFn = fetch, now = Date.now(), previous?: RemoteData, base = baseUrl): Promise<RemoteData> {
+  try {
+    const url = base.replace(/\/$/, '');
+    const read = async (name: string) => {
+      const response = await fetchFn(`${url}/${name}.json`, { cache: 'no-cache', signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.json();
+    };
+    const [levels, scorecard, meta] = await Promise.all([read('levels_latest'), read('scorecard'), read('meta')]);
+    if (levels?.version !== 1 || !levels.coins || !['BTC', 'ETH'].every(coin =>
+      Array.isArray(levels.coins[coin]?.levels) && Number.isFinite(levels.coins[coin]?.price) && levels.coins[coin]?.coverage)
+      || scorecard?.version !== 1 || scorecard.source !== 'grader' || !Array.isArray(scorecard.rows)
+      || !scorecard.window || !Number.isFinite(meta?.run_ended_ms) || meta?.version !== 1) {
+      throw new Error('Invalid grader bundle');
+    }
+    const state = now - meta.run_ended_ms > STALE_AFTER_MIN * 60_000 ? 'stale' : 'ok';
+    return { levels, scorecard, meta, state };
+  } catch {
+    return { levels: previous?.levels ?? null, scorecard: previous?.scorecard ?? null,
+      meta: previous?.meta ?? null, state: 'offline' };
+  }
+}
+
+export async function loadEpisodes(day: string, fetchFn = fetch, base = baseUrl): Promise<EpisodeRow[]> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('Invalid episode day');
+  const response = await fetchFn(`${base.replace(/\/$/, '')}/episodes/${day}.jsonl.gz`, {
+    signal: AbortSignal.timeout(8000),
+  });
+  if (response.status === 404) return [];
+  if (!response.ok) throw new Error(`Episodes HTTP ${response.status}`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const text = bytes[0] === 31 && bytes[1] === 139
+    ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+    : new TextDecoder().decode(bytes);
+  return text.split('\n').filter(Boolean).map(line => JSON.parse(line) as EpisodeRow);
+}

@@ -4,5 +4,5 @@ node_modules/
 web/dist/
 __pycache__/
 *.pyc
-data/
+/data/
 .DS_Store

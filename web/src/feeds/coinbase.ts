@@ -1,0 +1,34 @@
+// Adapted from tape_reader/normalize.py
+import type { Coin } from '../types';
+import { decode, jsonAt, orders, trade, type BookMsg, type FeedEvent } from './types';
+
+const venue = 'coinbase_spot';
+export const urls = () => 'wss://ws-feed.exchange.coinbase.com';
+
+export function subscribe(ws: WebSocket, coin: Coin, book = true) {
+  const product_ids = [`${coin}-USD`];
+  ws.send(JSON.stringify({ type: 'subscribe', product_ids, channels: ['matches', 'heartbeat'] }));
+  if (book) ws.send(JSON.stringify({ type: 'subscribe', product_ids, channels: ['level2_batch'] }));
+}
+
+export function parse(raw: string, { coin }: { coin: Coin }): FeedEvent[] {
+  const m = decode(raw);
+  if (!m || m.product_id !== `${coin}-USD`) return [];
+  if (m.type === 'match' && (m.side === 'sell' || m.side === 'buy')) {
+    return trade(venue, coin, Date.parse(m.time), +m.price, +m.size, m.side === 'sell' ? 'buy' : 'sell');
+  }
+  if (m.type === 'snapshot') {
+    return [{ kind: 'snapshot', venue, coin, t: Date.now(), bids: orders(m.bids), asks: orders(m.asks) }];
+  }
+  if (m.type === 'l2update' && Array.isArray(m.changes)) {
+    const side = (name: string) => orders(m.changes.filter((o: string[]) => o[0] === name).map((o: string[]) => o.slice(1)));
+    return [{ kind: 'delta', venue, coin, t: Date.parse(m.time), bids: side('buy'), asks: side('sell') }];
+  }
+  return [];
+}
+
+export async function fetchSnapshot(coin: Coin): Promise<BookMsg> {
+  const m = await jsonAt(`https://api.exchange.coinbase.com/products/${coin}-USD/book?level=2`);
+  if (!Array.isArray(m.bids) || !Array.isArray(m.asks)) throw new Error('Coinbase book unavailable');
+  return { kind: 'snapshot', venue, coin, t: Date.now(), bids: orders(m.bids), asks: orders(m.asks) };
+}

@@ -1,0 +1,50 @@
+// Adapted from tape_reader/normalize.py and tape_reader/feeds.py
+import type { Coin } from '../types';
+import { decode, jsonAt, liq, orders, positive, trade, type BookMsg, type FeedEvent } from './types';
+
+const venue = 'okx_perp';
+const instrument = (coin: Coin) => `${coin}-USDT-SWAP`;
+export const fallback = { BTC: 0.01, ETH: 0.1 };
+export const urls = () => 'wss://ws.okx.com:8443/ws/v5/public';
+
+export function subscribe(ws: WebSocket, coin: Coin) {
+  const instId = instrument(coin);
+  ws.send(JSON.stringify({ op: 'subscribe', args: [{ channel: 'trades', instId },
+    { channel: 'books', instId }, { channel: 'liquidation-orders', instType: 'SWAP' }] }));
+}
+
+export function parse(raw: string, { coin, scale }: { coin: Coin; scale: number }): FeedEvent[] {
+  const m = decode(raw);
+  if (!m || !Array.isArray(m.data)) return [];
+  const instId = instrument(coin);
+  if (m.arg?.channel === 'liquidation-orders') {
+    return m.data.filter(d => d.instId === instId && Array.isArray(d.details)).flatMap(d => d.details.flatMap(
+      (o: Record<string, string>) => o.posSide === 'long' || o.posSide === 'short'
+        ? liq(venue, coin, Number(o.ts), Number(o.bkPx), Number(o.sz) * scale, o.posSide) : []));
+  }
+  if (m.arg?.instId !== instId) return [];
+  if (m.arg.channel === 'trades') {
+    return m.data.flatMap(d => d.side === 'buy' || d.side === 'sell'
+      ? trade(venue, coin, +d.ts, +d.px, +d.sz * scale, d.side) : []);
+  }
+  if (m.arg.channel === 'books' && (m.action === 'snapshot' || m.action === 'update')) {
+    return m.data.map((d): BookMsg => ({ kind: m.action === 'snapshot' ? 'snapshot' : 'delta', venue, coin,
+      t: +d.ts, seq: +d.seqId, prevSeq: +d.prevSeqId, bids: orders(d.bids, scale), asks: orders(d.asks, scale) }));
+  }
+  return [];
+}
+
+export async function multiplier(coin: Coin): Promise<number> {
+  const data = await jsonAt(`https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId=${instrument(coin)}`);
+  const entry = data.data?.[0];
+  const scale = Number(entry?.ctVal) * Number(entry?.ctMult || 1);
+  return positive(scale) ? scale : fallback[coin];
+}
+
+export async function fullBook(coin: Coin, scale: number): Promise<BookMsg> {
+  const response = await jsonAt(`https://www.okx.com/api/v5/market/books-full?instId=${instrument(coin)}&sz=5000`);
+  const data = response.data?.[0];
+  if (!data) throw new Error('OKX full book unavailable');
+  return { kind: 'snapshot', venue, coin, t: +data.ts,
+    bids: orders(data.bids, scale), asks: orders(data.asks, scale) };
+}

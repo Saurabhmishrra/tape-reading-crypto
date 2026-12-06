@@ -12,7 +12,7 @@ export interface Trade { venue: VenueId; coin: Coin; t: number; px: number; usd:
 /** `side` is the liquidated position. */
 export interface Liq { venue: VenueId; coin: Coin; t: number; px: number; usd: number; side: 'long' | 'short' }
 export interface Candle { t: number; o: number; h: number; l: number; c: number; v: number }
-export interface GridColumn { t: number; p0: number; bin: number; bids: Float32Array; asks: Float32Array }
+export interface GridColumn { t: number; p0: number; bin: number; bids: Float32Array; asks: Float32Array; reach?: [low: number, high: number] }
 
 export interface Level {
   id: string;
@@ -26,7 +26,7 @@ export interface Level {
   far: number | null;
   usd: number | null;
   name: string | null;
-  source: 'hyperliquid';
+  source: 'hyperliquid' | VenueId;
 }
 
 export interface CoinLevels {
@@ -85,4 +85,31 @@ export interface Meta {
   episodes_closed: number;
   gaps: { from_ms: number; to_ms: number }[];
   errors: string[];
+}
+
+export interface EpisodeRow {
+  id: string;
+  parent_id: string | null;
+  placebo: boolean;
+  coin: Coin;
+  type: LevelType;
+  scope: Scope;
+  side: LevelSide;
+  bucket: string;
+  level: number;
+  far: number | null;
+  ref_px: number;
+  open_ms: number;
+  close_ms: number;
+  label: 'held' | 'front_run_hold' | 'broken' | 'swept' | 'pulled' | 'none';
+  touched: boolean;
+  swept_ms: number | null;
+  rev15_bps: number | null;
+  rev60_bps: number | null;
+  mfe15_bps: number;
+  mae15_bps: number;
+  mfe60_bps: number;
+  mae60_bps: number;
+  snapshot_age_s: number | null;
+  status: 'closed' | 'stale';
 }

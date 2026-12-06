@@ -4,62 +4,246 @@ import '@fontsource/space-grotesk/700.css';
 import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
 import './ui/styles.css';
+import { VENUES } from './config';
+import { loadRemote, type RemoteData } from './data/remote';
+import { fetchKlines } from './engine/candles';
+import { gradeFor } from './grade/gradeFor';
+import { hourOfWeekProfile, sessionLabel, utcHourOfWeek } from './session/clock';
+import type { Coin, GridColumn, Level, Scorecard } from './types';
 import { mountDrawer } from './ui/drawer';
 import { mountFooter } from './ui/footer';
-import { mountTopbar } from './ui/topbar';
-import { fmtIst } from './util/format';
-import { demoLiveScorecard, synthetic, SYNTH_LIVE_START } from './dev/synthetic';
-import { gradeFor } from './grade/gradeFor';
-import { MapRenderer } from './ui/map/renderer';
+import { showLevels } from './ui/ladder';
 import { mountLab } from './ui/lab/lab';
+import { MapRenderer } from './ui/map/renderer';
+import { mountMarket } from './ui/market';
 import { renderNotes } from './ui/notes';
-import type { Scorecard } from './types';
+import { mountTopbar } from './ui/topbar';
+import { mountVenues } from './ui/venues';
+import { fmtIst } from './util/format';
+import type { DepthQuote, WorkerIn, WorkerOut } from './worker/protocol';
+import type { Wall } from './walls/wallRegistry';
 
 const app = document.getElementById('app')!;
-const top = mountTopbar(() => { /* coin wiring arrives with the data tasks */ });
+const params = new URLSearchParams(location.search);
+const demoMode = params.get('demo') === '1';
+let coin: Coin = params.get('coin') === 'ETH' ? 'ETH' : 'BTC';
+const top = mountTopbar(setCoin);
 const drawer = mountDrawer();
+const market = mountMarket();
+const lab = mountLab(drawer.panel('lab'), setCoin);
+const venues = mountVenues(drawer.panel('venues'));
+const phoneLevels = document.createElement('section');
+phoneLevels.className = 'phone-levels';
+phoneLevels.setAttribute('aria-label', 'Nearest graded levels');
+phoneLevels.innerHTML = '<h2>Nearest levels</h2><div></div>';
 
-const main = document.createElement('main');
-main.className = 'stage';
-main.innerHTML = `
+const stage = document.createElement('main');
+stage.className = 'stage';
+stage.innerHTML = `
   <section class="map map-live" aria-label="Liquidity map">
-    <canvas class="map-canvas" role="img" aria-label="Demo liquidity heatmap with simulated orders, candles, large trades and levels"></canvas>
-  </section>
-  <aside class="ladder" aria-label="Level ladder">
-    <h2 class="ladder-title">Levels</h2>
-    <p class="placeholder">Nearest levels above and below price, with their grade, list here.</p>
-  </aside>`;
+    <div class="map-controls">
+      <span class="map-reference num"></span>
+      <div class="map-mode" role="group" aria-label="Heatmap coloring">
+        <button type="button" data-mode="size" aria-pressed="true">Size</button>
+        <button type="button" data-mode="sides" aria-pressed="false">Bid / ask</button>
+      </div>
+    </div>
+    <div class="map-surface"><canvas class="map-canvas" role="img"></canvas></div>
+  </section>`;
+stage.append(market.el);
+app.append(top.el, stage, drawer.el, phoneLevels, mountFooter());
 
-app.append(top.el, main, drawer.el, mountFooter());
+const canvas = stage.querySelector<HTMLCanvasElement>('canvas')!;
+canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simulated orders and trades'
+  : 'Live liquidity heatmap with candles, large trades and graded levels');
+const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');
+const source = stage.querySelector<HTMLElement>('.map-reference')!;
+const mode = stage.querySelectorAll<HTMLButtonElement>('.map-mode button');
+mode.forEach(button => button.addEventListener('click', () => {
+  mode.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+  map.setMode(button.dataset.mode === 'sides' ? 'sides' : 'size');
+}));
 
-const tick = () => top.setClock(fmtIst(Date.now()));
-tick();
+let reference: Scorecard | null = null;
+let remote: RemoteData | undefined;
+let device: Scorecard | null = null;
+let lastPx = 0;
+let walls: Wall[] = [];
+let demoLevels: Level[] = [];
+let demoLive: Scorecard | null = null;
+let demoTimer: ReturnType<typeof setInterval> | undefined;
+let profile: number[] | null = null;
+let worker: Worker | null = null;
+let epoch = 0;
+
+function tick() {
+  const now = Date.now(), ratio = profile?.[utcHourOfWeek(now)];
+  top.setClock(ratio != null ? `${fmtIst(now)} · ${sessionLabel(ratio)} · ${ratio.toFixed(2)}×` : fmtIst(now));
+  if (demoMode) top.setAge('demo data', 'offline');
+  else if (!remote || remote.state === 'offline') top.setAge('grader offline', 'offline');
+  else {
+    const age = Math.max(0, Math.floor((now - remote.meta!.run_ended_ms) / 60_000));
+    top.setAge(`data ${age} min old`, age > 45 || remote.state === 'stale' ? 'stale' : 'live');
+  }
+}
+
+function gradeLevels() {
+  const snapshot = remote?.levels?.coins[coin];
+  const px = lastPx || snapshot?.price || 0;
+  const levels = demoMode ? demoLevels : snapshot?.levels ?? [];
+  const mapWalls: Level[] = [];
+  for (const wall of walls) {
+    const side = wall.side === 'bid' ? 'support' : 'resistance';
+    const price = wall.side === 'bid' ? wall.hi : wall.lo;
+    if (Date.now() - wall.firstSeen < 300_000 || !px || Math.abs(price - px) < px * .0015) continue;
+    mapWalls.push({ id: wall.id, coin, type: 'wall', scope: null, side, price, lo: wall.lo, hi: wall.hi,
+      far: null, usd: wall.usd, name: VENUES.find(v => v.id === wall.venue)?.label ?? null, source: wall.venue });
+  }
+  const graded = [...levels, ...mapWalls].map(level => ({
+    ...level, grade: gradeFor(level, demoMode ? demoLive : remote?.scorecard ?? null, reference, device),
+  }));
+  map.setLevels(graded);
+  const share = demoMode ? null : snapshot?.coverage.share ?? null;
+  showLevels(market.levels, graded, px, share);
+  showLevels(phoneLevels.querySelector('div')!, graded, px, share, 2);
+}
+
+function setCoin(next: Coin) {
+  if (next === coin && epoch) return;
+  coin = next;
+  const request = ++epoch;
+  top.setCoin(coin);
+  lab.setCoin(coin);
+  lab.setDevice(null);
+  device = null;
+  lastPx = 0;
+  walls = [];
+  demoLive = null;
+  demoLevels = [];
+  profile = null;
+  map.reset();
+  market.reset();
+  venues.reset();
+  source.textContent = `${coin} · 1m`;
+  VENUES.forEach(v => top.setLamp(v.id, 'off'));
+  gradeLevels();
+  tick();
+  if (demoMode) {
+    void startDemo(next, request);
+    return;
+  }
+  worker?.postMessage({ kind: 'setCoin', coin } satisfies WorkerIn);
+  void fetchKlines(next, '1h', 720).then(bars => {
+    if (request !== epoch) return;
+    profile = hourOfWeekProfile(bars.filter(k => k.t + 3_600_000 <= Date.now()));
+    tick();
+  }).catch(() => {});
+}
+
+async function startDemo(active: Coin, request: number) {
+  clearInterval(demoTimer);
+  const { synthetic, SYNTH_LIVE_START, demoLiveScorecard } = await import('./dev/synthetic');
+  if (request !== epoch) return;
+  const data = synthetic(1);
+  const scale = active === 'ETH' ? .035 : 1;
+  const candles = data.candles.map(c => ({ ...c, o: c.o * scale, h: c.h * scale, l: c.l * scale, c: c.c * scale }));
+  const prints = data.prints.map(t => ({ ...t, coin: active, px: t.px * scale }));
+  const liqs = data.liqs.map(l => ({ ...l, coin: active, px: l.px * scale }));
+  demoLevels = data.levels.map(l => ({ ...l, coin: active, price: l.price * scale,
+    lo: l.lo * scale, hi: l.hi * scale, far: l.far === null ? null : l.far * scale }));
+  const card = demoLiveScorecard();
+  demoLive = { ...card, rows: card.rows.map(r => ({ ...r, coin: active })) };
+  const column = (i: number): GridColumn => {
+    const c = data.columns[i]!;
+    return { ...c, p0: c.p0 * scale, bin: c.bin * scale };
+  };
+  const run = (index: number, history = false) => {
+    const current = column(index);
+    const available = candles.filter(c => c.t <= current.t);
+    lastPx = available.at(-1)?.c ?? 0;
+    map.setCandles(available);
+    const since = history ? 0 : column(index - 1).t;
+    const inRange = (event: { t: number }) => event.t > since && event.t <= current.t;
+    market.addTrades(prints.filter(inRange));
+    map.addPrints(prints.filter(inRange));
+    map.addLiqs(liqs.filter(inRange));
+    const price = lastPx;
+    const depth: DepthQuote = { venue: 'binance_perp', t: current.t, bids: [], asks: [] };
+    for (const side of ['bids', 'asks'] as const) {
+      const cells = current[side];
+      const indices = [...cells.keys()].filter(i => cells[i]! > 0)
+        .sort((a, b) => side === 'bids' ? b - a : a - b).slice(0, 9);
+      depth[side] = indices.map(i => {
+        const px = current.p0 + i * current.bin;
+        return [px, cells[i]! / px];
+      }).filter(([px]) => side === 'bids' ? px! < price : px! > price) as DepthQuote['bids'];
+    }
+    market.setDepth([depth]);
+    if (history) for (let i = 0; i < index; i++) map.pushColumn(column(i));
+    map.pushColumn(current);
+    gradeLevels();
+  };
+  let i = SYNTH_LIVE_START - 1;
+  run(i, true);
+  demoTimer = setInterval(() => {
+    if (i + 1 < data.columns.length) run(++i);
+  }, 1000);
+}
+
+function wireWorker() {
+  worker = new Worker(new URL('./worker/engine.worker.ts', import.meta.url), { type: 'module' });
+  worker.onmessage = ({ data }: MessageEvent<WorkerOut>) => {
+    if (data.coin !== coin) return;
+    switch (data.kind) {
+      case 'column': map.pushColumn(data.col); break;
+      case 'gap': break; // The strip's fixed cadence leaves the missing interval blank.
+      case 'tick':
+        lastPx = data.px;
+        source.textContent = `${coin} · ${VENUES.find(v => v.id === data.venue)?.label ?? data.venue}`;
+        gradeLevels();
+        break;
+      case 'candles': map.setCandles(data.candles); break;
+      case 'prints': map.addPrints(data.items); break;
+      case 'tape': market.addTrades(data.items); break;
+      case 'liqs': map.addLiqs(data.items); break;
+      case 'depth': market.setDepth(data.quotes); break;
+      case 'status':
+        map.setFeedAvailable(data.venues.some(v => v.state === 'up'));
+        for (const item of data.venues) top.setLamp(item.id, item.state === 'up' ? 'ok' : item.state === 'gap' ? 'warn' : 'off');
+        break;
+      case 'quality': venues.setRows(data.rows); break;
+      case 'walls': walls = data.walls; gradeLevels(); break;
+      case 'device': device = data.scorecard; lab.setDevice(device); gradeLevels(); break;
+    }
+  };
+}
+
+async function refreshRemote() {
+  remote = await loadRemote(fetch, Date.now(), remote);
+  lab.setLive(remote.scorecard);
+  worker?.postMessage({ kind: 'levels', levels: remote.levels?.coins[coin].levels ?? [] } satisfies WorkerIn);
+  gradeLevels();
+  tick();
+}
+
+if (!demoMode) {
+  wireWorker();
+  void refreshRemote();
+  setInterval(() => void refreshRemote(), 5 * 60_000);
+}
+setCoin(coin);
 setInterval(tick, 15_000);
-
-// Demo data until live feeds are wired (Task 15): history up front, then one new column a second.
-const demo = new MapRenderer(main.querySelector<HTMLCanvasElement>('.map-canvas')!, 'demo');
-const data = synthetic(1);
-const stream = (n: number) => {
-  const tEnd = data.columns[n - 1]!.t;
-  demo.setCandles(data.candles.filter((c) => c.t <= tEnd));
-};
-demo.setCandles(data.candles.filter((c) => c.t <= data.columns[SYNTH_LIVE_START - 1]!.t));
-for (const c of data.columns.slice(0, SYNTH_LIVE_START)) demo.pushColumn(c);
-const tHist = data.columns[SYNTH_LIVE_START - 1]!.t;
-demo.addPrints(data.prints.filter((p) => p.t <= tHist));
-demo.addLiqs(data.liqs.filter((l) => l.t <= tHist));
-const lab = mountLab(drawer.panel('lab'));
 renderNotes(drawer.panel('notes'), null);
-let ref: Scorecard | null = null;
-const grade = () => demo.setLevels(data.levels.map((l) => ({ ...l, grade: gradeFor(l, demoLiveScorecard(), ref) })));
-grade();
-fetch(`${import.meta.env.BASE_URL}reference.json`).then((r) => r.json()).then((j: Scorecard) => { ref = j; grade(); lab.setRef(j); renderNotes(drawer.panel('notes'), j); }).catch(() => { /* offline: levels stay collecting */ });
-let next = SYNTH_LIVE_START;
-setInterval(() => {
-  if (next >= data.columns.length) return;
-  const c = data.columns[next++]!;
-  demo.addPrints(data.prints.filter((p) => p.t >= c.t - 5000 && p.t < c.t));
-  demo.addLiqs(data.liqs.filter((l) => l.t >= c.t - 5000 && l.t < c.t));
-  stream(next);
-  demo.pushColumn(c);
-}, 1000);
+void fetch(`${import.meta.env.BASE_URL}reference.json`, { signal: AbortSignal.timeout(8000) })
+  .then(response => {
+    if (!response.ok) throw new Error('Reference unavailable');
+    return response.json() as Promise<Scorecard>;
+  }).then(card => {
+    reference = card;
+    lab.setRef(card);
+    renderNotes(drawer.panel('notes'), card);
+    gradeLevels();
+  }).catch(() => {
+    lab.setRef(null);
+    renderNotes(drawer.panel('notes'), null, true);
+  });
