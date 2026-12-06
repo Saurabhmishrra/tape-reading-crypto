@@ -1,0 +1,266 @@
+// @vitest-environment happy-dom
+import { describe, expect, it } from 'vitest';
+import { createStore } from '../src/app/state';
+import type { TapeNote } from '../src/app/state';
+import type { Grade } from '../src/grade/gradeFor';
+import type { Level, Trade } from '../src/types';
+import type { GradedLevel } from '../src/ui/map/renderer';
+import { drawLadder, ladderView, mountBookLadder, tradedMap } from '../src/ui/rail/bookLadder';
+import type { LadderSnapshot } from '../src/ui/rail/bookLadder';
+import { noteFor } from '../src/ui/rail/notes';
+import { TAPE_ROWS, TapeList } from '../src/ui/rail/tapeList';
+
+const lv = (id: string, price: number, grade: Partial<Grade> = {}, o: Partial<Level> = {}): GradedLevel => ({
+  id, coin: 'BTC', type: 'stop_cluster', scope: null as never, side: 'support', price, lo: price, hi: price, far: null,
+  usd: 2_200_000, name: null, source: 'hyperliquid',
+  grade: { state: 'breaks', d: -0.31, n: 377, source: 'ref', ...grade }, ...o,
+});
+const snap = (o: Partial<LadderSnapshot> = {}): LadderSnapshot => {
+  const bids = new Array(81).fill(0), asks = new Array(81).fill(0);
+  for (let i = 0; i <= 40; i++) bids[i] = 100_000 + i * 1000;
+  for (let i = 40; i < 81; i++) asks[i] = 50_000;
+  return { kind: 'ladder', coin: 'BTC', venue: 'all', t: 0, p0: 44_600, bin: 10, bids, asks,
+    tradedBuy: new Array(81).fill(0), tradedSell: new Array(81).fill(0), ...o } as LadderSnapshot;
+};
+const MID = 45_003; // bin index 40 (price 45,000); the 23 rows are 44,890 to 45,110
+
+describe('ladderView', () => {
+  it('draws 23 rows centred on the mid bin, highest price first', () => {
+    const rows = ladderView(snap(), [], MID, new Map());
+    expect(rows).toHaveLength(23);
+    const prices = rows.map(r => r.kind === 'row' ? r.price : NaN);
+    expect(prices[0]).toBe(45_110);
+    expect(prices[22]).toBe(44_890);
+    expect(rows.findIndex(r => r.kind === 'row' && r.mid)).toBe(11);
+  });
+  it('gives bids at or below mid and asks at or above it, sqrt-scaled to the largest visible row', () => {
+    const rows = ladderView(snap(), [], MID, new Map()).filter(r => r.kind === 'row') as Extract<ReturnType<typeof ladderView>[number], { kind: 'row' }>[];
+    expect(rows[0]!.bid).toBe(0);
+    expect(rows[0]!.ask).toBe(50_000);
+    expect(rows[22]!.ask).toBe(0);
+    const mid = rows[11]!;
+    expect(mid.bid).toBe(140_000);
+    expect(mid.bidPct).toBeCloseTo(100, 5);
+    expect(rows[0]!.askPct).toBeCloseTo(100 * Math.sqrt(50_000 / 140_000), 5);
+  });
+  it('puts a band in the row that holds the level', () => {
+    const rows = ladderView(snap(), [lv('a', 45_053)], MID, new Map());
+    const at = rows.find(r => r.kind === 'row' && r.price === 45_050);
+    expect(at && at.kind === 'row' && at.bands.map(b => b.id)).toEqual(['a']);
+    expect(rows.flatMap(r => r.kind === 'row' ? r.bands : [])).toHaveLength(1);
+  });
+  it('pins the nearest level above and below with a signed % distance', () => {
+    const levels = [lv('far-up', 45_900), lv('near-up', 45_300), lv('near-dn', 44_500), lv('far-dn', 44_000)];
+    const rows = ladderView(snap(), levels, MID, new Map());
+    const first = rows[0]!, last = rows[rows.length - 1]!;
+    expect(first.kind === 'pinned' && first.band.id).toBe('near-up');
+    expect(first.kind === 'pinned' && first.distPct).toBeCloseTo((45_300 / MID - 1) * 100, 6);
+    expect(last.kind === 'pinned' && last.band.id).toBe('near-dn');
+    expect(last.kind === 'pinned' && last.distPct).toBeLessThan(0);
+    expect(rows.filter(r => r.kind === 'pinned')).toHaveLength(2);
+  });
+  it('reads traded USD per bin and caps the bar at 28 px', () => {
+    const s = snap({ tradedBuy: Object.assign(new Array(81).fill(0), { 40: 9_000_000, 41: 90_000 }) });
+    const rows = ladderView(s, [], MID, tradedMap(s)).filter(r => r.kind === 'row') as { buy: number; buyPx: number; price: number }[];
+    expect(rows.find(r => r.price === 45_000)!.buyPx).toBe(28);
+    expect(rows.find(r => r.price === 45_010)!.buyPx).toBeCloseTo(Math.sqrt(90_000) / 30, 6);
+  });
+  it('is empty without a snapshot or a price', () => {
+    expect(ladderView(null, [], MID, new Map())).toEqual([]);
+    expect(ladderView(snap(), [], 0, new Map())).toEqual([]);
+  });
+  it('draws bands with the grade line, the ref marker and its sample window', () => {
+    const rows = ladderView(snap(), [lv('a', 45_053), lv('up', 45_300, { state: 'collecting', d: null, n: 7, source: 'live' })], MID, new Map());
+    const body = document.createElement('div');
+    drawLadder(body, rows, { coin: 'BTC', refTitle: 'Graded on the reference sample, 6 Dec 2025 to 6 Dec 2026' });
+    const bands = [...body.querySelectorAll('.band')];
+    expect(bands).toHaveLength(2);
+    const pinned = body.querySelector('.band.pinned')!;
+    expect(pinned.textContent).toContain('Stops');
+    expect(pinned.textContent).toContain('45,300, +0.66%');
+    expect(pinned.textContent).toContain('Collecting 7 of 20');
+    expect(pinned.textContent).not.toContain(', n ');
+    const inline = body.querySelector('.band.breaks')!;
+    expect(inline.textContent).toContain('Held 31 pts less often than random, n 377');
+    expect(inline.querySelector('.ref')!.getAttribute('title')).toBe('Graded on the reference sample, 6 Dec 2025 to 6 Dec 2026');
+    expect(body.querySelector('.band.collecting .ref')).toBeNull();
+  });
+});
+
+describe('book and levels panel', () => {
+  it('shows the sub label, and the venue select sets ladderVenue', () => {
+    const store = createStore('BTC');
+    const root = document.createElement('section');
+    mountBookLadder(root, store);
+    expect(root.querySelector('.sub')!.textContent).toBe('All venues, $10 rows');
+    const sel = root.querySelector('select')!;
+    expect(sel.options).toHaveLength(13);
+    sel.value = 'okx_perp';
+    sel.dispatchEvent(new Event('change'));
+    expect(store.get().ladderVenue).toBe('okx_perp');
+  });
+});
+
+const hit = (levelId: string, extra = {}): TapeNote => ({ kind: 'hit', t: 1, levelId, px: 45_780, side: 'sell', usd: 1e5, sweep: false, ...extra });
+
+describe('noteFor', () => {
+  const stops = (g: Partial<Grade>) => lv('h', 45_780, g);
+  it('words a breaks hit', () => {
+    expect(noteFor(hit('h'), [stops({})], 'BTC')).toEqual({
+      cls: 'breaks', bold: 'Hit Stops $2.2M at 45,780.', rest: ' This level type held 31 pts less often than random.' });
+  });
+  it('words a holds hit with a holds class', () => {
+    const n = noteFor(hit('h'), [stops({ state: 'holds', d: 0.12 })], 'BTC');
+    expect(n.cls).toBe('holds');
+    expect(n.rest).toBe(' This level type held 12 pts more often than random.');
+  });
+  it('words a random hit', () => {
+    const n = noteFor(hit('h'), [stops({ state: 'random', d: 0.01 })], 'BTC');
+    expect(n.cls).toBe('');
+    expect(n.rest).toBe(' This level type holds about as often as random.');
+  });
+  it('words a collecting hit', () => {
+    const n = noteFor(hit('h'), [stops({ state: 'collecting', d: null, n: 7 })], 'BTC');
+    expect(n.rest).toBe(' Grading this one: 7 of 20 episodes so far.');
+  });
+  it('words a multi-venue sweep, with the move in whole dollars', () => {
+    const n = noteFor({ kind: 'sweep', t: 1, side: 'sell', usd: 2_000_000, venues: ['binance_perp', 'okx_perp', 'bybit_perp', 'hyperliquid_perp'],
+      pxFrom: 45_100, pxTo: 45_088.4, prints: 9 }, [], 'BTC');
+    expect(n).toEqual({ cls: 'sweep-s', bold: 'Sell sweep across 4 venues',
+      rest: ', $2.0M in under 100 ms. Moved price down about 12 dollars.' });
+  });
+  it('words a single-venue sweep, with ETH cents, and omits a zero move', () => {
+    const base = { kind: 'sweep' as const, t: 1, side: 'buy' as const, usd: 1_200_000, venues: ['binance_perp' as const], prints: 3 };
+    expect(noteFor({ ...base, pxFrom: 2000, pxTo: 2000.456 }, [], 'ETH')).toEqual({ cls: 'sweep-b', bold: 'Buy sweep on Binance perp',
+      rest: ', $1.2M in under 100 ms. Moved price up about 0.46 dollars.' });
+    expect(noteFor({ ...base, pxFrom: 2000, pxTo: 2000 }, [], 'ETH').rest).toBe(', $1.2M in under 100 ms.');
+  });
+  it('words absorb notes on both sides, without the Study clause', () => {
+    const a = { kind: 'absorb' as const, t: 1, venue: 'binance_perp' as const, px: 45_990, refills: 3 };
+    expect(noteFor({ ...a, side: 'bid', takerUsd: 640_000 }, [], 'BTC')).toEqual({
+      cls: 'absorb', bold: 'Bid refilled 3 times at 45,990', rest: ' while $640K sold into it.' });
+    expect(noteFor({ ...a, side: 'ask', px: 46_010, takerUsd: 410_000 }, [], 'BTC')).toEqual({
+      cls: 'absorb', bold: 'Ask refilled 3 times at 46,010', rest: ' while $410K bought into it.' });
+  });
+});
+
+const trade = (t: number, usd: number, extra: Partial<Trade> = {}): Trade =>
+  ({ venue: 'binance_perp', coin: 'BTC', t, px: 45_000 + t, usd, side: 'buy', ...extra });
+const mount = (coin: 'BTC' | 'ETH' = 'BTC') => {
+  const store = createStore(coin);
+  const root = document.createElement('section');
+  const list = new TapeList(root, store);
+  const rows = () => [...root.querySelectorAll('.tlist > .trow')] as HTMLElement[];
+  const chips = () => [...root.querySelectorAll('.chips button')] as HTMLButtonElement[];
+  return { store, root, list, rows, chips };
+};
+const sweepNote = (t: number) => ({ t, side: 'sell' as const, usd: 2e6, venues: ['binance_perp' as const, 'okx_perp' as const], pxFrom: 1, pxTo: 0, prints: 4 });
+
+describe('TapeList', () => {
+  it('has chips All, $25K+, Sweeps, with $25K+ pressed by default', () => {
+    const { chips } = mount();
+    expect(chips().map(c => c.textContent)).toEqual(['All', '$25K+', 'Sweeps']);
+    expect(chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
+  });
+  it('reads $10K+ on ETH and filters at $10K', () => {
+    const { store, list, rows, chips } = mount('ETH');
+    expect(chips()[1]!.textContent).toBe('$10K+');
+    store.pushTape([trade(1, 9_999, { coin: 'ETH' }), trade(2, 10_000, { coin: 'ETH' })]);
+    list.flush();
+    expect(rows()).toHaveLength(1);
+  });
+  it('filters prints by size on the middle chip, keeps every note, and All shows all prints', () => {
+    const { store, list, rows, chips } = mount();
+    store.pushTape([trade(1, 5_000), trade(2, 30_000), trade(4, 260_000)]);
+    store.pushSweeps([sweepNote(3)]);
+    list.flush();
+    expect(rows().map(r => r.className)).toEqual(['trow buy big', 'trow note sweep-s', 'trow buy']);
+    chips()[0]!.click();
+    expect(rows()).toHaveLength(4);
+    expect(chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
+  });
+  it('shows only sweep notes on Sweeps', () => {
+    const { store, list, rows, chips } = mount();
+    store.pushTape([trade(2, 300_000)]);
+    store.pushSweeps([sweepNote(3)]);
+    store.pushAbsorbs([{ t: 4, venue: 'okx_perp', side: 'bid', px: 45_000, refills: 2, takerUsd: 1e5 }]);
+    chips()[2]!.click();
+    list.flush();
+    expect(rows().map(r => r.className)).toEqual(['trow note sweep-s']);
+  });
+  it('lists newest on top, with time, venue, price and size spans', () => {
+    const { store, list, rows } = mount();
+    store.pushTape([trade(Date.UTC(2026, 11, 7, 0, 0, 0), 300_000), trade(Date.UTC(2026, 11, 7, 0, 0, 5), 400_000)]);
+    list.flush();
+    const spans = [...rows()[0]!.querySelectorAll('span')].map(s => s.textContent);
+    expect(spans[0]).toBe('05:30:05');
+    expect(spans[1]).toBe('BN perp');
+    expect(spans[3]).toBe('$400K');
+    expect(rows()).toHaveLength(2);
+  });
+  it('keeps at most 120 rows and the newest ones', () => {
+    const { store, list, rows, chips } = mount();
+    chips()[0]!.click();
+    store.pushTape(Array.from({ length: 300 }, (_, i) => trade(1000 + i, 30_000)));
+    list.flush();
+    expect(rows()).toHaveLength(TAPE_ROWS);
+    expect(rows()[0]!.querySelector('.pr')!.textContent).toBe((45_000 + 1299).toLocaleString('en-US'));
+  });
+  it('prepends new rows without rebuilding the old ones', () => {
+    const { store, list, rows } = mount();
+    store.pushTape([trade(1, 30_000)]);
+    list.flush();
+    const old = rows()[0]!;
+    store.pushTape([trade(2, 30_000)]);
+    list.flush();
+    expect(rows()).toHaveLength(2);
+    expect(rows()[1]).toBe(old);
+    expect(rows()[0]!.classList.contains('fresh')).toBe(true);
+  });
+  it('updates an absorb note in place when it re-emits', () => {
+    const { store, list, rows } = mount();
+    const a = { t: 4, venue: 'okx_perp' as const, side: 'bid' as const, px: 45_990 };
+    store.pushAbsorbs([{ ...a, refills: 2, takerUsd: 400_000 }]);
+    list.flush();
+    const row = rows()[0]!;
+    expect(row.textContent).toContain('refilled 2 times');
+    store.pushAbsorbs([{ ...a, refills: 3, takerUsd: 640_000 }]);
+    list.flush();
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toBe(row);
+    expect(row.textContent).toBe('Bid refilled 3 times at 45,990 while $640K sold into it.');
+  });
+  it('builds notes from text nodes, never HTML', () => {
+    const { store, list, rows } = mount();
+    store.pushHits([{ t: 5, levelId: 'x', px: 1, side: 'buy', usd: 1, sweep: false }]);
+    list.flush();
+    expect(rows()[0]!.querySelectorAll('b')).toHaveLength(1);
+    store.set({ gradedLevels: [lv('y', 1, {}, { name: '<img src=x onerror=1>' })] });
+    store.pushHits([{ t: 6, levelId: 'y', px: 1, side: 'buy', usd: 1, sweep: false }]);
+    list.flush();
+    expect(rows()[0]!.querySelector('img')).toBeNull();
+    expect(rows()[0]!.textContent).toContain('<img src=x');
+  });
+  it('clears on a coin switch and goes back to that coin\'s default chip', () => {
+    const { store, list, rows, chips } = mount();
+    store.pushTape([trade(1, 30_000)]);
+    chips()[0]!.click();
+    list.flush();
+    expect(rows()).toHaveLength(1);
+    store.setCoin('ETH');
+    expect(rows()).toHaveLength(0);
+    expect(chips()[1]!.textContent).toBe('$10K+');
+    expect(chips()[1]!.getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+describe('TapeList hit lookup', () => {
+  it('still grades a hit whose level has just left the map', () => {
+    const { store, list, rows } = mount();
+    store.set({ gradedLevels: [lv('gone', 45_780)] });
+    store.set({ gradedLevels: [] });
+    store.pushHits([{ t: 5, levelId: 'gone', px: 45_780, side: 'sell', usd: 1, sweep: false }]);
+    list.flush();
+    expect(rows()[0]!.textContent).toContain('Hit Stops $2.2M at 45,780.');
+  });
+});

@@ -5,7 +5,7 @@ import type { Wall } from '../walls/wallRegistry';
 import type { Absorb, FeedStatus, Sweep, WorkerOut } from '../worker/protocol';
 import type { Hit } from './hits';
 
-type Msg<K extends WorkerOut['kind']> = Extract<WorkerOut, { kind: K }>;
+export type Msg<K extends WorkerOut['kind']> = Extract<WorkerOut, { kind: K }>;
 
 /** Entries of the tape rail. Prints and notes live in separate buffers so a print flood cannot evict notes. */
 export type TapePrint = { kind: 'print' } & Trade;

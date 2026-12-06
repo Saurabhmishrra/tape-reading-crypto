@@ -9,23 +9,24 @@ import { createStore } from './app/state';
 import { detectHits } from './app/hits';
 import { REFERENCE_ORDER } from './engine/reference';
 import { DATA_POLL_MS, loadRemote } from './data/remote';
+import { binFor } from './book/grid';
 import { fetchKlines } from './engine/candles';
 import { gradeFor } from './grade/gradeFor';
 import { hourOfWeekProfile, utcHourOfWeek } from './session/clock';
 import type { Coin, GridColumn, Level, Scorecard, VenueId } from './types';
 import { mountDrawer } from './ui/drawer';
 import { mountFooter } from './ui/footer';
-import { showLevels } from './ui/ladder';
 import { mountChartControls } from './ui/map/controls';
 import { mountLab } from './ui/lab/lab';
 import { MapRenderer } from './ui/map/renderer';
-import { mountMarket } from './ui/market';
+import { mountBookLadder } from './ui/rail/bookLadder';
+import { TapeList } from './ui/rail/tapeList';
 import { mountResearch } from './ui/research';
 import { renderNotes } from './ui/notes';
 import { mountTapeStrip } from './ui/strip/tapeStrip';
 import { mountTopbar } from './ui/topbar';
 import { mountVenues } from './ui/venues';
-import type { DepthQuote, WorkerIn, WorkerOut } from './worker/protocol';
+import type { WorkerIn, WorkerOut } from './worker/protocol';
 
 const app = document.getElementById('app')!;
 const params = new URLSearchParams(location.search);
@@ -33,25 +34,35 @@ const demoMode = params.get('demo') === '1';
 const store = createStore(params.get('coin') === 'ETH' ? 'ETH' : 'BTC');
 const top = mountTopbar(store, { onCoin: setCoin, demo: demoMode });
 const drawer = mountDrawer(store);
-const market = mountMarket();
 const lab = mountLab(drawer.panel('lab'), setCoin);
 const venues = mountVenues(drawer.panel('venues'));
 const research = mountResearch(drawer.panel('flow'), drawer.panel('replay'), drawer.panel('study'), demoMode,
   on => worker?.postMessage({ kind: 'record', on } satisfies WorkerIn));
 drawer.el.addEventListener('research:change', event => research.show((event as CustomEvent<string>).detail));
-// Layout A grid cells. The rail holds the earlier renderer until Task 30 replaces it.
+// Layout A grid cells.
 const mapCell = document.createElement('section');
 mapCell.className = 'map map-live';
 mapCell.setAttribute('aria-label', 'Liquidity map');
 mapCell.innerHTML = `<canvas class="map-canvas" role="img"></canvas>`;
 const stripCell = document.createElement('section');
 stripCell.className = 'strip';
-app.append(top.el, mapCell, stripCell, market.el, drawer.el, mountFooter());
+const rail = document.createElement('aside');
+rail.className = 'rail';
+const ladderCell = document.createElement('section');
+ladderCell.className = 'ladder';
+ladderCell.setAttribute('aria-label', 'Book and levels');
+const tapeCell = document.createElement('section');
+tapeCell.className = 'tape';
+tapeCell.setAttribute('aria-label', 'The tape');
+rail.append(ladderCell, tapeCell);
+app.append(top.el, mapCell, stripCell, rail, drawer.el, mountFooter());
 
 const canvas = mapCell.querySelector<HTMLCanvasElement>('canvas')!;
 canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simulated orders and trades'
   : 'Live liquidity heatmap with candles, large trades, graded levels, and level hits');
 const strip = mountTapeStrip(stripCell, store);
+mountBookLadder(ladderCell, store);
+new TapeList(tapeCell, store);
 const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');
 const chart = mountChartControls(mapCell, map, demoMode);
 canvas.addEventListener('map:zoom', chart.clearRangeSelection);
@@ -102,12 +113,7 @@ function gradeLevels() {
   store.set({ gradedLevels: graded });
 }
 
-store.on('gradedLevels', graded => {
-  const { coin, remote, lastPx } = store.get();
-  const snapshot = remote?.levels?.coins[coin];
-  map.setLevels(graded);
-  showLevels(market.levels, graded, lastPx || snapshot?.price || 0, demoMode ? null : snapshot?.coverage.share ?? null);
-});
+store.on('gradedLevels', graded => map.setLevels(graded));
 store.on('ladderVenue', venue => worker?.postMessage({ kind: 'ladderVenue', venue } satisfies WorkerIn));
 
 function setCoin(next: Coin) {
@@ -121,7 +127,6 @@ function setCoin(next: Coin) {
   demoLevels = [];
   profile = null;
   map.reset();
-  market.reset();
   venues.reset();
   research.setCoin(coin);
   chart.setQuote(coin, null);
@@ -140,6 +145,20 @@ function setCoin(next: Coin) {
     profile = hourOfWeekProfile(bars.filter(k => k.t + 3_600_000 <= Date.now()));
     tick();
   }).catch(() => {});
+}
+
+/** The demo's book as a ladder snapshot: the synthetic column's cells (USD) binned onto the $10 / $0.5 ladder grid. */
+function demoLadder(col: GridColumn, px: number, coin: Coin): Extract<WorkerOut, { kind: 'ladder' }> {
+  const bin = binFor(coin), p0 = Math.floor(px / bin) * bin - 40 * bin;
+  const bids = new Array<number>(81).fill(0), asks = new Array<number>(81).fill(0);
+  for (const [cells, out] of [[col.bids, bids], [col.asks, asks]] as const) {
+    for (let i = 0; i < cells.length; i++) {
+      const k = Math.floor((col.p0 + i * col.bin - p0) / bin);
+      if (cells[i]! > 0 && k >= 0 && k < 81) out[k]! += cells[i]!;
+    }
+  }
+  return { kind: 'ladder', coin, venue: 'all', t: col.t, p0, bin, bids, asks,
+    tradedBuy: new Array<number>(81).fill(0), tradedSell: new Array<number>(81).fill(0) };
 }
 
 async function startDemo(active: Coin, request: number) {
@@ -170,22 +189,10 @@ async function startDemo(active: Coin, request: number) {
     const since = history ? 0 : column(index - 1).t;
     const inRange = (event: { t: number }) => event.t > since && event.t <= current.t;
     const printsNow = prints.filter(inRange);
-    market.addTrades(printsNow);
-    market.addLargeTrades(printsNow);
+    store.pushTape(printsNow);
     map.addPrints(printsNow);
     map.addLiqs(liqs.filter(inRange));
-    const price = lastPx;
-    const depth: DepthQuote = { venue: 'binance_perp', t: current.t, bids: [], asks: [] };
-    for (const side of ['bids', 'asks'] as const) {
-      const cells = current[side];
-      const indices = [...cells.keys()].filter(i => cells[i]! > 0)
-        .sort((a, b) => side === 'bids' ? b - a : a - b).slice(0, 9);
-      depth[side] = indices.map(i => {
-        const px = current.p0 + i * current.bin;
-        return [px, cells[i]! / px];
-      }).filter(([px]) => side === 'bids' ? px! < price : px! > price) as DepthQuote['bids'];
-    }
-    market.setDepth([depth]);
+    store.set({ ladder: demoLadder(current, lastPx, active) });
     if (history) for (let i = 0; i < index; i++) map.pushColumn(column(i));
     map.pushColumn(current);
     gradeLevels();
@@ -215,12 +222,12 @@ function wireWorker() {
         break;
       case 'candles': map.setCandles(data.candles); break;
       case 'prints': {
-        map.addPrints(data.items); market.addLargeTrades(data.items);
+        map.addPrints(data.items);
         const { gradedLevels, hits } = store.get();
         store.pushHits(detectHits(data.items, gradedLevels, coin, hits));
         break;
       }
-      case 'tape': market.addTrades(data.items); store.pushTape(data.items); break;
+      case 'tape': store.pushTape(data.items); break;
       case 'sweeps': {
         store.pushSweeps(data.items);
         const { gradedLevels, hits } = store.get();
@@ -232,7 +239,6 @@ function wireWorker() {
       case 'ladder': store.set({ ladder: data }); break;
       case 'liqs': map.addLiqs(data.items); break;
       case 'absorb': store.pushAbsorbs(data.items); break;
-      case 'depth': market.setDepth(data.quotes); break;
       case 'status': {
         store.set({ statuses: data.venues, referenceVenue: data.reference });
         showSource(data.reference);
