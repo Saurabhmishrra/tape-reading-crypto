@@ -58,7 +58,7 @@ interface Pending {
   results: { markout: number; baseline: number }[];
 }
 
-interface LevelActivity { hit: number; exchange: number; takerUsd: number; absorbed: boolean; updates: { at: number; usd: number }[] }
+interface LevelActivity { hit: number; exchange: number; takerUsd: number; opened: number; updates: { at: number; usd: number }[] }
 interface VenueState {
   quote?: Quote;
   activity: Map<string, LevelActivity>;
@@ -132,9 +132,8 @@ export class ReplenishmentStudy {
           // One qualifying add per distinct hit avoids counting a burst of book edits as repeated refills.
           if ((size - was) * px >= Math.max(100, was * px * .05) && (hit.updates.at(-1)?.at ?? -1) < hit.hit) {
             hit.updates.push({ at: now, usd: (size - was) * px });
-            if (hit.updates.length >= 2 && !hit.absorbed) {
-              hit.absorbed = true;
-              this.absorbed([{ t: now, venue, side: i === 0 ? 'bid' : 'ask', px, refills: hit.updates.length, takerUsd: hit.takerUsd }]);
+            if (hit.updates.length >= 2) {
+              this.absorbed([{ t: hit.opened, venue, side: i === 0 ? 'bid' : 'ask', px, refills: hit.updates.length, takerUsd: hit.takerUsd }]);
             }
           }
         }
@@ -153,9 +152,9 @@ export class ReplenishmentStudy {
     const level = q.depth[side][0]?.[0];
     if (trade.px !== level) return;
     const key = levelKey(trade.side, trade.px);
-    const activity = s.activity.get(key) ?? { hit: at, exchange: trade.t, takerUsd: 0, absorbed: false, updates: [] };
+    const activity = s.activity.get(key) ?? { hit: at, exchange: trade.t, takerUsd: 0, opened: at, updates: [] };
     const updates = activity.updates.filter(u => at - u.at <= FEATURE_MS);
-    if (at - activity.hit > FEATURE_MS) { activity.takerUsd = 0; activity.absorbed = false; }
+    if (at - activity.hit > FEATURE_MS) { activity.takerUsd = 0; activity.opened = at; }
     activity.takerUsd += trade.usd;
     activity.hit = at;
     activity.exchange = trade.t;

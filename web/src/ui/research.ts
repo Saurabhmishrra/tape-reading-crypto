@@ -60,6 +60,15 @@ function download(content: string, name: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
+export function retentionCopy(recording: boolean, retainedMs: number) {
+  const minutes = Math.floor(retainedMs / 60_000);
+  const unit = minutes === 1 ? 'minute' : 'minutes';
+  if (recording) return minutes < 1 ? 'Recording. Less than a minute kept so far.'
+    : `Recording keeps the last ${minutes} ${unit} on this device.`;
+  return retainedMs > 0 ? `Recording is stopped. This device holds the last ${minutes < 1 ? 'less than a minute' : minutes + ' ' + unit}.`
+    : 'Nothing is recorded until you press Record.';
+}
+
 export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, studyPanel: HTMLElement, demo: boolean,
     setRecording: (on: boolean) => void) {
   flowPanel.innerHTML = `
@@ -157,10 +166,7 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
 
   function drawRecording() {
     const h = latest?.capture;
-    const minutes = Math.floor((h?.retainedMs ?? 0) / 60_000);
-    const text = h?.recording ? `Recording keeps the last ${minutes} minutes on this device.`
-      : h && h.retainedMs > 0 ? `Recording is stopped. This device holds the last ${minutes} minutes.`
-      : 'Nothing is recorded until you press Record.';
+    const text = retentionCopy(h?.recording ?? false, h?.retainedMs ?? 0);
     for (const el of retention) el.textContent = text;
     for (const button of recordButtons) {
       button.textContent = h?.recording ? 'Stop' : 'Record';

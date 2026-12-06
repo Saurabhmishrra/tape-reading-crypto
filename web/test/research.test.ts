@@ -10,6 +10,7 @@ import * as studyModule from '../src/research/study';
 import { evaluateReplenishment, ReplenishmentStudy, type StudySample } from '../src/research/study';
 import type { Absorb } from '../src/research/types';
 import type { Trade } from '../src/types';
+import { retentionCopy } from '../src/ui/research';
 
 // The worker module reads `self` on import; Market is exported so it can be driven without sockets.
 vi.stubGlobal('self', globalThis);
@@ -89,7 +90,7 @@ describe('replenishment research', () => {
     expect(sold!.end).toBe(now + 30_001);
   });
 
-  it('emits one absorb once two refills follow taker hits at the best bid', () => {
+  it('emits a running absorb count from the second refill of a cohort', () => {
     const absorbs: Absorb[] = [];
     const study = new ReplenishmentStudy(() => {}, items => absorbs.push(...items));
     const quote = (dt: number, top: number) => study.book(trade.venue, now + dt, now + dt, [[[100, top], [99, 20]], [[101, 20]]]);
@@ -98,9 +99,19 @@ describe('replenishment research', () => {
     hit(6000); quote(6010, 13);
     expect(absorbs).toHaveLength(0);
     hit(6020); quote(6030, 17);
-    expect(absorbs).toEqual([{ t: now + 6030, venue: trade.venue, side: 'bid', px: 100, refills: 2, takerUsd: 200 }]);
+    expect(absorbs).toEqual([{ t: now + 6000, venue: trade.venue, side: 'bid', px: 100, refills: 2, takerUsd: 200 }]);
     hit(6040); quote(6050, 21);
-    expect(absorbs).toHaveLength(1);
+    expect(absorbs).toHaveLength(2);
+    expect(absorbs.map(a => a.refills)).toEqual([2, 3]);
+    expect(new Set(absorbs.map(a => a.t))).toEqual(new Set([now + 6000]));
+    expect(absorbs[1]!.takerUsd).toBeGreaterThanOrEqual(absorbs[0]!.takerUsd);
+  });
+
+  it('chooses retention copy for the four recording states', () => {
+    expect(retentionCopy(false, 0)).toBe('Nothing is recorded until you press Record.');
+    expect(retentionCopy(true, 59_999)).toBe('Recording. Less than a minute kept so far.');
+    expect(retentionCopy(true, 60_000)).toBe('Recording keeps the last 1 minute on this device.');
+    expect(retentionCopy(true, 37 * 60_000 + 5)).toBe('Recording keeps the last 37 minutes on this device.');
   });
 
   it('requires separated chronological evidence and adjusts the full set of hypotheses', () => {

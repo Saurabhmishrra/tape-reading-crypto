@@ -5,6 +5,12 @@ import type { FlowRow } from '../research/flow';
 import type { Absorb, CaptureHealth, DerivativeContext } from '../research/types';
 import type { Wall } from '../walls/wallRegistry';
 
+/**
+ * A running count, not a one-off: the first item comes at the 2nd refill, then another follows every later refill
+ * of the same cohort with the updated `refills` and cumulative `takerUsd`. `t` is the time of the taker hit that
+ * opened the cohort and never changes, so (venue, side, px, t) identifies a cohort and a consumer replaces the
+ * earlier item.
+ */
 export type { Absorb };
 export type WorkerIn = { kind: 'start' | 'setCoin'; coin: Coin } | { kind: 'levels'; levels: Level[] }
   | { kind: 'record'; on: boolean } | { kind: 'visibility'; hidden: boolean };
