@@ -52,6 +52,15 @@ describe('labSummary', () => {
   });
 });
 
+describe('labSummary early leads and the main count', () => {
+  it('does not count a type twice when the reference row already speaks', () => {
+    const ref = card([row('stop_cluster'), row('round', { verdict: 'unclear' })], 'tape_reader');
+    const live = card([row('stop_cluster', { confirmed: false }), row('round', { confirmed: false })]);
+    expect(labSummary(live, ref, 'BTC')).toBe('Of 2 level types with enough data, 1 held less often than random '
+      + 'and none held more often. 1 more is an early lead, not yet confirmed.');
+  });
+});
+
 describe('footer', () => {
   it('carries the disclaimer and the credit line', () => {
     const el = mountFooter();

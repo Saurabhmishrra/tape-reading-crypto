@@ -25,7 +25,7 @@ export function labSummaryParts(live: Scorecard | null, ref: Scorecard | null, c
       if (row.verdict === 'worse') less++;
       else if (row.verdict === 'beats') more++;
     }
-    if (enough(l) && !l.confirmed && directional(l)) early++;
+    if (enough(l) && !l.confirmed && directional(l) && !(row && directional(row))) early++;
   }
   const lead = !early ? '' : early === 1 ? ' 1 more is an early lead, not yet confirmed.'
     : ` ${early} more are early leads, not yet confirmed.`;
