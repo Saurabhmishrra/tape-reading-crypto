@@ -58,7 +58,7 @@ export function renderNotes(panel: HTMLElement, ref: Scorecard | null, offline =
         <li>The difference in held rate (real minus placebo) gets a 95% interval from a 6-hour block bootstrap, which resamples whole 6-hour windows so neighbouring episodes are not counted as independent.</li>
         <li>The oldest 70% of six-hour blocks are the discovery set and the newest 30% are held out. A result is exploratory when the discovery interval excludes 0.</li>
         <li>A grade needs n ≥ 20 pairs. With fewer, the page says "not enough data" and shows no number.</li>
-        <li>An exploratory result is confirmed when the held-out blocks, resampled the same way, land on the same side of 0 with a one-sided 95% interval that excludes 0, after a Holm correction across the exploratory rows only. Until a live row is confirmed, the map uses the historical reference grade, which keeps its original rule.</li>
+        <li>An exploratory result is confirmed when at least 5 held-out blocks pass a one-sided t-test on their mean differences in the same direction, after a Holm correction across the exploratory rows only. Until a live row is confirmed, the map uses the historical reference grade, which keeps its original rule.</li>
       </ul>
     </section>`;
 }

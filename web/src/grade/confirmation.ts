@@ -26,6 +26,7 @@ export function holm(values: number[], alpha = .05): Set<number> {
 const DRAWS = 1000;
 const MIN_N = 20;
 const MIN_BLOCKS = 10;
+const MIN_HELDOUT = 5;
 export type BlockSum = [block: number, sum: number, count: number];
 
 /** Newest blocks held back: min(max(1, round(0.3 n)), n - 1), rounding half to even like Python. */
@@ -63,12 +64,66 @@ export function interval(blocks: [number, number][]): [number, number] {
 }
 
 /**
- * Ruling R16, shared with grader/stats.py `confirm` and contract/fixtures/confirmation_vectors.json.
+ * Rulings R16 and R18, shared with grader/stats.py `confirm` and contract/fixtures/confirmation_vectors.json.
  * `blocks` maps rowKey(row) to [block, sum of d, count] triples. A row is exploratory when n >= 20, it spans at
  * least 10 blocks, and the interval from its oldest 70% of blocks excludes 0. It is confirmed when its newest 30%
- * of blocks, block-bootstrapped, put at most the Holm threshold of draws on the wrong side of 0, with Holm applied
- * across the exploratory rows only. Sets `exploratory` and `confirmed` on every row.
+ * of blocks (at least 5) pass a one-sided one-sample t-test on the per-block mean differences, in the direction of
+ * the discovery interval, with Holm applied across the exploratory rows only. Sets `exploratory` and `confirmed` on every row.
  */
+/** Lanczos log-gamma (g = 7, n = 9). */
+export function lgamma(x: number): number {
+  const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
+    -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+  if (x < 0.5) return Math.log(Math.PI / Math.abs(Math.sin(Math.PI * x))) - lgamma(1 - x);
+  x -= 1;
+  let a = c[0]!;
+  const t = x + 7.5;
+  for (let i = 1; i < 9; i++) a += c[i]! / (x + i);
+  return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+}
+
+function betacf(a: number, b: number, x: number): number {
+  const tiny = 1e-300, qab = a + b, qap = a + 1, qam = a - 1;
+  let c = 1, d = 1 - qab * x / qap;
+  d = 1 / (Math.abs(d) > tiny ? d : tiny);
+  let h = d, delta = 1;
+  for (let m = 1; m < 300; m++) {
+    const m2 = 2 * m;
+    for (const aa of [m * (b - m) * x / ((qam + m2) * (a + m2)), -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))]) {
+      d = 1 + aa * d;
+      d = 1 / (Math.abs(d) > tiny ? d : tiny);
+      c = 1 + aa / c;
+      if (!(Math.abs(c) > tiny)) c = tiny;
+      delta = d * c;
+      h *= delta;
+    }
+    if (Math.abs(delta - 1) < 1e-14) break;
+  }
+  return h;
+}
+
+/** Regularized incomplete beta I_x(a, b). */
+function incBeta(a: number, b: number, x: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const front = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+  return x < (a + 1) / (a + b + 2) ? front * betacf(a, b, x) / a : 1 - front * betacf(b, a, 1 - x) / b;
+}
+
+/** P(T > t) for Student's t with df degrees of freedom. */
+export function tSf(t: number, df: number): number {
+  const tail = 0.5 * incBeta(df / 2, 0.5, df / (df + t * t));
+  return t > 0 ? tail : 1 - tail;
+}
+
+/** One-sided one-sample t-test p of the block means, alternative on the side of `direction`. */
+function tTestP(means: number[], direction: number): number {
+  const k = means.length, mean = means.reduce((a, b) => a + b, 0) / k;
+  const variance = means.reduce((a, m) => a + (m - mean) ** 2, 0) / (k - 1);
+  if (variance <= 1e-24) return mean * direction > 1e-12 ? 0 : 1;
+  return tSf(direction * mean / Math.sqrt(variance / k), k - 1);
+}
+
 export function confirm<T extends Pick<ScoreRow, 'coin' | 'type' | 'scope' | 'side' | 'bucket' | 'n'>>(
   rows: T[], blocks: Record<string, BlockSum[]>,
 ): (T & { exploratory: boolean; confirmed: boolean })[] {
@@ -83,8 +138,8 @@ export function confirm<T extends Pick<ScoreRow, 'coin' | 'type' | 'scope' | 'si
     if (!(lo > 0 || hi < 0)) return;
     row.exploratory = true;
     const direction = lo > 0 ? 1 : -1;
-    const wrong = draws(ordered.slice(cut).map(b => [b[1], b[2]])).filter(m => m * direction <= 0).length;
-    pending.push([index, wrong / DRAWS]);
+    const heldOut = ordered.slice(cut).map(b => b[1] / b[2]);
+    pending.push([index, k >= MIN_HELDOUT ? tTestP(heldOut, direction) : 1]);
   });
   for (const i of holm(pending.map(p => p[1]))) out[pending[i]![0]]!.confirmed = true;
   return out;

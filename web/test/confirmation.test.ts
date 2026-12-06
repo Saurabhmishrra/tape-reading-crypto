@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { confirm, rowKey } from '../src/grade/confirmation';
+import { confirm, rowKey, tSf } from '../src/grade/confirmation';
 import vectors from '../../contract/fixtures/confirmation_vectors.json';
+import tVectors from '../../contract/fixtures/t_sf_vectors.json';
 
 describe('confirmation rule (R16) shared vectors', () => {
   it('has at least the five required cases', () => {
@@ -8,13 +9,26 @@ describe('confirmation rule (R16) shared vectors', () => {
   });
   for (const c of vectors as any[]) {
     it(c.name, () => {
-      const rows = confirm(c.rows.map((r: any) => ({ ...r })), c.blocks);
-      expect(rows.length).toBe(c.expected.length);
-      rows.forEach((row: any, i: number) => {
-        for (const [key, value] of Object.entries(c.expected[i])) expect([key, row[key], rowKey(row)]).toEqual([key, value, rowKey(row)]);
+      const size = c.family_size ?? c.rows.length;
+      const rows: any[] = [];
+      for (let i = 0; i < c.rows.length; i += size) rows.push(...confirm(c.rows.slice(i, i + size).map((r: any) => ({ ...r })), c.blocks));
+      if (c.max_confirmed_total !== undefined) expect(rows.filter(r => r.confirmed).length).toBeLessThanOrEqual(c.max_confirmed_total);
+      expect(rows.length).toBe(c.rows.length);
+      c.expected.forEach((want: any, i: number) => {
+        for (const [key, value] of Object.entries(want)) expect([key, rows[i][key], rowKey(rows[i])]).toEqual([key, value, rowKey(rows[i])]);
       });
     });
   }
+  it('computes the Student t upper tail like the reference vectors', () => {
+    for (const v of tVectors) expect(tSf(v.t, v.df)).toBeCloseTo(v.p, 9);
+  });
+  it('never confirms with fewer than five held-out blocks', () => {
+    const row = { coin: 'BTC', type: 'round', scope: null, side: '*', bucket: 'all', n: 100 } as any;
+    const mk = (n: number, noise: number) => ({ [rowKey(row)]: Array.from({ length: n }, (_, i) => [i, 2 + (i % 2) * noise, 5] as [number, number, number]) });
+    expect(confirm([{ ...row }], mk(16, 0))[0]!.confirmed).toBe(true);
+    const out = confirm([{ ...row }], mk(13, .1))[0]!;
+    expect([out.exploratory, out.confirmed]).toEqual([true, false]);
+  });
   it('gives every row both flags', () => {
     const [row] = confirm([{ coin: 'BTC', type: 'round', scope: null, side: '*', bucket: 'all', n: 5 } as any], {});
     expect([row!.exploratory, row!.confirmed]).toEqual([false, false]);

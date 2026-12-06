@@ -5,11 +5,13 @@ Pair = (block, d_held, real_row). d_held = held(real) - mean held(its closed pla
 resampled; the verdict uses the older blocks as discovery and the newest 30% as holdout.
 """
 import random
+from math import exp, lgamma, log, sqrt
 from collections import defaultdict
 
 H6_MS = 6 * 3600 * 1000
 DAY_MS = 24 * 3600 * 1000
 MIN_N = 20
+MIN_HELDOUT_BLOCKS = 5
 FAR_TYPES = ("stop_cluster", "forced_flow")
 BUCKETED = ("wall", "liq_cluster", "stop_cluster", "forced_flow", "tp_cluster")
 
@@ -103,9 +105,53 @@ def row_key(row):
     return "|".join("-" if row[k] is None else str(row[k]) for k in ("coin", "type", "scope", "side", "bucket"))
 
 
-def _p_wrong_side(blocks, direction, n_boot, seed):
-    """One-sided bootstrap p: share of block-resampled means that are not on the discovery side of 0."""
-    return sum(m * direction <= 0 for m in _draws(blocks, n_boot, seed)) / n_boot
+def _betacf(a, b, x):
+    """Continued fraction for the incomplete beta function (modified Lentz)."""
+    tiny = 1e-300
+    qab, qap, qam = a + b, a + 1, a - 1
+    c, d = 1.0, 1 - qab * x / qap
+    d = 1 / (d if abs(d) > tiny else tiny)
+    h = d
+    for m in range(1, 300):
+        m2 = 2 * m
+        for aa in (m * (b - m) * x / ((qam + m2) * (a + m2)), -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))):
+            d = 1 + aa * d
+            d = 1 / (d if abs(d) > tiny else tiny)
+            c = 1 + aa / c
+            c = c if abs(c) > tiny else tiny
+            delta = d * c
+            h *= delta
+        if abs(delta - 1) < 1e-14:
+            break
+    return h
+
+
+def _inc_beta(a, b, x):
+    """Regularized incomplete beta I_x(a, b)."""
+    if x <= 0:
+        return 0.0
+    if x >= 1:
+        return 1.0
+    front = exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * log(x) + b * log(1 - x))
+    if x < (a + 1) / (a + b + 2):
+        return front * _betacf(a, b, x) / a
+    return 1 - front * _betacf(b, a, 1 - x) / b
+
+
+def t_sf(t, df):
+    """P(T > t) for Student's t with df degrees of freedom."""
+    tail = 0.5 * _inc_beta(df / 2, 0.5, df / (df + t * t))
+    return tail if t > 0 else 1 - tail
+
+
+def _p_t_test(means, direction):
+    """One-sided one-sample t-test p of block means, alternative on the side of `direction` (+1 or -1)."""
+    k = len(means)
+    mean = sum(means) / k
+    var = sum((m - mean) ** 2 for m in means) / (k - 1)
+    if var <= 1e-24:
+        return 0.0 if mean * direction > 1e-12 else 1.0
+    return t_sf(direction * mean / sqrt(var / k), k - 1)
 
 
 def _holm(probabilities, alpha=0.05):
@@ -116,12 +162,12 @@ def _holm(probabilities, alpha=0.05):
 
 
 def confirm(rows, blocks, n_boot=1000, seed=1, min_blocks=10, alpha=0.05):
-    """Ruling R16, shared with web/src/grade/confirmation.ts and contract/fixtures/confirmation_vectors.json.
+    """Rulings R16 and R18, shared with web/src/grade/confirmation.ts and contract/fixtures/confirmation_vectors.json.
 
     `blocks` maps row_key(row) to [[block, sum_d, count], ...]. A row is exploratory when n >= 20, it has at least
     `min_blocks` blocks, and the bootstrap interval of its oldest 70% of blocks excludes 0. It is confirmed when its
-    newest 30% of blocks, block-bootstrapped, have a one-sided p (share of draws on the wrong side of 0) that passes
-    Holm at `alpha` across the exploratory rows only. Sets `exploratory` and `confirmed` on every row."""
+    newest 30% of blocks (at least 5 of them) pass a one-sided one-sample t-test on the per-block mean differences, in
+    the direction of the discovery interval, with Holm at `alpha` across the exploratory rows only. Sets `exploratory` and `confirmed` on every row."""
     pending = {}
     for index, row in enumerate(rows):
         row["exploratory"] = row["confirmed"] = False
@@ -133,8 +179,10 @@ def confirm(rows, blocks, n_boot=1000, seed=1, min_blocks=10, alpha=0.05):
         lo, hi = _boot(discovery, n_boot, seed)
         if lo > 0 or hi < 0:
             row["exploratory"] = True
-            pending[index] = _p_wrong_side([[b[1], b[2]] for b in ordered[len(ordered) - k:]],
-                                           1 if lo > 0 else -1, n_boot, seed)
+            if k >= MIN_HELDOUT_BLOCKS:
+                pending[index] = _p_t_test([b[1] / b[2] for b in ordered[len(ordered) - k:]], 1 if lo > 0 else -1)
+            else:
+                pending[index] = 1.0
     keys = list(pending)
     for position in _holm([pending[i] for i in keys], alpha):
         rows[keys[position]]["confirmed"] = True
