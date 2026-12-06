@@ -25,7 +25,7 @@ export function parse(raw: string, { coin, scale }: { coin: Coin; scale: number 
   if (m.arg?.instId !== instId) return [];
   if (m.arg.channel === 'trades') {
     return m.data.flatMap(d => d.side === 'buy' || d.side === 'sell'
-      ? trade(venue, coin, +d.ts, +d.px, +d.sz * scale, d.side) : []);
+      ? trade(venue, coin, +d.ts, +d.px, +d.sz * scale, d.side, d.tradeId) : []);
   }
   if (m.arg.channel === 'books' && (m.action === 'snapshot' || m.action === 'update')) {
     return m.data.map((d): BookMsg => ({ kind: m.action === 'snapshot' ? 'snapshot' : 'delta', venue, coin,
@@ -45,6 +45,6 @@ export async function fullBook(coin: Coin, scale: number): Promise<BookMsg> {
   const response = await jsonAt(`https://www.okx.com/api/v5/market/books-full?instId=${instrument(coin)}&sz=5000`);
   const data = response.data?.[0];
   if (!data) throw new Error('OKX full book unavailable');
-  return { kind: 'snapshot', venue, coin, t: +data.ts,
+  return { kind: 'snapshot', venue, coin, t: +data.ts, source: 'rest',
     bids: orders(data.bids, scale), asks: orders(data.asks, scale) };
 }

@@ -1,11 +1,13 @@
 import type { Coin, Candle, GridColumn, Level, Liq, Scorecard, Trade, VenueId } from '../types';
 import type { Order } from '../feeds/types';
 import type { VenueQuality } from '../quality/metrics';
+import type { FlowRow } from '../research/flow';
+import type { CaptureHealth, DerivativeContext } from '../research/types';
 import type { Wall } from '../walls/wallRegistry';
 
 export type WorkerIn = { kind: 'start' | 'setCoin'; coin: Coin } | { kind: 'levels'; levels: Level[] };
 export interface DepthQuote { venue: VenueId; bids: Order[]; asks: Order[]; t: number }
-export type FeedStatus = { id: VenueId; state: 'up' | 'gap' | 'down'; lagMs: number | null };
+export type FeedStatus = { id: VenueId; state: 'up' | 'gap' | 'down'; lagMs: number | null; receivedMs: number | null; exchangeMs: number | null };
 
 export type WorkerOut = { coin: Coin } & (
   | { kind: 'column'; col: GridColumn }
@@ -16,6 +18,7 @@ export type WorkerOut = { coin: Coin } & (
   | { kind: 'liqs'; items: Liq[] }
   | { kind: 'status'; venues: FeedStatus[] }
   | { kind: 'depth'; quotes: DepthQuote[] }
+  | { kind: 'flow'; rows: FlowRow[]; basisVenue: VenueId | null; context: DerivativeContext[]; capture: CaptureHealth; venues: FeedStatus[] }
   | { kind: 'quality'; rows: VenueQuality[] }
   | { kind: 'walls'; walls: Wall[] }
   | { kind: 'device'; scorecard: Scorecard | null }

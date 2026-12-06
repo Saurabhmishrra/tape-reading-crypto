@@ -278,3 +278,34 @@ button { font: inherit; color: inherit; }
   .compact-row button { padding: 0; background: none; border: 0; text-align: left; cursor: pointer; font: inherit; }
   .compact-row .compact-effect { text-align: right; color: var(--text); }
 }
+
+.research-content { padding: 12px 16px 16px; display: grid; gap: 8px; min-width: 0; }
+.research-content h3 { margin: 0; font-size: 14px; font-weight: 700; }
+.research-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.research-controls label, .research-slider { color: var(--muted); font-size: 12px; }
+.research-controls select, .research-controls button {
+  color: var(--text); background: var(--toolbar); border: 1px solid var(--rule);
+  border-radius: 4px; font: inherit; min-height: 29px; padding: 3px 8px;
+}
+.research-controls button { cursor: pointer; }
+.research-controls button:disabled { color: var(--muted); cursor: default; opacity: .65; }
+.research-caption { color: var(--muted); font-size: 12px; margin: 0; }
+.research-columns, .research-replay-output { display: grid; gap: 12px; min-width: 0; align-items: start; }
+.research-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.research-columns section { display: grid; gap: 6px; min-width: 0; }
+.research-replay-output { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.research-replay-output > p { grid-column: 1 / -1; }
+.research-table-wrap { overflow: auto; min-width: 0; max-height: 240px; border: 1px solid var(--rule); }
+.research-table { width: 100%; border-collapse: collapse; white-space: nowrap; font-size: 12px; }
+.research-table th, .research-table td { padding: 5px 9px; text-align: right; border-bottom: 1px solid var(--rule); }
+.research-table th { color: var(--muted); background: var(--toolbar); position: sticky; top: 0; }
+.research-table td { font-family: var(--font-num); font-size: 11px; }
+.research-table td:first-child, .research-table th:first-child { text-align: left; }
+.research-slider { display: flex; align-items: center; flex: 1 1 320px; gap: 9px; white-space: nowrap; }
+.research-slider input { flex: 1; min-width: 50px; accent-color: var(--holds); }
+.research-slider output { font-family: var(--font-num); min-width: 78px; }
+@media (max-width: 740px) {
+  .research-content { padding: 10px; }
+  .research-columns, .research-replay-output { grid-template-columns: minmax(0, 1fr); }
+  .drawer-tabs { overflow-x: auto; min-width: 0; }
+}

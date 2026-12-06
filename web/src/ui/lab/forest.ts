@@ -121,7 +121,9 @@ export function verdictWords(r: ForestRow): string {
   const w = r.verdict === 'beats' ? 'beats random'
     : r.verdict === 'worse' ? 'worse than random'
       : r.verdict === 'too_few' ? 'not enough data' : 'unclear';
-  return r.confirmed ? `${w} · confirmed` : w;
+  if (r.verdict !== 'beats' && r.verdict !== 'worse') return w;
+  if (r.source === 'ref') return `${w} · historical`;
+  return r.confirmed ? `${w} · confirmed` : `${w} · exploratory`;
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;

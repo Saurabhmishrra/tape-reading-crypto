@@ -23,7 +23,7 @@ export function parse(raw: string, ctx: { coin: Coin; venue: BinanceVenue }): Fe
   const { coin, venue } = ctx;
   if ((m.s ?? m.o?.s) !== `${coin}USDT`) return [];
   if (m.e === 'aggTrade' && typeof m.m === 'boolean') {
-    return trade(venue, coin, +m.T, +m.p, +m.q, m.m ? 'sell' : 'buy');
+    return trade(venue, coin, +m.T, +m.p, +m.q, m.m ? 'sell' : 'buy', m.a);
   }
   if (m.e === 'forceOrder' && (m.o.S === 'SELL' || m.o.S === 'BUY')) {
     const o = m.o;
@@ -42,6 +42,7 @@ export async function fetchSnapshot(coin: Coin, venue: BinanceVenue): Promise<Bo
     : `https://data-api.binance.vision/api/v3/depth?symbol=${coin}USDT&limit=5000`;
   const data = await jsonAt(url);
   if (!Number.isSafeInteger(data.lastUpdateId)) throw new Error('missing Binance book sequence');
-  return { kind: 'snapshot', coin, venue, t: Date.now(), seq: data.lastUpdateId,
+  return { kind: 'snapshot', coin, venue, t: Number(data.T ?? data.E) || Date.now(), source: 'rest',
+    ...(!Number(data.T ?? data.E) && { timestamp: 'receipt' as const }), seq: data.lastUpdateId,
     bids: orders(data.bids), asks: orders(data.asks) };
 }

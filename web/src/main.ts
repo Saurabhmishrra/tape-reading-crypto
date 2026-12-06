@@ -17,6 +17,7 @@ import { mountChartControls } from './ui/map/controls';
 import { mountLab } from './ui/lab/lab';
 import { MapRenderer } from './ui/map/renderer';
 import { mountMarket } from './ui/market';
+import { mountResearch } from './ui/research';
 import { renderNotes } from './ui/notes';
 import { mountTopbar } from './ui/topbar';
 import { mountVenues } from './ui/venues';
@@ -33,6 +34,8 @@ const drawer = mountDrawer();
 const market = mountMarket();
 const lab = mountLab(drawer.panel('lab'), setCoin);
 const venues = mountVenues(drawer.panel('venues'));
+const research = mountResearch(drawer.panel('flow'), drawer.panel('replay'), drawer.panel('study'), demoMode);
+drawer.el.addEventListener('research:change', event => research.show((event as CustomEvent<string>).detail));
 const stage = document.createElement('main');
 stage.className = 'stage';
 stage.innerHTML = `
@@ -117,6 +120,7 @@ function setCoin(next: Coin) {
   map.reset();
   market.reset();
   venues.reset();
+  research.setCoin(coin);
   chart.setQuote(coin, null, demoMode ? 'Demo' : 'Connecting');
   top.setBookCount(0, demoMode);
   VENUES.forEach(v => top.setLamp(v.id, 'off'));
@@ -213,6 +217,7 @@ function wireWorker() {
         top.setBookCount(ready);
         for (const item of data.venues) top.setLamp(item.id, item.state === 'up' ? 'ok' : item.state === 'gap' ? 'warn' : 'off');
         break;
+      case 'flow': research.update(data); break;
       case 'quality': venues.setRows(data.rows); break;
       case 'walls': walls = data.walls; gradeLevels(); break;
       case 'device': device = data.scorecard; lab.setDevice(device); gradeLevels(); break;

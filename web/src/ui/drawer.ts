@@ -2,6 +2,9 @@ import { DRAWER_DEFAULT_FRAC } from '../config';
 
 const TABS = [
   { id: 'lab', label: 'Lab' },
+  { id: 'flow', label: 'Flow' },
+  { id: 'replay', label: 'Replay' },
+  { id: 'study', label: 'Study' },
   { id: 'venues', label: 'Venues' },
   { id: 'notes', label: 'Notes' },
 ] as const;
@@ -41,6 +44,7 @@ export function mountDrawer() {
       button.tabIndex = id === active ? 0 : -1;
       panels.get(id)!.hidden = active !== id;
     }
+    el.dispatchEvent(new CustomEvent('research:change', { detail: open ? active : '' }));
   }
 
   function select(id: DrawerTab) {

@@ -15,12 +15,12 @@ export function parse(raw: string, { coin }: { coin: Coin }): FeedEvent[] {
   if (topic.startsWith('orderbook.') && (m?.type === 'snapshot' || m?.type === 'delta') && m.data) {
     const d = m.data;
     return [{ kind: m.type === 'snapshot' || d.u === 1 ? 'snapshot' : 'delta', venue, coin,
-      t: +m.ts, seq: +d.u, bids: orders(d.b), asks: orders(d.a) }];
+      t: Number(m.cts ?? m.ts), seq: +d.u, bids: orders(d.b), asks: orders(d.a) }];
   }
   if (!Array.isArray(m?.data)) return [];
   if (topic.startsWith('publicTrade.')) {
     return m.data.flatMap(d => d.S === 'Buy' || d.S === 'Sell'
-      ? trade(venue, coin, +d.T, +d.p, +d.v, d.S === 'Buy' ? 'buy' : 'sell') : []);
+      ? trade(venue, coin, +d.T, +d.p, +d.v, d.S === 'Buy' ? 'buy' : 'sell', d.i) : []);
   }
   if (topic.startsWith('allLiquidation.')) {
     return m.data.flatMap(d => d.S === 'Buy' || d.S === 'Sell'

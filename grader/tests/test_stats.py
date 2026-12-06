@@ -84,6 +84,17 @@ class StatsTests(unittest.TestCase):
         row = scorecard(rows_for(n_pairs=10, blocks=10), NOW)["rows"][0]
         self.assertEqual((row["verdict"], row["confirmed"]), ("beats", False))
 
+    def test_confirmation_needs_purged_held_out_blocks_and_corrects_for_all_rows(self):
+        short = scorecard(rows_for(n_pairs=72, blocks=12), NOW)["rows"]
+        self.assertTrue(all(r["verdict"] == "beats" and not r["confirmed"] for r in short))
+        strong = rows_for(n_pairs=44, blocks=44)
+        self.assertTrue(all(r["confirmed"] for r in scorecard(strong, NOW)["rows"]))
+        # Late-in-block episodes with two-hour windows cannot provide independent confirmation.
+        overlap = [dict(r, open_ms=r["open_ms"] + H6 - 60_000,
+                        close_ms=r["close_ms"] + H6) for r in strong]
+        self.assertTrue(all(r["verdict"] == "beats" and not r["confirmed"]
+                            for r in scorecard(overlap, NOW)["rows"]))
+
     def test_scorecard_has_pooled_rows_and_validates(self):
         sc = scorecard(mixed_rows(), NOW)
         self.assertTrue(any(r["side"] == "*" and r["bucket"] == "*" for r in sc["rows"]))

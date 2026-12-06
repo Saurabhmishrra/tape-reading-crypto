@@ -1,7 +1,7 @@
 import type { Coin, LevelType, ScoreRow, Scope, Scorecard } from '../types';
 
 export interface Grade {
-  state: 'holds' | 'breaks' | 'random' | 'collecting';
+  state: 'holds' | 'breaks' | 'random' | 'exploratory' | 'collecting';
   d: number | null;
   n: number;
   source: 'live' | 'ref' | 'device';
@@ -15,6 +15,7 @@ function find(card: Scorecard | null | undefined, l: { coin: Coin; type: LevelTy
 const enough = (r: ScoreRow | null): r is ScoreRow => !!r && r.n >= MIN_N && r.verdict !== 'too_few';
 
 function toState(r: ScoreRow): Grade['state'] {
+  if (!r.confirmed && (r.verdict === 'beats' || r.verdict === 'worse')) return 'exploratory';
   if (r.verdict === 'beats') return 'holds';
   if (r.verdict === 'worse') return 'breaks';
   return 'random';

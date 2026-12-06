@@ -6,7 +6,7 @@ import * as coinbase from '../feeds/coinbase';
 import * as hyperliquid from '../feeds/hyperliquid';
 import * as okx from '../feeds/okx';
 import { ReconnectingSocket } from '../feeds/socket';
-import { decode, type BookMsg, type FeedEvent } from '../feeds/types';
+import { decode, type BookMsg, type FeedEvent, type Order } from '../feeds/types';
 import { VenueBook } from '../book/venueBook';
 import { aggregate } from '../book/grid';
 import { CandleBuilder, fetchKlines } from '../engine/candles';
@@ -16,12 +16,18 @@ import { WallRegistry } from '../walls/wallRegistry';
 import { PrintEpisodes } from '../grade/printEpisodes';
 import { DeviceStorage } from '../grade/storage';
 import { scorecardFromRows } from '../grade/stats';
+import { BOOK_MAX_AGE, SUPPLEMENT_MAX_AGE, bookClock, bookIsLive, recent, TradeGate, type BookClock } from '../research/freshness';
+import { VenueFlowTracker } from '../research/flow';
+import { derivativeSnapshots, hyperliquidContext } from '../research/derivatives';
+import { MarketRecorder } from '../research/storage';
+import { ReplenishmentStudy } from '../research/study';
+import type { CaptureEvent, DerivativeContext } from '../research/types';
 import type { FeedStatus, WorkerIn, WorkerOut } from './protocol';
 
 const PRINT_FLOOR = { BTC: 100_000, ETH: 50_000 };
 const MAX_AGE = 23 * 60 * 60_000;
 const DAY = 24 * 60 * 60_000;
-const STALE_BOOK = 15_000;
+const DEPTH_LEVELS = 8;
 
 const worker = self as unknown as {
   onmessage: (event: MessageEvent<WorkerIn>) => void;
@@ -37,7 +43,15 @@ worker.onmessage = ({ data }: MessageEvent<WorkerIn>) => {
 
 class Market {
   private books = new Map(VENUES.map(v => [v.id, new VenueBook(v.id)]));
-  private received = new Map<VenueId, number>();
+  private clocks = new Map<VenueId, BookClock>();
+  private timedOut = new Set<VenueId>();
+  private tradeGate = new TradeGate();
+  private flow = new VenueFlowTracker();
+  private recorder: MarketRecorder;
+  private study: ReplenishmentStudy;
+  private contexts = new Map<VenueId, DerivativeContext>();
+  private supplement: BookMsg | null = null;
+  private lastContext = new Map<VenueId, number>();
   private gaps = new Set<VenueId>();
   private sockets: ReconnectingSocket[] = [];
   private timers: ReturnType<typeof setInterval>[] = [];
@@ -60,6 +74,8 @@ class Market {
   private okxExtra: BookMsg | null = null;
 
   constructor(readonly coin: Coin) {
+    this.recorder = new MarketRecorder(coin);
+    this.study = new ReplenishmentStudy(sample => this.recorder.sample(sample));
     this.wallRegistry = new WallRegistry(coin);
     this.episodes = new PrintEpisodes(coin);
     this.okxScale = okx.fallback[coin];
@@ -67,6 +83,7 @@ class Market {
 
   start() {
     const { coin } = this;
+    this.checkpoint(Date.now());
     this.openBinance('binance_perp');
     this.openBinance('binance_spot');
     this.openOther('bybit_perp', bybit.urls(), ws => bybit.subscribe(ws, coin),
@@ -74,7 +91,18 @@ class Market {
     this.openOther('okx_perp', okx.urls(), ws => okx.subscribe(ws, coin),
       raw => okx.parse(raw, { coin, scale: this.okxScale }), 20_000, () => 'ping');
     this.openOther('hyperliquid_perp', hyperliquid.urls(), ws => hyperliquid.subscribe(ws, coin),
-      raw => hyperliquid.parse(raw, { coin }), 30_000, () => '{"method":"ping"}');
+      raw => {
+        const m = decode(raw);
+        if (m?.channel === 'activeAssetCtx' && m.data?.coin === coin && m.data.ctx) {
+          const at = Date.now();
+          if (at - (this.lastContext.get('hyperliquid_perp') ?? 0) >= 15_000) {
+            const context = hyperliquidContext(m.data.ctx, at);
+            if (context) this.context(context);
+          }
+          return [];
+        }
+        return hyperliquid.parse(raw, { coin });
+      }, 30_000, () => '{"method":"ping"}');
     let useRest = false;
     this.openOther('coinbase_spot', coinbase.urls(), ws => coinbase.subscribe(ws, coin, !useRest), raw => {
       if (decode(raw)?.type === 'error') useRest = true;
@@ -98,11 +126,16 @@ class Market {
     }).catch(() => {});
     const fillOkx = () => {
       void okx.fullBook(coin, this.okxScale).then(snapshot => {
-        if (!this.closed) this.okxExtra = snapshot;
+        if (this.closed || !bookClock(snapshot, Date.now(), SUPPLEMENT_MAX_AGE)) return;
+        this.okxExtra = snapshot;
+        this.updateSupplement(Date.now());
       }).catch(() => {});
     };
     fillOkx();
     this.every(fillOkx, 60_000);
+    const readDerivatives = () => void derivativeSnapshots(coin, context => this.context(context));
+    readDerivatives();
+    this.every(readDerivatives, 60_000);
     void fetchKlines(coin, '1m', 1500).then(candles => {
       if (this.closed) return;
       this.history.seed(candles);
@@ -119,6 +152,7 @@ class Market {
       }).catch(() => { this.store = null; });
     }
     this.every(() => this.flush(), 200);
+    this.every(() => this.recorder.flush(), 1000);
     this.every(() => this.column(), 1000);
     this.every(() => this.quality(), 2000);
     this.every(() => this.walls(), 5000);
@@ -132,6 +166,7 @@ class Market {
     this.closed = true;
     this.timers.forEach(clearInterval);
     this.sockets.forEach(socket => socket.close());
+    void this.recorder.close();
     this.persist();
   }
 
@@ -146,8 +181,16 @@ class Market {
   private openBinance(venue: binance.BinanceVenue) {
     const coin = this.coin, endpoint = binance.urls(coin, venue);
     const context = { coin, venue };
+    let tradesUp = false;
     this.sockets.push(new ReconnectingSocket(endpoint.trades, {
       onMessage: raw => this.events(binance.parse(raw, context)), maxAgeMs: MAX_AGE,
+      onStatus: state => {
+        if (state === 'up') tradesUp = true;
+        if (state === 'down' && tradesUp) {
+          tradesUp = false;
+          this.tradeBoundary(venue, 'reconnect');
+        }
+      },
     }));
     const book = this.books.get(venue)!;
     let buffer: BookMsg[] = [], revision = 0, readyAt = 0, connected = false, fetching = false;
@@ -175,19 +218,23 @@ class Market {
       onOpen: () => { connected = true; sync(); },
       onStatus: state => {
         if (state === 'down') {
+          const wasConnected = connected;
           connected = false;
           fetching = false;
           revision++;
           readyAt = 0;
           buffer = [];
-          this.clear(venue);
+          if (wasConnected) this.clear(venue, 'reconnect');
         }
       },
       onMessage: raw => {
         for (const event of binance.parse(raw, context)) {
           if (event.kind !== 'delta') continue;
           if (book.needsSnapshot) {
-            if (buffer.length >= 1000) buffer = [];
+            if (buffer.length >= 1000) {
+              this.clear(venue, 'sequence');
+              buffer = [];
+            }
             buffer.push(event);
             if (Date.now() >= readyAt) sync();
           } else {
@@ -205,48 +252,145 @@ class Market {
 
   private openOther(venue: VenueId, url: string, onOpen: (ws: WebSocket) => void,
                     parse: (raw: string) => FeedEvent[], pingMs?: number, ping?: () => string) {
+    let connected = false;
     const socket = new ReconnectingSocket(url, {
       onOpen, pingMs, ping,
       onMessage: raw => {
         if (this.events(parse(raw))) socket.reconnect();
       },
-      onStatus: state => { if (state === 'down') this.clear(venue); },
+      onStatus: state => {
+        if (state === 'up') connected = true;
+        if (state === 'down' && connected) {
+          connected = false;
+          this.clear(venue, 'reconnect');
+          this.tradeBoundary(venue, 'reconnect');
+        }
+      },
     });
     if (venue === 'okx_perp') this.okxSocket = socket;
     this.sockets.push(socket);
   }
 
-  private clear(venue: VenueId) {
+  private checkpoint(at: number) {
+    this.recorder.checkpoint(at, () => [...this.books.values()].map(book => ({
+      state: book.snapshot(), clock: this.clocks.get(book.venue) ?? null,
+    })));
+  }
+
+  private clear(venue: VenueId, reason: Extract<CaptureEvent, { kind: 'boundary' }>['reason'] = 'reset') {
     if (this.closed) return;
-    if (this.received.has(venue)) this.gaps.add(venue);
+    if (this.clocks.delete(venue) || reason === 'sequence') this.gaps.add(venue);
+    this.recorder.record({ at: Date.now(), kind: 'boundary', venue, channel: 'book', reason });
     this.books.get(venue)!.clear();
     this.wallRegistry.clear(venue);
-    if (venue === 'okx_perp') this.okxExtra = null;
+    this.flow.clear(venue);
+    this.study.reset(venue);
+    if (venue === 'okx_perp') {
+      this.okxExtra = null;
+      this.updateSupplement(Date.now());
+    }
+  }
+
+  private tradeBoundary(venue: VenueId, reason: 'reconnect' | 'sequence', missing?: [number, number], at = Date.now()) {
+    if (this.closed) return;
+    this.recorder.record({ at, kind: 'boundary', venue, channel: 'trade', reason, missing });
+    this.study.reset(venue);
+  }
+
+  private context(context: DerivativeContext) {
+    if (this.closed || context.exchange !== null && !recent(context.exchange, context.at, 180_000)) return;
+    this.contexts.set(context.venue, context);
+    this.lastContext.set(context.venue, context.at);
+    this.recorder.record({ at: context.at, kind: 'derivative', context });
+  }
+
+  private updateSupplement(now: number) {
+    if (this.okxExtra && !bookClock(this.okxExtra, now, SUPPLEMENT_MAX_AGE)) this.okxExtra = null;
+    const next = this.okxExtra && this.live('okx_perp', now) ? this.okxExtra : null;
+    if (this.supplement === next) return;
+    this.supplement = next;
+    this.books.get('okx_perp')!.extend(next);
+    this.recorder.record({ at: now, kind: 'supplement', book: next });
+  }
+
+  private live(venue: VenueId, at: number) {
+    return this.books.get(venue)!.ready && bookIsLive(this.clocks.get(venue), at);
   }
 
   private events(items: FeedEvent[]) {
     if (this.closed) return false;
     let gap = false;
+    const at = Date.now();
+    this.checkpoint(at);
     for (const event of items) {
       if (event.coin !== this.coin) continue;
-      if (event.kind === 'trade') this.onTrade(event);
-      else if (event.kind === 'liquidation') {
+      const { venue } = event;
+      if (event.kind === 'trade') {
+        const gate = this.tradeGate.inspect(event, at);
+        if (gate.drop) {
+          this.recorder.record({ at, kind: 'rejected', venue, channel: 'trade', reason: gate.drop, exchange: event.t, id: event.id });
+          continue;
+        }
+        if (gate.jump) this.tradeBoundary(venue, 'sequence', gate.jump, at);
+        this.recorder.record({ at, kind: 'trade', trade: event });
+        this.flow.trade(event, at, this.live(venue, at));
+        if (this.live(venue, at)) this.study.trade(event, at);
+        this.onTrade(event);
+      } else if (event.kind === 'liquidation') {
+        if (!recent(event.t, at, 10_000)) {
+          this.recorder.record({ at, kind: 'rejected', venue, channel: 'liquidation', reason: 'late', exchange: event.t });
+          continue;
+        }
+        this.recorder.record({ at, kind: 'liquidation', liquidation: event });
         this.liqs.push(event);
         if (this.liqs.length > 1000) this.liqs.shift();
-      } else {
-        const book = this.books.get(event.venue)!;
-        const result = book.apply(event);
-        if (result === 'gap') {
-          this.clear(event.venue);
-          this.gaps.add(event.venue);
-          gap = true;
-        } else if (result === 'ok' && book.ready) {
-          this.gaps.delete(event.venue);
-          this.received.set(event.venue, Date.now());
-        }
-      }
+      } else if (this.onBook(event, at)) gap = true;
     }
     return gap;
+  }
+
+  private onBook(event: BookMsg, at: number) {
+    const { venue } = event, book = this.books.get(venue)!;
+    const clock = bookClock(event, at), previous = this.clocks.get(venue), wasLive = this.live(venue, at);
+    const lateSnapshot = event.kind === 'snapshot' && !venue.startsWith('binance_')
+      && clock?.exchange != null && previous?.exchange != null && clock.exchange < previous.exchange;
+    if (!clock || lateSnapshot) {
+      this.recorder.record({ at, kind: 'rejected', venue, channel: 'book', reason: 'late', exchange: event.t });
+      if (event.kind === 'delta' && !book.needsSnapshot) {
+        this.clear(venue);
+        return true;
+      }
+      if (event.kind === 'snapshot' && !wasLive) this.gaps.add(venue);
+      return false;
+    }
+    const depth = (): [Order[], Order[]] => [book.nativeLevels('bid').slice(0, DEPTH_LEVELS),
+      book.nativeLevels('ask').slice(0, DEPTH_LEVELS)];
+    const before = wasLive ? depth() : null;
+    const result = book.apply(event);
+    if (result === 'gap') {
+      this.clear(venue, 'sequence');
+      return true;
+    }
+    if (result !== 'ok') {
+      if (book.needsSnapshot) this.recorder.record({ at, kind: 'rejected', venue, channel: 'book', reason: 'unlinked', exchange: event.t });
+      return false;
+    }
+    this.recorder.record({ at, kind: 'book', book: event, clock });
+    if (!book.ready) {
+      this.clocks.delete(venue);
+      this.study.reset(venue);
+      this.flow.clear(venue);
+      return false;
+    }
+    this.clocks.set(venue, clock);
+    this.timedOut.delete(venue);
+    this.gaps.delete(venue);
+    if (venue === 'okx_perp') this.updateSupplement(at);
+    if (!wasLive || event.source === 'rest') this.study.reset(venue);
+    const next = depth(), mid = book.mid()!;
+    this.flow.book(venue, mid, at, event.source === 'rest' ? null : before, next);
+    if (!event.source && (event.bids.length || event.asks.length)) this.study.book(venue, at, clock.exchange, next);
+    return false;
   }
 
   private onTrade(event: Trade) {
@@ -285,21 +429,24 @@ class Market {
     if (next === 'skip') return;
     if (typeof next !== 'string') this.send({ kind: 'gap', coin, range: next.gap });
     const venues: FeedStatus[] = VENUES.map(({ id }) => {
-      const received = this.received.get(id);
-      const lagMs = received == null ? null : now - received;
-      if (lagMs !== null && lagMs > STALE_BOOK && this.books.get(id)!.ready) {
-        const book = this.books.get(id)!;
-        // An idle but connected Bybit/OKX book usually emits a heartbeat snapshot or delta.
-        if (lagMs > 30_000) book.extend(null);
+      const clock = this.clocks.get(id);
+      const receivedMs = clock === undefined ? null : Math.max(0, now - clock.received);
+      const exchangeMs = clock?.exchange == null ? null : Math.max(0, now - clock.exchange);
+      const up = this.live(id, now);
+      if (!up && clock && !this.timedOut.has(id)) {
+        this.timedOut.add(id);
+        this.recorder.record({ at: now, kind: 'boundary', venue: id, channel: 'book', reason: 'stale' });
         this.wallRegistry.clear(id);
+        this.study.reset(id);
+        this.flow.clear(id);
       }
-      return { id, lagMs, state: this.books.get(id)!.ready && lagMs !== null && lagMs <= STALE_BOOK ? 'up'
-        : this.gaps.has(id) || lagMs !== null && lagMs <= 60_000 ? 'gap' : 'down' };
+      return { id, lagMs: exchangeMs ?? receivedMs, exchangeMs, receivedMs, state: up ? 'up'
+        : this.gaps.has(id) || receivedMs !== null && receivedMs <= 60_000 ? 'gap' : 'down' };
     });
+    this.updateSupplement(now);
+    this.checkpoint(now);
     const active = venues.filter(v => v.state === 'up').map(v => this.books.get(v.id)!);
-    const okBook = active.find(b => b.venue === 'okx_perp');
-    if (okBook && this.okxExtra && now - this.okxExtra.t <= 90_000) okBook.extend(this.okxExtra);
-    const reference = this.latest && now - this.latest.t <= STALE_BOOK ? this.latest : null;
+    const reference = this.latest && recent(this.latest.t, now, BOOK_MAX_AGE) ? this.latest : null;
     const first = active.find(b => b.venue === 'binance_perp') ?? active[0];
     const px = reference?.px ?? first?.mid();
     if (px) {
@@ -310,6 +457,9 @@ class Market {
       }
     }
     this.send({ kind: 'status', coin, venues });
+    this.send({ kind: 'flow', coin, rows: this.flow.rows(now, first?.mid() ?? null), basisVenue: first?.venue ?? null,
+      context: [...this.contexts.values()].filter(c => recent(c.at, now, 180_000) && (c.exchange === null || recent(c.exchange, now, 180_000))),
+      capture: this.recorder.health, venues });
     this.send({ kind: 'depth', coin, quotes: active.map(b => ({
       venue: b.venue, t: b.t, bids: b.levels('bid').slice(0, 9), asks: b.levels('ask').slice(0, 9),
     })) });
@@ -317,10 +467,11 @@ class Market {
   }
 
   private quality() {
+    this.updateSupplement(Date.now());
     const totals = this.volumes.totals(Date.now());
     const volume = [...totals.values()].reduce((sum, usd) => sum + usd, 0);
     const rows = VENUES.map(({ id }) => {
-      const book = Date.now() - (this.received.get(id) ?? 0) <= STALE_BOOK ? this.books.get(id)! : new VenueBook(id);
+      const book = this.live(id, Date.now()) ? this.books.get(id)! : new VenueBook(id);
       return fromVolume(book, totals.get(book.venue) ?? 0, volume);
     });
     this.send({ kind: 'quality', coin: this.coin, rows });
@@ -328,8 +479,9 @@ class Market {
 
   private walls() {
     const now = Date.now();
+    this.updateSupplement(now);
     for (const book of this.books.values()) {
-      if (now - (this.received.get(book.venue) ?? 0) <= STALE_BOOK) this.wallRegistry.sample(book.venue, book, now);
+      if (this.live(book.venue, now)) this.wallRegistry.sample(book.venue, book, now);
     }
     for (const event of this.wallRegistry.events()) this.episodes.onWall(event);
     this.send({ kind: 'walls', coin: this.coin, walls: this.wallRegistry.walls() });

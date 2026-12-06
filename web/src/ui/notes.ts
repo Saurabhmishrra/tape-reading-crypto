@@ -56,9 +56,9 @@ export function renderNotes(panel: HTMLElement, ref: Scorecard | null, offline =
         <li>Each real level gets 3 placebo levels at ±20% of the same distance from price, tracked the same way.</li>
         <li>The outcome is read over the next 60 minutes: did the level hold, or was it broken?</li>
         <li>The difference in held rate (real minus placebo) gets a 95% interval from a 6-hour block bootstrap, which resamples whole 6-hour windows so neighbouring episodes are not counted as independent.</li>
-        <li>The newest 30% of the data is held out. A row is confirmed only if the older data and the held-out data agree.</li>
+        <li>The newest 30% of eligible six-hour blocks are held out. Live and on-device confirmation discards overlapping outcome windows and pairs that straddle block boundaries.</li>
         <li>A grade needs n ≥ 20 pairs. With fewer, the page says "not enough data" and shows no number.</li>
-        <li>Nothing is corrected for the number of things tested. This is a lead, not proof.</li>
+        <li>A directional discovery result stays exploratory until a held-out block sign test passes Holm correction across the scorecard. The historical reference uses its original grading rule.</li>
       </ul>
     </section>`;
 }

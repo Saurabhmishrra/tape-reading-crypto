@@ -8,7 +8,7 @@ export type LevelSide = 'support' | 'resistance';
 export type Verdict = 'beats' | 'worse' | 'not_confirmed' | 'unclear' | 'too_few';
 
 /** Taker side. */
-export interface Trade { venue: VenueId; coin: Coin; t: number; px: number; usd: number; side: 'buy' | 'sell' }
+export interface Trade { venue: VenueId; coin: Coin; t: number; px: number; usd: number; side: 'buy' | 'sell'; id?: string }
 /** `side` is the liquidated position. */
 export interface Liq { venue: VenueId; coin: Coin; t: number; px: number; usd: number; side: 'long' | 'short' }
 export interface Candle { t: number; o: number; h: number; l: number; c: number; v: number }

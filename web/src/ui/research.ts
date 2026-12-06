@@ -1,0 +1,354 @@
+import { VENUES } from '../config';
+import type { Coin, VenueId } from '../types';
+import { captureSessions, readCapture, readStudy } from '../research/storage';
+import { CaptureReplay } from '../research/replay';
+import { evaluateReplenishment, EXECUTION } from '../research/study';
+import { fmtDay } from '../util/format';
+import type { WorkerOut } from '../worker/protocol';
+
+type FlowMessage = Extract<WorkerOut, { kind: 'flow' }>;
+type Session = Awaited<ReturnType<typeof captureSessions>>[number];
+
+const usd = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 });
+const number = new Intl.NumberFormat('en', { maximumFractionDigits: 8 });
+const money = (val: number) => usd.format(val);
+const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hourCycle: 'h23',
+  hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const time = (t: number) => clock.format(t);
+const date = (t: number) => fmtDay(t) + ' ' + time(t) + ' IST';
+const bps = (x: number | null) => x === null ? '—' : x.toFixed(2);
+const age = (ms: number | null | undefined) => ms == null ? '—' : (ms / 1000).toFixed(1) + 's';
+
+function table(headers: string[], rows: Array<Array<string | number>>) {
+  const wrap = document.createElement('div');
+  wrap.className = 'research-table-wrap';
+  const el = document.createElement('table');
+  el.className = 'research-table';
+  const labels = el.createTHead().insertRow();
+  for (const header of headers) {
+    const th = document.createElement('th');
+    th.scope = 'col';
+    th.textContent = header;
+    labels.append(th);
+  }
+  const body = el.createTBody();
+  for (const row of rows) {
+    const tr = body.insertRow();
+    for (const value of row) tr.insertCell().textContent = String(value);
+  }
+  wrap.append(el);
+  return wrap;
+}
+
+function refreshTable(target: HTMLElement, markup: HTMLElement) {
+  const previous = target.querySelector<HTMLElement>('.research-table-wrap');
+  const left = previous?.scrollLeft ?? 0, top = previous?.scrollTop ?? 0;
+  target.replaceChildren(markup);
+  markup.scrollTo(left, top);
+}
+
+function wireVenue(select: HTMLSelectElement) {
+  for (const { id, label } of VENUES) select.add(new Option(label, id));
+}
+
+function download(content: string, name: string, type: string) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
+
+export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, studyPanel: HTMLElement, demo: boolean) {
+  flowPanel.innerHTML = `
+    <div class="research-content">
+      <div class="research-controls"><h3>Venue flow</h3><span class="research-caption" data-health></span></div>
+      <p class="research-caption">Trade and resting-size totals cover about 60s. CVD starts when the feed opens. Notionals use venue quote units. Resting-size changes use shared book coverage and can include fills.</p>
+      <div data-flow></div>
+      <div class="research-columns">
+        <section>
+          <div class="research-controls"><h3>Trade footprint</h3><label>Venue <select data-footprint-venue></select></label></div>
+          <p class="research-caption">Current minute by venue price. Up to 120 price levels. Counts refer to public feed prints.</p>
+          <div data-footprint></div>
+        </section>
+        <section>
+          <h3>Open interest and funding</h3>
+          <p class="research-caption">Public perpetual feeds. OI value uses the venue mark. Funding is a per-period rate.</p>
+          <div data-context></div>
+        </section>
+      </div>
+    </div>`;
+  replayPanel.innerHTML = `
+    <div class="research-content">
+      <div class="research-controls">
+        <label>Capture <select data-session></select></label>
+        <label>Venue <select data-replay-venue></select></label>
+        <label>Window <select data-window><option value="30000">30s</option><option value="60000">1 min</option><option value="120000">2 min</option></select></label>
+        <button type="button" data-refresh>Refresh captures</button>
+        <button type="button" data-load>Load window</button>
+      </div>
+      <label class="research-slider">Window end <input type="range" step="1" data-offset disabled><output data-end></output></label>
+      <div class="research-controls">
+        <button type="button" data-play disabled>Play</button>
+        <button type="button" data-step disabled>Next update</button>
+        <label class="research-slider">Replay time <input type="range" step="1" data-cursor disabled><output data-now></output></label>
+        <button type="button" data-export disabled>Export window</button>
+        <button type="button" data-export-book disabled>Export book</button>
+      </div>
+      <p class="research-caption" data-replay-note role="status"></p>
+      <div class="research-replay-output" data-replay></div>
+    </div>`;
+  studyPanel.innerHTML = `
+    <div class="research-content">
+      <div class="research-controls">
+        <h3>Replenishment experiment</h3>
+        <button type="button" data-evaluate>Evaluate captures</button>
+        <button type="button" data-study-export disabled>Export observations</button>
+      </div>
+      <p class="research-caption" data-study-note role="status"></p>
+      <div data-evidence></div>
+      <p class="research-caption">Tests the move against the aggressor after at least two observed refills at the same best price within 3s. Controls are earlier hits at the same venue and side with similar spread, distance, volatility, depth and print size. The baseline follows best-quote size imbalance.</p>
+      <p class="research-caption">Simulation walks visible depth on both sides for a ${number.format(EXECUTION.notional)} quote-unit order, with ${EXECUTION.latencyMs}ms entry delay, ${EXECUTION.feeBps} bps fee and ${EXECUTION.slippageBps} bp slippage per side. Quotes and outcomes must be observed live. Confirmation uses purged six-hour blocks and Holm correction across all nine tests.</p>
+    </div>`;
+
+  const flow = flowPanel.querySelector<HTMLElement>('[data-flow]')!;
+  const health = flowPanel.querySelector<HTMLElement>('[data-health]')!;
+  const footprint = flowPanel.querySelector<HTMLElement>('[data-footprint]')!;
+  const derivatives = flowPanel.querySelector<HTMLElement>('[data-context]')!;
+  const footprintVenue = flowPanel.querySelector<HTMLSelectElement>('[data-footprint-venue]')!;
+  wireVenue(footprintVenue);
+  let latest: FlowMessage | null = null;
+
+  const replayVenue = replayPanel.querySelector<HTMLSelectElement>('[data-replay-venue]')!;
+  const windows = replayPanel.querySelector<HTMLSelectElement>('[data-window]')!;
+  const sessionsEl = replayPanel.querySelector<HTMLSelectElement>('[data-session]')!;
+  const refresh = replayPanel.querySelector<HTMLButtonElement>('[data-refresh]')!;
+  const load = replayPanel.querySelector<HTMLButtonElement>('[data-load]')!;
+  const offset = replayPanel.querySelector<HTMLInputElement>('[data-offset]')!;
+  const endLabel = replayPanel.querySelector<HTMLOutputElement>('[data-end]')!;
+  const cursor = replayPanel.querySelector<HTMLInputElement>('[data-cursor]')!;
+  const nowLabel = replayPanel.querySelector<HTMLOutputElement>('[data-now]')!;
+  const play = replayPanel.querySelector<HTMLButtonElement>('[data-play]')!;
+  const step = replayPanel.querySelector<HTMLButtonElement>('[data-step]')!;
+  const exportEvents = replayPanel.querySelector<HTMLButtonElement>('[data-export]')!;
+  const exportBook = replayPanel.querySelector<HTMLButtonElement>('[data-export-book]')!;
+  const replayNote = replayPanel.querySelector<HTMLElement>('[data-replay-note]')!;
+  const replayOutput = replayPanel.querySelector<HTMLElement>('[data-replay]')!;
+  const evaluate = studyPanel.querySelector<HTMLButtonElement>('[data-evaluate]')!;
+  const exportStudy = studyPanel.querySelector<HTMLButtonElement>('[data-study-export]')!;
+  const studyNote = studyPanel.querySelector<HTMLElement>('[data-study-note]')!;
+  const evidence = studyPanel.querySelector<HTMLElement>('[data-evidence]')!;
+  wireVenue(replayVenue);
+
+  let coin: Coin = 'BTC', generation = 0, replayRequest = 0;
+  let sessions: Session[] = [];
+  let replay: CaptureReplay | null = null;
+  let samples: Awaited<ReturnType<typeof readStudy>> = [];
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const inactive = demo ? 'Local capture is disabled in demo mode.' : 'Waiting for the first local capture.';
+
+  function drawFlow() {
+    if (!latest) { health.textContent = inactive; return; }
+    const h = latest.capture;
+    health.textContent = `${h.state} · ${number.format(h.events)} saved · ${h.gaps} feed boundaries · ${h.late} late · ${h.duplicates} repeated`;
+    const names = new Map(VENUES.map(v => [v.id, v.label]));
+    const fmtDepth = (added: number, removed: number) => '+' + money(added) + ' / −' + money(removed);
+    refreshTable(flow, table(['Venue', 'Taker buy', 'Taker sell', 'Delta', 'Session CVD', 'Bid size + / −',
+      'Ask size + / −', latest.basisVenue ? 'Basis vs ' + names.get(latest.basisVenue) + ' (bps)' : 'Basis (bps)', 'Book', 'Exchange age', 'Receive age'], latest.rows.map(r => {
+      const v = latest?.venues.find(item => item.id === r.venue);
+      return [names.get(r.venue) ?? r.venue, money(r.buy), money(r.sell), money(r.buy - r.sell), money(r.cumulative),
+        fmtDepth(r.bidAdded, r.bidRemoved), fmtDepth(r.askAdded, r.askRemoved), v?.state === 'up' ? bps(r.basis) : '—',
+        v?.state === 'up' && v.exchangeMs === null ? 'Receive-timed' : v?.state ?? '—', age(v?.exchangeMs), age(v?.receivedMs)];
+    })));
+    const f = latest.rows.find(r => r.venue === footprintVenue.value);
+    if (f?.footprint.length) {
+      refreshTable(footprint, table(['Price', 'Vs venue mid (bps)', 'Taker sell', 'Taker buy', 'Delta', 'Prints'],
+        f.footprint.map(c => [number.format(c.price), bps(f.mid ? 10_000 * (c.price / f.mid - 1) : null),
+          money(c.sell), money(c.buy), money(c.buy - c.sell), c.prints])));
+    } else footprint.textContent = 'Waiting for trades with a live venue book.';
+    refreshTable(derivatives, table(['Venue', 'OI (base)', 'OI value', 'Funding', 'Period', 'Received'], VENUES.filter(v => v.id.endsWith('_perp')).map(v => {
+      const ctx = latest?.context.find(c => c.venue === v.id);
+      return ctx ? [v.label, money(ctx.oiBase), money(ctx.oiBase * ctx.mark), (ctx.funding * 100).toFixed(4) + '%',
+        ctx.intervalHours ? ctx.intervalHours + 'h' : '—', time(ctx.at)] : [v.label, '—', '—', '—', '—', '—'];
+    })));
+  }
+
+  function controls() {
+    const session = sessions.find(s => s.session === sessionsEl.value);
+    offset.disabled = load.disabled = !session || demo;
+    if (!session) { endLabel.textContent = ''; return; }
+    offset.min = String(session.start);
+    offset.max = String(session.end);
+    offset.value = String(session.end);
+    endLabel.textContent = date(Number(offset.value));
+  }
+
+  function stop() {
+    clearInterval(timer);
+    timer = undefined;
+    play.textContent = 'Play';
+  }
+
+  function clearReplay() {
+    stop();
+    replay = null;
+    replayOutput.replaceChildren();
+    nowLabel.textContent = '';
+    cursor.disabled = play.disabled = step.disabled = exportEvents.disabled = exportBook.disabled = true;
+  }
+
+  async function listCaptures() {
+    const request = generation;
+    refresh.disabled = true;
+    try {
+      const all = await captureSessions(coin);
+      if (request !== generation) return;
+      const selected = sessionsEl.value;
+      sessions = all;
+      sessionsEl.replaceChildren(...all.map(s => new Option(date(s.start) + ' – ' + time(s.end), s.session)));
+      if (all.some(s => s.session === selected)) sessionsEl.value = selected;
+      controls();
+      if (!replay) replayNote.textContent = all.length ? 'Choose a capture and load a window.' : inactive;
+    } catch {
+      if (request === generation) replayNote.textContent = 'Local capture storage is unavailable.';
+    } finally {
+      if (request === generation) refresh.disabled = demo;
+    }
+  }
+
+  async function loadWindow() {
+    const session = sessions.find(s => s.session === sessionsEl.value);
+    if (!session) return;
+    const request = ++replayRequest;
+    clearReplay();
+    replayNote.textContent = 'Loading recorded updates…';
+    const end = Number(offset.value), start = Math.max(session.start, end - Number(windows.value));
+    try {
+      const { events, limited } = await readCapture(session.session, start, end);
+      if (request !== replayRequest) return;
+      if (!events.length) {
+        replayNote.textContent = 'This window has no retained book checkpoint. Try a later window.';
+        return;
+      }
+      replay = new CaptureReplay(events);
+      cursor.max = String(events.at(-1)!.at);
+      cursor.min = String(Math.min(Math.max(start, events[0]!.at), Number(cursor.max)));
+      cursor.value = cursor.min;
+      replayNote.textContent = `${number.format(events.length)} recorded updates${limited ? ' · window limited to 16 MiB' : ''}. Local storage keeps up to 192 MiB or 48h of raw capture.`;
+      cursor.disabled = play.disabled = step.disabled = exportEvents.disabled = false;
+      drawReplay();
+    } catch {
+      if (request === replayRequest) replayNote.textContent = 'Could not load this capture window.';
+    }
+  }
+
+  function drawReplay() {
+    if (!replay) return;
+    const at = Number(cursor.value), venue = replayVenue.value as VenueId;
+    replay.seek(at);
+    nowLabel.textContent = time(at) + '.' + String(at % 1_000).padStart(3, '0') + ' IST';
+    const { live, book, prints, clock, continuity } = replay.view(venue, at);
+    const status = document.createElement('p');
+    status.className = 'research-caption';
+    const fresh = clock ? ` · exchange ${age(clock.exchange === null ? null : Math.max(0, at - clock.exchange))} · receive ${age(at - clock.received)}` : '';
+    status.textContent = (live ? 'Book available' : 'Book unavailable') + fresh + (continuity ? ' · last boundary ' + continuity : '');
+    const depth = (side: 'bid' | 'ask') => book.levels(side).slice(0, 20).map(([px, size]) => [number.format(px), number.format(size)]);
+    exportBook.disabled = !live;
+    replayOutput.replaceChildren(status, ...(live ? [
+      table(['Bid price', 'Size (base)'], depth('bid')), table(['Ask price', 'Size (base)'], depth('ask')),
+    ] : []), table(['Recent prints', 'Side', 'Price', 'Notional'], prints.slice().reverse()
+      .map(p => [time(p.t), p.side, number.format(p.px), money(p.usd)])));
+  }
+
+  async function assess() {
+    evaluate.disabled = true;
+    exportStudy.disabled = true;
+    const request = generation;
+    studyNote.textContent = 'Reading completed observations…';
+    try {
+      const observations = await readStudy(coin);
+      if (request !== generation) return;
+      samples = observations;
+      const result = evaluateReplenishment(samples);
+      studyNote.textContent = `${result.hits} completed hits · ${result.replenished} replenishing · ${result.discovery} discovery pairs · ${result.holdout} held-out pairs across ${result.holdoutBlocks} blocks`;
+      evidence.replaceChildren(table(['Horizon', 'Mid markout (bps)', 'Net markout (bps)', 'Matched control (bps)',
+        'Imbalance baseline (bps)', 'Status'], result.results.map(r => [r.seconds + 's', bps(r.mid), bps(r.net), bps(r.control), bps(r.baseline), r.status])));
+      exportStudy.disabled = !samples.length;
+    } catch {
+      if (request === generation) studyNote.textContent = 'Local observations are unavailable.';
+    } finally {
+      if (request === generation) evaluate.disabled = demo;
+    }
+  }
+
+  footprintVenue.addEventListener('change', drawFlow);
+  replayVenue.addEventListener('change', drawReplay);
+  sessionsEl.addEventListener('change', () => { controls(); ++replayRequest; clearReplay(); });
+  offset.addEventListener('input', () => { endLabel.textContent = date(Number(offset.value)); });
+  refresh.addEventListener('click', () => void listCaptures());
+  load.addEventListener('click', () => void loadWindow());
+  cursor.addEventListener('input', drawReplay);
+  step.addEventListener('click', () => {
+    if (!replay) return;
+    stop();
+    const at = Number(cursor.value);
+    const next = replay.events.find(event => event.at > at);
+    if (next) { cursor.value = String(next.at); drawReplay(); }
+  });
+  play.addEventListener('click', () => {
+    if (timer) { stop(); return; }
+    if (!replay) return;
+    if (cursor.value === cursor.max) cursor.value = cursor.min;
+    const origin = Number(cursor.value), started = performance.now();
+    play.textContent = 'Pause';
+    timer = setInterval(() => {
+      cursor.value = String(Math.floor(origin + performance.now() - started));
+      drawReplay();
+      if (cursor.value === cursor.max) stop();
+    }, 100);
+  });
+  exportEvents.addEventListener('click', () => {
+    if (replay) download(replay.events.map(event => JSON.stringify(event)).join('\n') + '\n', `capture-${coin}-${cursor.min}.jsonl`, 'application/x-ndjson');
+  });
+  exportBook.addEventListener('click', () => {
+    const at = Number(cursor.value), venue = replayVenue.value as VenueId;
+    const state = replay?.view(venue, at);
+    if (state?.live) download(JSON.stringify({ at, coin, venue, clock: state.clock, book: state.book.snapshot() }),
+      `book-${coin}-${venue}-${at}.json`, 'application/json');
+  });
+  evaluate.addEventListener('click', () => void assess());
+  exportStudy.addEventListener('click', () => {
+    if (samples.length) download(JSON.stringify({ coin, execution: EXECUTION, samples }), `replenishment-${coin}.json`, 'application/json');
+  });
+
+  return {
+    setCoin(next: Coin) {
+      coin = next;
+      generation++;
+      replayRequest++;
+      latest = null;
+      sessions = [];
+      samples = [];
+      sessionsEl.replaceChildren();
+      controls();
+      clearReplay();
+      for (const element of [flow, derivatives, footprint, evidence]) element.replaceChildren();
+      health.textContent = replayNote.textContent = studyNote.textContent = inactive;
+      exportStudy.disabled = true;
+      refresh.disabled = evaluate.disabled = demo;
+      if (!demo && replayPanel.getClientRects().length) void listCaptures();
+      if (!demo && studyPanel.getClientRects().length) void assess();
+    },
+    show(active: string) {
+      if (active !== 'replay') stop();
+      if (active === 'flow') drawFlow();
+      if (active === 'replay' && !demo) void listCaptures();
+      if (active === 'study' && !demo && !evidence.firstChild) void assess();
+    },
+    update(value: FlowMessage) {
+      latest = value;
+      if (flowPanel.getClientRects().length) drawFlow();
+    },
+  };
+}

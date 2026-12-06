@@ -45,6 +45,10 @@ describe('gradeFor', () => {
     expect(st('unclear')).toBe('random');
     expect(st('not_confirmed')).toBe('random');
   });
+  it('keeps a directional result exploratory until it is confirmed', () => {
+    const exploratory = card('grader', [row({ verdict: 'beats', confirmed: false, d_held: .1 })]);
+    expect(gradeFor(lv, exploratory, null).state).toBe('exploratory');
+  });
   it('matches scope exactly and only pooled rows', () => {
     const rows = [
       row({ scope: 'pnl', verdict: 'beats', d_held: 0.2 }),

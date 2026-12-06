@@ -11,6 +11,8 @@ export interface BookMsg {
   seq?: number;
   prevSeq?: number;
   firstSeq?: number;
+  timestamp?: 'receipt';
+  source?: 'rest';
 }
 export type FeedEvent = BookMsg | ({ kind: 'trade' } & Trade) | ({ kind: 'liquidation' } & Liq);
 
@@ -39,9 +41,12 @@ export function orders(value: unknown, scale = 1): Order[] {
 
 export const positive = (value: number) => Number.isFinite(value) && value > 0;
 
-export function trade(venue: VenueId, coin: Coin, t: number, px: number, size: number, side: Trade['side']): FeedEvent[] {
+export function trade(venue: VenueId, coin: Coin, t: number, px: number, size: number, side: Trade['side'], id?: unknown): FeedEvent[] {
   const usd = px * size;
-  return positive(t) && positive(px) && positive(usd) ? [{ kind: 'trade', venue, coin, t, px, usd, side }] : [];
+  if (!positive(t) || !positive(px) || !positive(usd)) return [];
+  const key = typeof id === 'string' && id.length || typeof id === 'number' && Number.isSafeInteger(id)
+    ? String(id) : undefined;
+  return [{ kind: 'trade', venue, coin, t, px, usd, side, ...(key === undefined ? {} : { id: key }) }];
 }
 
 export function liq(venue: VenueId, coin: Coin, t: number, px: number, size: number, side: Liq['side']): FeedEvent[] {

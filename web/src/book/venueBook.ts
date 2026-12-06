@@ -4,10 +4,22 @@ import { continuity } from './sync';
 
 export type BookSide = 'bid' | 'ask';
 
+export interface BookState {
+  venue: VenueId;
+  bids: Order[];
+  asks: Order[];
+  t: number;
+  lastSeq?: number;
+  linked: boolean;
+  needsSnapshot: boolean;
+  extension: BookMsg | null;
+}
+
 export class VenueBook {
   private bids = new Map<number, number>();
   private asks = new Map<number, number>();
   private cached: Partial<Record<BookSide, Order[]>> = {};
+  private primary: Partial<Record<BookSide, Order[]>> = {};
   private extension: BookMsg | null = null;
   private lastSeq: number | undefined;
   private linked = false;
@@ -43,6 +55,7 @@ export class VenueBook {
     this.lastSeq = m.seq;
     this.t = m.t || Date.now();
     this.cached = {};
+    this.primary = {};
     const bid = this.bestBid(), ask = this.bestAsk();
     if (bid && ask && bid >= ask) {
       this.clear();
@@ -52,6 +65,7 @@ export class VenueBook {
   }
 
   extend(msg: BookMsg | null) {
+    if (this.extension === msg) return;
     this.extension = msg;
     this.cached = {};
   }
@@ -60,6 +74,7 @@ export class VenueBook {
     this.bids.clear();
     this.asks.clear();
     this.cached = {};
+    this.primary = {};
     this.extension = null;
     this.lastSeq = undefined;
     this.needsSnapshot = true;
@@ -67,11 +82,33 @@ export class VenueBook {
     this.t = 0;
   }
 
-  levels(side: BookSide) {
+  snapshot(): BookState {
+    return { venue: this.venue, bids: [...this.bids], asks: [...this.asks], t: this.t,
+      lastSeq: this.lastSeq, linked: this.linked, needsSnapshot: this.needsSnapshot, extension: this.extension };
+  }
+
+  restore(state: BookState) {
+    this.clear();
+    this.assign(this.bids, state.bids);
+    this.assign(this.asks, state.asks);
+    this.t = state.t;
+    this.lastSeq = state.lastSeq;
+    this.linked = state.linked;
+    this.needsSnapshot = state.needsSnapshot;
+    this.extension = state.extension;
+  }
+
+  nativeLevels(side: BookSide) {
     if (!this.linked || this.needsSnapshot) return [];
-    if (this.cached[side]) return this.cached[side];
     const bid = side === 'bid';
-    const top = [...(bid ? this.bids : this.asks)].sort((a, b) => bid ? b[0] - a[0] : a[0] - b[0]);
+    return this.primary[side] ??= [...(bid ? this.bids : this.asks)].sort((a, b) => bid ? b[0] - a[0] : a[0] - b[0]);
+  }
+
+  levels(side: BookSide) {
+    const native = this.nativeLevels(side);
+    if (!this.extension || !native.length) return native;
+    if (this.cached[side]) return this.cached[side];
+    const bid = side === 'bid', top = native.slice();
     const edge = top.at(-1)?.[0];
     if (this.extension && edge != null) {
       const tail = bid ? this.extension.bids : this.extension.asks;

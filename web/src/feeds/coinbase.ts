@@ -15,10 +15,10 @@ export function parse(raw: string, { coin }: { coin: Coin }): FeedEvent[] {
   const m = decode(raw);
   if (!m || m.product_id !== `${coin}-USD`) return [];
   if (m.type === 'match' && (m.side === 'sell' || m.side === 'buy')) {
-    return trade(venue, coin, Date.parse(m.time), +m.price, +m.size, m.side === 'sell' ? 'buy' : 'sell');
+    return trade(venue, coin, Date.parse(m.time), +m.price, +m.size, m.side === 'sell' ? 'buy' : 'sell', m.trade_id);
   }
   if (m.type === 'snapshot') {
-    return [{ kind: 'snapshot', venue, coin, t: Date.now(), bids: orders(m.bids), asks: orders(m.asks) }];
+    return [{ kind: 'snapshot', venue, coin, t: Date.now(), timestamp: 'receipt', bids: orders(m.bids), asks: orders(m.asks) }];
   }
   if (m.type === 'l2update' && Array.isArray(m.changes)) {
     const side = (name: string) => orders(m.changes.filter((o: string[]) => o[0] === name).map((o: string[]) => o.slice(1)));
@@ -30,5 +30,5 @@ export function parse(raw: string, { coin }: { coin: Coin }): FeedEvent[] {
 export async function fetchSnapshot(coin: Coin): Promise<BookMsg> {
   const m = await jsonAt(`https://api.exchange.coinbase.com/products/${coin}-USD/book?level=2`);
   if (!Array.isArray(m.bids) || !Array.isArray(m.asks)) throw new Error('Coinbase book unavailable');
-  return { kind: 'snapshot', venue, coin, t: Date.now(), bids: orders(m.bids), asks: orders(m.asks) };
+  return { kind: 'snapshot', venue, coin, t: Date.now(), source: 'rest', timestamp: 'receipt', bids: orders(m.bids), asks: orders(m.asks) };
 }

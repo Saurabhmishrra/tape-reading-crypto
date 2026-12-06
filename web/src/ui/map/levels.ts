@@ -16,6 +16,8 @@ export function levelStyle(g: Grade): LevelStyle {
       return { dash: [], alpha: 1, width: 2, color: PALETTE.holds, tag: `holds ${fmtPts(g.d ?? 0)}${ref}` };
     case 'breaks':
       return { dash: [], alpha: 1, width: 2, color: PALETTE.breaks, tag: `breaks ${fmtPts(g.d ?? 0)}${ref}` };
+    case 'exploratory':
+      return { dash: [4, 4], alpha: .65, width: 1.25, color: PALETTE.muted, tag: `exploratory ${fmtPts(g.d ?? 0)}${ref}` };
     case 'random':
       return { dash: [7, 5], alpha: 0.4, width: 1, color: PALETTE.random, tag: `≈ random${ref}` };
     default:
