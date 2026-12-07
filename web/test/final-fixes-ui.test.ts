@@ -158,3 +158,22 @@ describe('B8: the nearest list skips redraws while hidden or off the phone layou
     expect(list.firstElementChild).not.toBe(second);
   });
 });
+
+describe('R39: the demo ladder is fresh', () => {
+  it('a ladder built from a synthetic column (fixed 6 Dec date) renders rows, not "Waiting for the book"', async () => {
+    const { demoLadder } = await import('../src/dev/demoLadder');
+    const { mountBookLadder } = await import('../src/ui/rail/bookLadder');
+    const bins = 20, bid = new Array(bins).fill(0), ask = new Array(bins).fill(0);
+    for (let i = 0; i < bins; i++) (i < 10 ? bid : ask)[i] = 50_000;
+    const col = { t: Date.UTC(2026, 11, 6), p0: 99_900, bin: 10, bids: bid, asks: ask } as never;
+    const store = createStore('BTC');
+    const root = document.createElement('section');
+    mountBookLadder(root, store);
+    const ladder = demoLadder(col, 100_000, 'BTC', 'all');
+    expect(Math.abs(Date.now() - ladder.t)).toBeLessThan(1000);
+    store.set({ lastPx: 100_000, ladder });
+    await new Promise(r => setTimeout(r, 500));
+    expect(root.querySelectorAll('.lrow').length).toBeGreaterThan(0);
+    expect(root.querySelector('.rail-wait')).toBeNull();
+  });
+});

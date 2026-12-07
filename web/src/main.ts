@@ -23,6 +23,7 @@ import { mountBookLadder } from './ui/rail/bookLadder';
 import { TapeList } from './ui/rail/tapeList';
 import { mountResearch } from './ui/research';
 import { mountNearest } from './ui/nearest';
+import { demoLadder } from './dev/demoLadder';
 import { renderNotes } from './ui/notes';
 import { mountPhone } from './ui/phone';
 import { mountTapeStrip } from './ui/strip/tapeStrip';
@@ -160,19 +161,6 @@ function setCoin(next: Coin) {
 }
 
 /** The demo's book as a ladder snapshot: the synthetic column's cells (USD) binned onto the $10 / $0.5 ladder grid. */
-function demoLadder(col: GridColumn, px: number, coin: Coin, venue: VenueId | 'all'): Extract<WorkerOut, { kind: 'ladder' }> {
-  const bin = binFor(coin), p0 = Math.floor(px / bin) * bin - 40 * bin;
-  const bids = new Array<number>(81).fill(0), asks = new Array<number>(81).fill(0);
-  for (const [cells, out] of [[col.bids, bids], [col.asks, asks]] as const) {
-    for (let i = 0; i < cells.length; i++) {
-      const k = Math.floor((col.p0 + i * col.bin - p0) / bin);
-      if (cells[i]! > 0 && k >= 0 && k < 81) out[k]! += cells[i]!;
-    }
-  }
-  return { kind: 'ladder', coin, venue, t: col.t, p0, bin, bids, asks,
-    tradedBuy: new Array<number>(81).fill(0), tradedSell: new Array<number>(81).fill(0) };
-}
-
 async function startDemo(active: Coin, request: number) {
   clearInterval(demoTimer);
   const { synthetic, SYNTH_LIVE_START, demoLiveScorecard } = await import('./dev/synthetic');
