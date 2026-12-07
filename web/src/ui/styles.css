@@ -321,7 +321,6 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   .grader { order: 6; }
   .sound { order: 7; margin-left: auto; }
   .sound-vol { display: none; }
-  .nearest { display: block; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
   .map { height: max(300px, 52vh); border-right: 0; }
   /* The toolbar sits under the HUD and status line, never over them. */
   .map-toolbar { left: 12px; right: 8px; top: 74px; justify-content: flex-start; }
