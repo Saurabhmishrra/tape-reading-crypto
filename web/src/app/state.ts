@@ -89,11 +89,11 @@ export function createStore(coin: Coin = 'BTC') {
     setCoin(next: Coin) { set({ ...perCoin(), coin: next, epoch: state.epoch + 1 }); },
     pushSweeps(items: Sweep[]) {
       if (!items.length) return;
-      set({ sweeps: newest([...state.sweeps, ...items], CAPS.sweeps), tapeNotes: addNotes(items.map(s => ({ kind: 'sweep', ...s }))) });
+      set({ sweeps: newest([...state.sweeps, ...items], CAPS.sweeps), tapeNotes: addNotes(items.map(s => ({ ...s, kind: 'sweep' }))) });
     },
     pushHits(items: Hit[]) {
       if (!items.length) return;
-      set({ hits: newest([...state.hits, ...items], CAPS.hits), tapeNotes: addNotes(items.map(h => ({ kind: 'hit', ...h }))) });
+      set({ hits: newest([...state.hits, ...items], CAPS.hits), tapeNotes: addNotes(items.map(h => ({ ...h, kind: 'hit' }))) });
     },
     /**
      * Upserts by (venue, side, px, t): a re-emit replaces the earlier item and updates its tape entry in place.
@@ -107,7 +107,7 @@ export function createStore(coin: Coin = 'BTC') {
       for (const item of items) {
         const at = absorbs.findIndex(a => cohort(a) === cohort(item));
         if (at >= 0) absorbs[at] = item; else absorbs.push(item);
-        const note: TapeNote = { kind: 'absorb', ...item };
+        const note: TapeNote = { ...item, kind: 'absorb' };
         const spot = tape.findIndex(n => n.kind === 'absorb' && cohort(n) === cohort(item));
         const pending = fresh.findIndex(n => n.kind === 'absorb' && cohort(n) === cohort(item));
         if (spot >= 0) tape[spot] = note;
@@ -118,7 +118,7 @@ export function createStore(coin: Coin = 'BTC') {
     },
     pushTape(items: Trade[]) {
       if (!items.length) return;
-      const added = items.map((t): TapePrint => ({ kind: 'print', ...t }));
+      const added = items.map((t): TapePrint => ({ ...t, kind: 'print' }));
       set({ tapePrints: [...added, ...state.tapePrints].sort((a, b) => b.t - a.t).slice(0, CAPS.tapePrints) });
     },
   };

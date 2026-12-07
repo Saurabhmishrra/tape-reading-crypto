@@ -161,6 +161,15 @@ const mount = (coin: 'BTC' | 'ETH' = 'BTC') => {
 const sweepNote = (t: number) => ({ t, side: 'sell' as const, usd: 2e6, venues: ['binance_perp' as const, 'okx_perp' as const], pxFrom: 1, pxTo: 0, prints: 4 });
 
 describe('TapeList', () => {
+  it('renders a print that arrived with the feed kind as a four-cell print row, without throwing', () => {
+    const { store, list, rows } = mount();
+    store.pushTape([{ ...trade(1, 30_000), kind: 'trade' } as unknown as Trade]);
+    expect(store.get().tapePrints[0]!.kind).toBe('print');
+    expect(() => list.flush()).not.toThrow();
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]!.className).toBe('trow buy');
+    expect(rows()[0]!.children).toHaveLength(4);
+  });
   it('has chips All, $25K+, Sweeps, with $25K+ pressed by default', () => {
     const { chips } = mount();
     expect(chips().map(c => c.textContent)).toEqual(['All', '$25K+', 'Sweeps']);

@@ -76,6 +76,11 @@ describe('store', () => {
     store.set({ lastPx: 6 });
     expect(fn).toHaveBeenCalledTimes(1);
   });
+  it('pushTape stores kind print even when the feed object carries kind trade', () => {
+    const store = createStore('BTC');
+    store.pushTape([{ ...trade(), kind: 'trade' } as never]);
+    expect(store.get().tapePrints[0]!.kind).toBe('print');
+  });
   it('setCoin clears every per-coin field and keeps ladderVenue', () => {
     const store = createStore('BTC');
     store.set({ lastPx: 5, ladderVenue: 'okx_perp', walls: [{}] as never, gradedLevels: [level(1)] });
