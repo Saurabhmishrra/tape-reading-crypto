@@ -52,6 +52,30 @@ describe('OrderGuess (port of updateQueue)', () => {
     expect(g.orders('bid', 100)).toEqual([4, 2]);
   });
 
+  it('the exact match tolerance is 1 unit: 1 unit off matches, 2 units off cascades', () => {
+    const u = (n: number) => n * 1e-8;
+    const near = new OrderGuess();
+    for (const t of [10, 14, 5]) near.set('bid', 100, u(t)); // [10,4], diff 9 is 1 unit off the 10, which leaves
+    expect(near.orders('bid', 100)).toEqual([u(4)]);
+    const far = new OrderGuess();
+    for (const t of [10, 14, 6]) far.set('bid', 100, u(t)); // diff 8 is 2 units off the 10: eats the largest
+    expect(far.orders('bid', 100)).toEqual([u(2), u(4)]);
+  });
+
+  it('sub-cent coins: an exact cancel still removes its order and an unchanged total adds nothing', () => {
+    // Totals around 4e11 coins are about 4e19 units: past 2^53, so sums round. These sizes fail with exact integer compares.
+    const a = 106275461732.0725, b = 364685330942.5923, c = 266357152148.31622;
+    const g = new OrderGuess();
+    for (const t of [a, a + b, a + b + c]) g.set('bid', 1e-8, t);
+    g.set('bid', 1e-8, a + b + c); // unchanged: no phantom order
+    expect(g.orders('bid', 1e-8)).toHaveLength(3);
+    g.set('bid', 1e-8, a + c); // the b order cancels exactly
+    const o = g.orders('bid', 1e-8)!;
+    expect(o).toHaveLength(2);
+    expect(o[0]).toBeCloseTo(a, -4);
+    expect(o[1]).toBeCloseTo(c, -4);
+  });
+
   it('an equal total changes nothing', () => {
     const g = guess(100, 5, 8, 8);
     expect(g.orders('bid', 100)).toEqual([5, 3]);

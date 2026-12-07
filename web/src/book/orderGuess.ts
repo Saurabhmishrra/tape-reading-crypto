@@ -6,13 +6,16 @@ export const GUESS_CAP = 64;
 
 const SCALE = 1e8;
 const toUnits = (size: number): number => Math.round(size * SCALE);
+/** Relative rounding slack of a queue total; below 2^50 units it is under one unit and sums are exact. */
+const slack = (total: number): number => Math.abs(total) * 2 ** -50;
 
 /**
  * Splits each price's total size into guessed individual orders, using the rule
  * from the L3 app's updateQueue: a rise is a new order at the back; a fall
  * removes an order that matches the drop (searched from the back, within 1 unit),
  * otherwise eats the largest order, cascading into the next largest.
- * Sizes are held as integers (1e-8 coin units) so sums stay exact.
+ * Sizes are held as integers (1e-8 coin units) so sums stay exact; past 2^53 units (sub-cent coins) comparisons
+ * use a relative tolerance instead.
  */
 export class OrderGuess {
   private books: Record<BookSide, Map<number, number[]>> = { bid: new Map(), ask: new Map() };
@@ -45,11 +48,13 @@ export class OrderGuess {
     }
     let old = 0;
     for (const o of q) old += o;
-    if (total > old) {
+    // Exact for BTC/ETH sums (slack under 1 unit is ignored); relative once sums outgrow 2^53.
+    const eps = slack(old) < 1 ? 0 : slack(old);
+    if (total - old > eps) {
       q.push(total - old);
       if (q.length > GUESS_CAP) mergeSmallest(q);
-    } else if (total < old) {
-      decrease(q, old - total);
+    } else if (old - total > eps) {
+      decrease(q, old - total, Math.max(1, eps));
     }
   }
 
@@ -67,9 +72,9 @@ export class OrderGuess {
   }
 }
 
-function decrease(q: number[], diff: number): void {
+function decrease(q: number[], diff: number, eps: number): void {
   for (let i = q.length - 1; i >= 0; i--) {
-    if (Math.abs((q[i] ?? 0) - diff) <= 1) {
+    if (Math.abs((q[i] ?? 0) - diff) <= eps) {
       q.splice(i, 1);
       return;
     }
