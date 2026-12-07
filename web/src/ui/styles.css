@@ -16,7 +16,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 #app {
   display: grid; height: 100vh; height: 100dvh;
   grid-template-columns: minmax(0, 1fr) 396px;
-  grid-template-rows: 50px minmax(0, 1fr) 240px 42px 28px;
+  grid-template-rows: 50px minmax(0, 1fr) 240px auto;
 }
 
 /* Top bar */
@@ -82,13 +82,18 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .map-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .strip { grid-column: 1; grid-row: 3; position: relative; min-width: 0; min-height: 0; background: var(--deck); border-right: 1px solid var(--rule); border-top: 1px solid var(--rule-2); }
 
-/* Drawer bar: the panel rises over the map and strip from the bar's top edge */
-.drawer { grid-column: 1 / -1; grid-row: 4; position: relative; z-index: 5; background: var(--deck-2); border-top: 1px solid var(--rule-2); min-width: 0; }
-.drawer-bar { display: flex; align-items: center; gap: 4px; padding: 0 10px; height: 100%; }
-.drawer-tabs { display: flex; gap: 4px; }
-.drawer .tab { padding: 10px 10px 9px; color: var(--muted); font-size: 13px; border-bottom: 2px solid transparent; }
+/* The research panel opens over the full workspace from a single desktop footer row. */
+.bottom-bar {
+  grid-column: 1 / -1; grid-row: 4; position: relative; z-index: 5;
+  display: flex; align-items: center; gap: 16px; min-height: 35px; min-width: 0;
+  padding: 0 14px; border-top: 1px solid var(--rule-2); background: var(--deck-2);
+}
+.drawer { flex: none; min-width: 0; }
+.drawer-bar { display: flex; align-items: center; gap: 10px; }
+.drawer-tabs { display: flex; gap: 2px; }
+.drawer .tab { padding: 7px 9px 6px; color: var(--muted); font-size: 12px; border-bottom: 2px solid transparent; }
 .drawer .tab[aria-selected='true'] { color: var(--text); border-color: var(--text); }
-.drawer-toggle { margin-left: auto; font-size: 12px; border: 1px solid var(--rule-2); border-radius: 3px; padding: 4px 10px; white-space: nowrap; flex: none; }
+.drawer-toggle { font-size: 12px; border: 1px solid var(--rule-2); border-radius: 3px; padding: 4px 10px; white-space: nowrap; flex: none; }
 .drawer-toggle:hover { color: var(--text); border-color: var(--muted); }
 .drawer-toggle[hidden] { display: none; }
 .drawer-body {
@@ -101,7 +106,11 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .drawer-grip:hover::after, .drawer-grip:focus-visible::after { background: var(--text); }
 .drawer-panels { flex: 1 1 0; min-height: 0; overflow: auto; padding: 10px 16px 14px; }
 
-.footer { grid-column: 1 / -1; grid-row: 5; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; font-size: 11px; color: var(--faint); border-top: 1px solid var(--rule); }
+.footer {
+  display: flex; flex: 1; min-width: 0; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: 1px 18px; padding: 4px 0; font-size: 11px; color: var(--muted);
+}
+.footer > span { max-width: 100%; }
 
 @media (prefers-reduced-motion: no-preference) {
   .lamps i, .grader i { transition: background 0.3s; }
@@ -328,7 +337,8 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   .events { height: 260px; }
   .phone-panels { display: block; background: var(--deck-2); border-top: 1px solid var(--rule-2); }
   .drawer { display: none; }
-  .footer { padding: 8px 12px; flex-wrap: wrap; gap: 2px 12px; height: auto; }
+  .bottom-bar { display: block; padding: 0; border-top-color: var(--rule); background: var(--ink); }
+  .footer { justify-content: space-between; padding: 8px 12px; gap: 2px 12px; }
 
   .lab-bar { gap: 8px 12px; }
   .share-btn { margin-left: 0; }

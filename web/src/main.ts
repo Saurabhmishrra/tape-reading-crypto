@@ -66,7 +66,10 @@ const eventsCell = document.createElement('section');
 eventsCell.className = 'events';
 eventsCell.setAttribute('aria-label', 'Events');
 rail.append(ladderCell, tapeCell, eventsCell);
-app.append(top.el, nearest, mapCell, stripCell, rail, phone.el, drawer.el, mountFooter());
+const bottomBar = document.createElement('div');
+bottomBar.className = 'bottom-bar';
+bottomBar.append(drawer.el, mountFooter());
+app.append(top.el, nearest, mapCell, stripCell, rail, phone.el, bottomBar);
 
 const canvas = mapCell.querySelector<HTMLCanvasElement>('canvas')!;
 canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simulated orders and trades'
