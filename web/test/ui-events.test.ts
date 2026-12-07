@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SweepDetector } from '../src/engine/sweeps';
 import { LaneBuckets } from '../src/engine/lanes';
 import { PaceMeter } from '../src/engine/pace';
-import { ladderBins, TradedRing } from '../src/engine/ladder';
+import { LADDER_HALF, ORDER_HALF, ladderBins, TradedRing } from '../src/engine/ladder';
 import type { PaceMeter as PaceMeterT } from '../src/engine/pace';
 import { VenueBook } from '../src/book/venueBook';
 import { aggregate } from '../src/book/grid';
@@ -227,6 +227,51 @@ describe('ladder', () => {
     const sum = (xs: ArrayLike<number>) => Array.from(xs).reduce((s, x) => s + x, 0);
     expect(sum(L.bids)).toBeCloseTo(sum(col.bids), 0);
     expect(sum(L.asks)).toBeCloseTo(sum(col.asks), 0);
+  });
+  it('orders: the largest guessed orders per bin, sorted by USD, with the venue index', () => {
+    const a = book('okx_perp', [[99_995, 1]], [[100_005, 1]]);
+    const b = book('bybit_perp', [[99_996, 3]], [[100_006, 1]]);
+    const L = ladderBins([a, b], 'BTC', 100_000), o = L.orders!;
+    expect(o.lo).toBe(LADDER_HALF - ORDER_HALF);
+    expect(o.bids).toHaveLength(2 * ORDER_HALF + 1);
+    const i = Math.floor((99_995 - L.p0) / 10);
+    const cell = o.bids[i - o.lo]!;
+    expect(cell.top).toEqual([
+      [3 * 99_996, VENUES.findIndex(v => v.id === 'bybit_perp')],
+      [99_995, VENUES.findIndex(v => v.id === 'okx_perp')],
+    ]);
+    expect(cell.rest).toBe(0);
+    expect(o.asks[Math.floor((100_005 - L.p0) / 10) - o.lo]!.top).toHaveLength(2);
+    expect(o.bids[0]).toBeNull();
+  });
+  it('orders: rest is the bin total minus the kept top 12', () => {
+    const bids: [number, number][] = [];
+    for (let k = 0; k < 15; k++) bids.push([99_990 + k * 0.6, 1 + k * 0.1]);
+    const a = book('okx_perp', bids, [[100_005, 1]]);
+    const L = ladderBins([a], 'BTC', 100_000);
+    const i = Math.floor((99_990 - L.p0) / 10) - L.orders!.lo;
+    const cell = L.orders!.bids[i]!;
+    expect(cell.top).toHaveLength(12);
+    const keptSum = cell.top.reduce((s, [u]) => s + u, 0);
+    const total = L.bids[i + L.orders!.lo]!;
+    expect(Math.abs(cell.rest - (total - keptSum)) / total).toBeLessThan(1e-6);
+    expect(cell.rest).toBeGreaterThan(0);
+    for (let k = 1; k < cell.top.length; k++) expect(cell.top[k - 1]![0]).toBeGreaterThanOrEqual(cell.top[k]![0]);
+  });
+  it('orders: a bin more than 15 away from the mid bin has no detail, and bids/asks still sum it', () => {
+    const a = book('okx_perp', [[99_995, 1], [99_800, 2]], [[100_005, 1]]);
+    const L = ladderBins([a], 'BTC', 100_000);
+    const far = Math.floor((99_800 - L.p0) / 10);
+    expect(far).toBeLessThan(L.orders!.lo);
+    expect(L.bids[far]).toBeCloseTo(2 * 99_800);
+    const nearFar = Math.floor((99_855 - L.p0) / 10); // 15 bins below mid's bin: still detailed
+    expect(nearFar).toBe(LADDER_HALF - ORDER_HALF);
+  });
+  it('orders: no books gives all-null arrays and does not throw', () => {
+    const L = ladderBins([], 'BTC', 100_000);
+    expect(L.orders!.bids.every(x => x === null)).toBe(true);
+    expect(L.orders!.asks.every(x => x === null)).toBe(true);
+    expect(L.bids.every(x => x === 0)).toBe(true);
   });
   it('ETH uses the $0.5 bin', () => {
     expect(ladderBins([], 'ETH', 3000.2).bin).toBe(0.5);

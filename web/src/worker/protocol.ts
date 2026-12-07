@@ -4,6 +4,7 @@ import type { VenueQuality } from '../quality/metrics';
 import type { FlowRow } from '../research/flow';
 import type { Absorb, CaptureHealth, DerivativeContext } from '../research/types';
 import type { Sweep } from '../engine/sweeps';
+import type { LadderOrders } from '../engine/ladder';
 import type { Wall } from '../walls/wallRegistry';
 import type { MarketEntry } from '../data/markets';
 
@@ -34,7 +35,7 @@ export type WorkerOut = { coin: Coin } & (
   /** `ratio` and `usualPerMin` are null with no baseline; `livePerMin` is null for the first minute. */
   | { kind: 'pace'; ratio: number | null; usualPerMin: number | null; livePerMin: number | null }
   /** ±40 bins from p0 (81 each), USD per bin; traded arrays are taker USD over the last 5 minutes. */
-  | { kind: 'ladder'; venue: VenueId | 'all'; t: number; p0: number; bin: number; bids: number[]; asks: number[]; tradedBuy: number[]; tradedSell: number[] }
+  | { kind: 'ladder'; venue: VenueId | 'all'; t: number; p0: number; bin: number; bids: number[]; asks: number[]; tradedBuy: number[]; tradedSell: number[]; orders?: LadderOrders }
   | { kind: 'status'; venues: FeedStatus[]; reference: VenueId | null }
   | { kind: 'depth'; quotes: DepthQuote[] }
   | { kind: 'flow'; rows: FlowRow[]; basisVenue: VenueId | null; context: DerivativeContext[]; capture: CaptureHealth; venues: FeedStatus[] }

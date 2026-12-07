@@ -1,27 +1,66 @@
 import type { Coin, Trade, VenueId } from '../types';
 import type { VenueBook } from '../book/venueBook';
 import { binFor } from '../book/grid';
+import { VENUES } from '../config';
 
 export const LADDER_HALF = 40;
 export const LADDER_SIZE = 2 * LADDER_HALF + 1;
 const TRADED_S = 300;
 
-export interface LadderBins { p0: number; bin: number; bids: number[]; asks: number[] }
+export const ORDER_HALF = 15;
+export const ORDER_TOP = 12;
+export interface BinOrders { top: [usd: number, venue: number][]; rest: number }
+export interface LadderOrders { lo: number; bids: (BinOrders | null)[]; asks: (BinOrders | null)[] }
+export interface LadderBins { p0: number; bin: number; bids: number[]; asks: number[]; orders?: LadderOrders }
+
+const VENUE_INDEX = new Map<VenueId, number>(VENUES.map((v, i) => [v.id, i]));
+
+/** Running top ORDER_TOP orders of one bin side, plus the bin total. Only an order that makes the cut is allocated. */
+interface Acc { top: [number, number][]; total: number; n: number }
+
+function accept(a: Acc, usd: number, venue: number) {
+  a.total += usd;
+  a.n++;
+  const top = a.top;
+  if (top.length >= ORDER_TOP && usd <= top[ORDER_TOP - 1]![0]) return;
+  let k = top.length < ORDER_TOP ? top.length : ORDER_TOP - 1;
+  if (top.length < ORDER_TOP) top.push([usd, venue]); else top[k] = [usd, venue];
+  while (k > 0 && top[k - 1]![0] < usd) { const t = top[k - 1]!; top[k - 1] = top[k]!; top[k] = t; k--; }
+}
+
+function summarise(a: Acc): BinOrders | null {
+  if (!a.n) return null;
+  let kept = 0;
+  for (const o of a.top) kept += o[0];
+  return { top: a.top, rest: Math.max(0, a.total - kept) };
+}
 
 /** ±40 bins around mid, USD per bin, summed over the given books. Same bin size and flooring as the heat grid. */
 export function ladderBins(books: Iterable<VenueBook>, coin: Coin, mid: number): LadderBins {
   const bin = binFor(coin), p0 = Math.floor(mid / bin) * bin - LADDER_HALF * bin;
   const bids = new Array<number>(LADDER_SIZE).fill(0), asks = new Array<number>(LADDER_SIZE).fill(0);
+  // Detail bins c-ORDER_HALF .. c+ORDER_HALF around the bin holding mid, clipped to the ladder.
+  const c = Math.floor((mid - p0) / bin);
+  const lo = Math.max(0, c - ORDER_HALF), hi = Math.min(LADDER_SIZE - 1, c + ORDER_HALF);
+  const n = Math.max(0, hi - lo + 1);
+  const fresh = (): Acc[] => Array.from({ length: n }, () => ({ top: [], total: 0, n: 0 }));
+  const found = { bid: fresh(), ask: fresh() };
   for (const book of books) {
     if (!book.ready) continue;
+    const v = VENUE_INDEX.get(book.venue) ?? -1;
     for (const [side, cells] of [['bid', bids], ['ask', asks]] as const) {
+      const into = found[side];
       for (const [px, size] of book.levels(side)) {
         const i = Math.floor((px - p0) / bin);
-        if (i >= 0 && i < LADDER_SIZE) cells[i]! += px * size;
+        if (i < 0 || i >= LADDER_SIZE) continue;
+        cells[i]! += px * size;
+        if (i < lo || i > hi) continue;
+        const list = into[i - lo]!;
+        for (const s of book.orders(side, px)) accept(list, px * s, v);
       }
     }
   }
-  return { p0, bin, bids, asks };
+  return { p0, bin, bids, asks, orders: { lo, bids: found.bid.map(summarise), asks: found.ask.map(summarise) } };
 }
 
 /**
