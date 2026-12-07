@@ -5,7 +5,11 @@ import type { GradedLevel } from '../ui/map/renderer';
 import type { Sweep } from '../worker/protocol';
 
 /** `side` is the taker side; `px` is where it traded (a sweep's far end). */
-export interface Hit { t: number; levelId: string; px: number; side: 'buy' | 'sell'; usd: number; sweep: boolean }
+export interface Hit {
+  t: number; levelId: string; px: number; side: 'buy' | 'sell'; usd: number; sweep: boolean;
+  /** A copy of the level as graded at detection, so the tape note reads the same after the level leaves the map. */
+  level: GradedLevel;
+}
 
 export const HIT_DEBOUNCE_MS = 20_000;
 export const HIT_PRINT_USD = { BTC: 100_000, ETH: 50_000 } satisfies Record<Coin, number>;
@@ -41,7 +45,7 @@ export function detectHits(events: (Trade | Sweep)[], levels: GradedLevel[], coi
       const times = last.get(level.id);
       if (times?.some(t => Math.abs(e.t - t) < HIT_DEBOUNCE_MS)) continue;
       (times ?? last.set(level.id, []).get(level.id)!).push(e.t);
-      out.push({ t: e.t, levelId: level.id, px, side: e.side, usd, sweep });
+      out.push({ t: e.t, levelId: level.id, px, side: e.side, usd, sweep, level: { ...level, grade: { ...level.grade } } });
     }
   }
   return out;

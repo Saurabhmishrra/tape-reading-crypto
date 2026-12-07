@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createStore } from '../src/app/state';
 import type { TapeNote } from '../src/app/state';
 import type { Grade } from '../src/grade/gradeFor';
+import type { Hit } from '../src/app/hits';
+import { detectHits } from '../src/app/hits';
 import type { Level, Trade } from '../src/types';
 import type { GradedLevel } from '../src/ui/map/renderer';
 import { drawLadder, ladderView, mountBookLadder, tradedMap } from '../src/ui/rail/bookLadder';
@@ -101,45 +103,46 @@ describe('book and levels panel', () => {
   });
 });
 
-const hit = (levelId: string, extra = {}): TapeNote => ({ kind: 'hit', t: 1, levelId, px: 45_780, side: 'sell', usd: 1e5, sweep: false, ...extra });
+const hitOf = (level: GradedLevel, t = 1): Hit => ({ t, levelId: level.id, px: level.price, side: 'sell', usd: 1e5, sweep: false, level });
+const hit = (level: GradedLevel): TapeNote => ({ kind: 'hit', ...hitOf(level) });
 
 describe('noteFor', () => {
   const stops = (g: Partial<Grade>) => lv('h', 45_780, g);
   it('words a breaks hit', () => {
-    expect(noteFor(hit('h'), [stops({})], 'BTC')).toEqual({
+    expect(noteFor(hit(stops({})), 'BTC')).toEqual({
       cls: 'breaks', bold: 'Hit Stops $2.2M at 45,780.', rest: ' This level type held 31 pts less often than random.' });
   });
   it('words a holds hit with a holds class', () => {
-    const n = noteFor(hit('h'), [stops({ state: 'holds', d: 0.12 })], 'BTC');
+    const n = noteFor(hit(stops({ state: 'holds', d: 0.12 })), 'BTC');
     expect(n.cls).toBe('holds');
     expect(n.rest).toBe(' This level type held 12 pts more often than random.');
   });
   it('words a random hit', () => {
-    const n = noteFor(hit('h'), [stops({ state: 'random', d: 0.01 })], 'BTC');
+    const n = noteFor(hit(stops({ state: 'random', d: 0.01 })), 'BTC');
     expect(n.cls).toBe('');
     expect(n.rest).toBe(' This level type holds about as often as random.');
   });
   it('words a collecting hit', () => {
-    const n = noteFor(hit('h'), [stops({ state: 'collecting', d: null, n: 7 })], 'BTC');
+    const n = noteFor(hit(stops({ state: 'collecting', d: null, n: 7 })), 'BTC');
     expect(n.rest).toBe(' Grading this one: 7 of 20 episodes so far.');
   });
   it('words a multi-venue sweep, with the move in whole dollars', () => {
     const n = noteFor({ kind: 'sweep', t: 1, side: 'sell', usd: 2_000_000, venues: ['binance_perp', 'okx_perp', 'bybit_perp', 'hyperliquid_perp'],
-      pxFrom: 45_100, pxTo: 45_088.4, prints: 9 }, [], 'BTC');
+      pxFrom: 45_100, pxTo: 45_088.4, prints: 9 }, 'BTC');
     expect(n).toEqual({ cls: 'sweep-s', bold: 'Sell sweep across 4 venues',
       rest: ', $2.0M in under 100 ms. Moved price down about 12 dollars.' });
   });
   it('words a single-venue sweep, with ETH cents, and omits a zero move', () => {
     const base = { kind: 'sweep' as const, t: 1, side: 'buy' as const, usd: 1_200_000, venues: ['binance_perp' as const], prints: 3 };
-    expect(noteFor({ ...base, pxFrom: 2000, pxTo: 2000.456 }, [], 'ETH')).toEqual({ cls: 'sweep-b', bold: 'Buy sweep on Binance perp',
+    expect(noteFor({ ...base, pxFrom: 2000, pxTo: 2000.456 }, 'ETH')).toEqual({ cls: 'sweep-b', bold: 'Buy sweep on Binance perp',
       rest: ', $1.2M in under 100 ms. Moved price up about 0.46 dollars.' });
-    expect(noteFor({ ...base, pxFrom: 2000, pxTo: 2000 }, [], 'ETH').rest).toBe(', $1.2M in under 100 ms.');
+    expect(noteFor({ ...base, pxFrom: 2000, pxTo: 2000 }, 'ETH').rest).toBe(', $1.2M in under 100 ms.');
   });
   it('words absorb notes on both sides, without the Study clause', () => {
     const a = { kind: 'absorb' as const, t: 1, venue: 'binance_perp' as const, px: 45_990, refills: 3 };
-    expect(noteFor({ ...a, side: 'bid', takerUsd: 640_000 }, [], 'BTC')).toEqual({
+    expect(noteFor({ ...a, side: 'bid', takerUsd: 640_000 }, 'BTC')).toEqual({
       cls: 'absorb', bold: 'Bid refilled 3 times at 45,990', rest: ' while $640K sold into it.' });
-    expect(noteFor({ ...a, side: 'ask', px: 46_010, takerUsd: 410_000 }, [], 'BTC')).toEqual({
+    expect(noteFor({ ...a, side: 'ask', px: 46_010, takerUsd: 410_000 }, 'BTC')).toEqual({
       cls: 'absorb', bold: 'Ask refilled 3 times at 46,010', rest: ' while $410K bought into it.' });
   });
 });
@@ -232,11 +235,10 @@ describe('TapeList', () => {
   });
   it('builds notes from text nodes, never HTML', () => {
     const { store, list, rows } = mount();
-    store.pushHits([{ t: 5, levelId: 'x', px: 1, side: 'buy', usd: 1, sweep: false }]);
+    store.pushHits([hitOf(lv('x', 1))]);
     list.flush();
     expect(rows()[0]!.querySelectorAll('b')).toHaveLength(1);
-    store.set({ gradedLevels: [lv('y', 1, {}, { name: '<img src=x onerror=1>' })] });
-    store.pushHits([{ t: 6, levelId: 'y', px: 1, side: 'buy', usd: 1, sweep: false }]);
+    store.pushHits([hitOf(lv('y', 1, {}, { name: '<img src=x onerror=1>' }), 6)]);
     list.flush();
     expect(rows()[0]!.querySelector('img')).toBeNull();
     expect(rows()[0]!.textContent).toContain('<img src=x');
@@ -254,14 +256,22 @@ describe('TapeList', () => {
   });
 });
 
-describe('TapeList hit lookup', () => {
-  it('still grades a hit whose level has just left the map', () => {
+describe('hit notes keep their level (R30)', () => {
+  it('reads the full note when the level is no longer on the map', () => {
     const { store, list, rows } = mount();
-    store.set({ gradedLevels: [lv('gone', 45_780)] });
-    store.set({ gradedLevels: [] });
-    store.pushHits([{ t: 5, levelId: 'gone', px: 45_780, side: 'sell', usd: 1, sweep: false }]);
+    expect(store.get().gradedLevels).toEqual([]);
+    store.pushHits([hitOf(lv('gone', 45_780))]);
     list.flush();
-    expect(rows()[0]!.textContent).toContain('Hit Stops $2.2M at 45,780.');
+    expect(rows()[0]!.textContent).toBe('Hit Stops $2.2M at 45,780. This level type held 31 pts less often than random.');
+  });
+  it('detectHits copies the level, so changing the source afterwards does not change the hit', () => {
+    const level = lv('L1', 45_000);
+    const trade: Trade = { venue: 'binance_perp', coin: 'BTC', t: 1_000_000, px: 45_000, usd: 150_000, side: 'buy' };
+    const [h] = detectHits([trade], [level], 'BTC', []);
+    level.usd = 5; level.name = 'Changed'; level.grade.d = 0.9; level.grade.state = 'holds';
+    expect(h!.level).toMatchObject({ id: 'L1', usd: 2_200_000, name: null });
+    expect(h!.level.grade).toMatchObject({ state: 'breaks', d: -0.31 });
+    expect(noteFor({ kind: 'hit', ...h! }, 'BTC').rest).toContain('held 31 pts less often');
   });
 });
 
@@ -289,5 +299,53 @@ describe('absorb note threshold (R29)', () => {
     expect(store.get().tapeNotes).toHaveLength(0);
     store.pushAbsorbs([{ ...a, refills: 3, takerUsd: 50_000 }]);
     expect(store.get().tapeNotes).toHaveLength(1);
+  });
+});
+
+describe('absorb batches', () => {
+  it('makes one note when two re-emits of a cohort cross the threshold in one batch', () => {
+    const store = createStore('BTC');
+    const a = { t: 4, venue: 'okx_perp' as const, side: 'bid' as const, px: 45_990 };
+    store.pushAbsorbs([{ ...a, refills: 2, takerUsd: 120_000 }, { ...a, refills: 3, takerUsd: 180_000 }]);
+    const notes = store.get().tapeNotes.filter(n => n.kind === 'absorb');
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ refills: 3, takerUsd: 180_000 });
+    expect(store.get().absorbs).toHaveLength(1);
+  });
+});
+
+describe('ladder resets', () => {
+  it('clears at once on a coin switch, with the new coin\'s bin size', () => {
+    const store = createStore('BTC');
+    const root = document.createElement('section');
+    const panel = mountBookLadder(root, store);
+    store.set({ lastPx: MID, ladder: snap() });
+    panel.render();
+    expect(root.querySelectorAll('.lrow').length).toBe(23);
+    store.setCoin('ETH');
+    expect(root.querySelector('.rail-wait')!.textContent).toBe('Waiting for the book');
+    expect(root.querySelector('.sub')!.textContent).toBe('All venues, $0.5 rows');
+    expect(root.querySelectorAll('.lrow')).toHaveLength(0);
+  });
+  it('drops the old venue\'s rows when the new venue has no book after 3 s', () => {
+    vi.useFakeTimers();
+    try {
+      const store = createStore('BTC');
+      const root = document.createElement('section');
+      mountBookLadder(root, store);
+      store.set({ lastPx: MID, ladder: snap() });
+      vi.advanceTimersByTime(500);
+      expect(root.querySelectorAll('.lrow')).toHaveLength(23);
+      store.set({ ladderVenue: 'okx_perp' });
+      vi.advanceTimersByTime(1000);
+      expect(root.querySelectorAll('.lrow')).toHaveLength(23);
+      vi.advanceTimersByTime(2100);
+      expect(root.querySelectorAll('.lrow')).toHaveLength(0);
+      expect(root.querySelector('.rail-wait')!.textContent).toBe('Waiting for OKX perp\'s book');
+      expect(root.querySelector('.sub')!.textContent).toBe('OKX perp, $10 rows');
+      store.set({ ladder: snap({ venue: 'okx_perp' }) });
+      vi.advanceTimersByTime(500);
+      expect(root.querySelectorAll('.lrow')).toHaveLength(23);
+    } finally { vi.useRealTimers(); }
   });
 });

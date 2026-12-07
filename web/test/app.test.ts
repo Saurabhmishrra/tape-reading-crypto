@@ -21,7 +21,7 @@ const sweep = (over: Partial<Sweep> = {}): Sweep => ({
 describe('detectHits', () => {
   it('a big USDT print at a level is a hit with the taker side', () => {
     const hits = detectHits([trade()], [level(45_000)], 'BTC', []);
-    expect(hits).toEqual([{ t: 1_000_000, levelId: 'L45000', px: 45_000, side: 'buy', usd: 150_000, sweep: false }]);
+    expect(hits).toEqual([{ t: 1_000_000, levelId: 'L45000', px: 45_000, side: 'buy', usd: 150_000, sweep: false, level: level(45_000) }]);
   });
   it('ignores small prints and USD-quoted venues', () => {
     expect(detectHits([trade({ usd: 99_999 })], [level(45_000)], 'BTC', [])).toEqual([]);
@@ -81,7 +81,7 @@ describe('store', () => {
     store.set({ lastPx: 5, ladderVenue: 'okx_perp', walls: [{}] as never, gradedLevels: [level(1)] });
     store.pushSweeps([sweep()]);
     store.pushAbsorbs([{ t: 1, venue: 'binance_perp', side: 'bid', px: 1, refills: 2, takerUsd: 3 }]);
-    store.pushHits([{ t: 1, levelId: 'a', px: 1, side: 'buy', usd: 1, sweep: false }]);
+    store.pushHits([{ t: 1, levelId: 'a', px: 1, side: 'buy', usd: 1, sweep: false, level: level(1) }]);
     store.pushTape([trade()]);
     store.set({ lanes: {} as never, ladder: {} as never, pace: {} as never });
     const epoch = store.get().epoch;
@@ -96,7 +96,7 @@ describe('store', () => {
   it('caps hold at 200 sweeps / 200 hits / 200 absorbs / 400 prints / 200 notes', () => {
     const store = createStore('BTC');
     store.pushSweeps(Array.from({ length: 250 }, (_, i) => sweep({ t: i })));
-    store.pushHits(Array.from({ length: 250 }, (_, i) => ({ t: i, levelId: 'x', px: 1, side: 'buy' as const, usd: 1, sweep: false })));
+    store.pushHits(Array.from({ length: 250 }, (_, i) => ({ t: i, levelId: 'x', px: 1, side: 'buy' as const, usd: 1, sweep: false, level: level(1) })));
     store.pushAbsorbs(Array.from({ length: 250 }, (_, i) => ({ t: i, venue: 'binance_perp' as const, side: 'bid' as const, px: 1, refills: 2, takerUsd: 1 })));
     store.pushTape(Array.from({ length: 500 }, (_, i) => trade({ t: i })));
     const s = store.get();

@@ -2,7 +2,6 @@ import { mergeTape } from '../../app/state';
 import type { Store, TapeItem, TapeNote, TapePrint } from '../../app/state';
 import { fmtUsd } from '../../util/format';
 import { BIG_USD, CHIP_USD, fmtPx, istClock, shortVenue } from './format';
-import type { GradedLevel } from '../map/renderer';
 import { noteFor } from './notes';
 
 export type TapeFilter = 'all' | 'size' | 'sweeps';
@@ -25,8 +24,6 @@ export class TapeList {
   private readonly list: HTMLElement;
   private readonly chips: Record<TapeFilter, HTMLButtonElement>;
   private readonly rows = new Map<string, HTMLElement>();
-  /** Levels seen recently, so a hit on a level that has just left the map still reads with its grade. */
-  private readonly seen = new Map<string, GradedLevel>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private dirty = false;
   private readonly offs: (() => void)[] = [];
@@ -46,16 +43,9 @@ export class TapeList {
       this.chips[f] = b;
     }
     this.labelChips();
-    this.remember(this.store.get().gradedLevels);
-    this.offs.push(this.store.on('gradedLevels', l => this.remember(l)));
     this.offs.push(this.store.on('tapePrints', () => this.schedule()), this.store.on('tapeNotes', () => this.schedule()),
-      this.store.on('coin', () => { this.seen.clear(); this.filter = 'size'; this.labelChips(); this.flush(); }));
+      this.store.on('coin', () => { this.filter = 'size'; this.labelChips(); this.flush(); }));
     document.addEventListener('visibilitychange', this.onVis);
-  }
-
-  private remember(levels: GradedLevel[]) {
-    for (const l of levels) { this.seen.delete(l.id); this.seen.set(l.id, l); }
-    while (this.seen.size > 300) this.seen.delete(this.seen.keys().next().value!);
   }
 
   private hidden() { return typeof document !== 'undefined' && document.visibilityState === 'hidden'; }
@@ -133,9 +123,7 @@ export class TapeList {
   }
 
   private fill(row: HTMLElement, n: TapeNote) {
-    const { gradedLevels, coin } = this.store.get();
-    const note = noteFor(n, n.kind === 'hit' && !gradedLevels.some(l => l.id === n.levelId) && this.seen.has(n.levelId)
-      ? [this.seen.get(n.levelId)!] : gradedLevels, coin);
+    const note = noteFor(n, this.store.get().coin);
     row.className = `trow note ${note.cls}`.trim() + (row.classList.contains('fresh') ? ' fresh' : '');
     const b = document.createElement('b');
     b.textContent = note.bold;

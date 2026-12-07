@@ -19,7 +19,7 @@ function move(coin: Coin, from: number, to: number, up: boolean): string {
 }
 
 /** The copy and style class for one tape note. */
-export function noteFor(note: TapeNote, levels: readonly GradedLevel[], coin: Coin): Note {
+export function noteFor(note: TapeNote, coin: Coin): Note {
   if (note.kind === 'sweep') {
     const buy = note.side === 'buy';
     const where = note.venues.length > 1 ? `across ${note.venues.length} venues` : `on ${venueLabel(note.venues[0]!)}`;
@@ -37,8 +37,7 @@ export function noteFor(note: TapeNote, levels: readonly GradedLevel[], coin: Co
       rest: ` while ${fmtUsd(note.takerUsd)} ${bid ? 'sold' : 'bought'} into it.`,
     };
   }
-  const level = levels.find(l => l.id === note.levelId);
-  if (!level) return { cls: '', bold: `Hit a level at ${fmtPx(coin, note.px)}.`, rest: '' };
+  const level = note.level;
   const state = levelState(level.grade);
   const words = gradeWords(level.grade);
   const sized = level.usd ? `${levelName(level)} ${fmtUsd(level.usd)}` : levelName(level);

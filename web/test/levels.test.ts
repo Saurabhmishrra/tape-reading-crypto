@@ -84,7 +84,8 @@ describe('levelTagParts', () => {
 });
 
 describe('hit rings', () => {
-  const hit: Hit = { t: 1_000_000, levelId: 'L1', px: 45781, side: 'sell', usd: 3e5, sweep: false };
+  const hit: Hit = { t: 1_000_000, levelId: 'L1', px: 45781, side: 'sell', usd: 3e5, sweep: false,
+    level: level({ state: 'random', d: 0, n: 1, source: 'ref' }) };
   it('alpha is 0.95 fresh, falls linearly, and floors at 0.35 from 25 s on', () => {
     expect(hitAlpha(0)).toBeCloseTo(0.95, 10);
     expect(hitAlpha(12_500)).toBeCloseTo(0.65, 10);

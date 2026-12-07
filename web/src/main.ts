@@ -114,7 +114,12 @@ function gradeLevels() {
 }
 
 store.on('gradedLevels', graded => map.setLevels(graded));
-store.on('ladderVenue', venue => worker?.postMessage({ kind: 'ladderVenue', venue } satisfies WorkerIn));
+store.on('ladderVenue', venue => {
+  worker?.postMessage({ kind: 'ladderVenue', venue } satisfies WorkerIn);
+  // The demo's book is synthetic and the same for every venue: answer for the selected one.
+  const { ladder } = store.get();
+  if (demoMode && ladder) store.set({ ladder: { ...ladder, venue } });
+});
 
 function setCoin(next: Coin) {
   if (next === store.get().coin && store.get().epoch) return;
@@ -148,7 +153,7 @@ function setCoin(next: Coin) {
 }
 
 /** The demo's book as a ladder snapshot: the synthetic column's cells (USD) binned onto the $10 / $0.5 ladder grid. */
-function demoLadder(col: GridColumn, px: number, coin: Coin): Extract<WorkerOut, { kind: 'ladder' }> {
+function demoLadder(col: GridColumn, px: number, coin: Coin, venue: VenueId | 'all'): Extract<WorkerOut, { kind: 'ladder' }> {
   const bin = binFor(coin), p0 = Math.floor(px / bin) * bin - 40 * bin;
   const bids = new Array<number>(81).fill(0), asks = new Array<number>(81).fill(0);
   for (const [cells, out] of [[col.bids, bids], [col.asks, asks]] as const) {
@@ -157,7 +162,7 @@ function demoLadder(col: GridColumn, px: number, coin: Coin): Extract<WorkerOut,
       if (cells[i]! > 0 && k >= 0 && k < 81) out[k]! += cells[i]!;
     }
   }
-  return { kind: 'ladder', coin, venue: 'all', t: col.t, p0, bin, bids, asks,
+  return { kind: 'ladder', coin, venue, t: col.t, p0, bin, bids, asks,
     tradedBuy: new Array<number>(81).fill(0), tradedSell: new Array<number>(81).fill(0) };
 }
 
@@ -192,7 +197,7 @@ async function startDemo(active: Coin, request: number) {
     store.pushTape(printsNow);
     map.addPrints(printsNow);
     map.addLiqs(liqs.filter(inRange));
-    store.set({ ladder: demoLadder(current, lastPx, active) });
+    store.set({ ladder: demoLadder(current, lastPx, active, store.get().ladderVenue) });
     if (history) for (let i = 0; i < index; i++) map.pushColumn(column(i));
     map.pushColumn(current);
     gradeLevels();
