@@ -55,6 +55,8 @@ describe('nearest levels', () => {
     expect(rows[0]!.textContent).not.toContain('·');
   });
   it('redraws when price or levels change, and says it is waiting when there is nothing', () => {
+    const original = window.matchMedia;
+    (window as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
     const store = createStore('BTC');
     const el = mountNearest(store);
     expect(el.querySelectorAll('.nearest-row')).toHaveLength(0);
@@ -63,6 +65,7 @@ describe('nearest levels', () => {
     expect(el.querySelectorAll('.nearest-row')).toHaveLength(6);
     store.set({ lastPx: 98.5 });
     expect(el.querySelectorAll('.nearest-row')[3]!.querySelector('.px')!.textContent).toBe('98');
+    (window as unknown as { matchMedia: unknown }).matchMedia = original;
   });
 });
 

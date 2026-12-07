@@ -6,6 +6,7 @@ import { autoWindow, heatColor } from './heat';
 import { pruneBefore, stripGeometry } from './strip';
 import { HIT_FADE_MS, gradeTextColor, gradeWords, hitMark, levelName, levelStyle, levelTagParts } from './levels';
 import { FONT_NUM, FONT_UI, PALETTE } from './palette';
+import { PHONE_QUERY } from '../phone';
 
 export interface View { t0: number; t1: number; p0: number; p1: number }
 export type ChartLayer = 'trades' | 'liquidations' | 'levels';
@@ -361,8 +362,10 @@ export class MapRenderer {
 
   private resize(): void {
     const rect = this.canvas.getBoundingClientRect();
-    this.dpr = window.innerWidth < 768 ? 1 : window.devicePixelRatio || 1;
-    this.canvas.style.touchAction = window.innerWidth < 768 ? 'pan-y' : 'none';
+    // The same breakpoint as the phone layout (PHONE_QUERY), so a tablet in portrait can scroll past the map.
+    const phone = typeof window.matchMedia === 'function' ? window.matchMedia(PHONE_QUERY).matches : window.innerWidth < 900;
+    this.dpr = phone ? 1 : window.devicePixelRatio || 1;
+    this.canvas.style.touchAction = phone ? 'pan-y' : 'none';
     const root = this.canvas.closest('.map') ?? this.canvas.parentElement;
     this.plotLeft = root ? rect.left - root.getBoundingClientRect().left : 0;
     this.w = Math.max(1, Math.round(rect.width));

@@ -13,7 +13,8 @@ export function mountVenues(panel: HTMLElement, store?: Store) {
   const table = document.createElement('table');
   table.className = 'venue-quality';
   table.createCaption().textContent = 'Depth bands and costs in bps. Volume share uses the last hour observed in this tab. '
-    + 'USD venues are drawn at their own prices, a few bps off the USDT books.';
+    + 'USD venues are drawn at their own prices, a few bps off the USDT books. '
+    + 'Hyperliquid\'s public book is bucketed, so its spread and 10 bps depth are not shown.';
   const head = table.createTHead().insertRow();
   for (const heading of headings) {
     const th = document.createElement('th');
@@ -81,11 +82,14 @@ export function mountVenues(panel: HTMLElement, store?: Store) {
           for (let i = 0; i < headings.length - 2; i++) row.insertCell().textContent = '—';
           continue;
         }
-        row.insertCell().textContent = bps(q.spreadBps);
+        // Hyperliquid's l2Book comes in price buckets: its spread and the 10 bps bands would be false numbers.
+        const bucketed = id === 'hyperliquid_perp';
+        row.insertCell().textContent = bucketed ? '—' : bps(q.spreadBps);
         for (const key of metrics) {
           const cell = row.insertCell();
-          cell.textContent = q.spreadBps === null ? '—' : fmtUsd(q.depth[key]);
-          if (q.partial[key] && q.spreadBps !== null) {
+          const hidden = bucketed && key.endsWith('10');
+          cell.textContent = q.spreadBps === null || hidden ? '—' : fmtUsd(q.depth[key]);
+          if (q.partial[key] && q.spreadBps !== null && !hidden) {
             cell.className = 'partial-depth';
             cell.title = `Book ends before ${key.slice(1)} bps on this side`;
           }

@@ -2,7 +2,7 @@ import type { Coin, LevelType, ScoreRow, Scorecard, Verdict } from '../../types'
 import { MIN_N } from '../../grade/gradeFor';
 import { fmtPts } from '../../util/format';
 import { FONT_NUM, FONT_UI, PALETTE } from '../map/palette';
-import { TYPE_NAME } from '../map/levels';
+import { TYPE_NAME, gradeWords } from '../map/levels';
 
 export interface ForestFilters {
   coin: Coin;
@@ -12,6 +12,8 @@ export interface ForestFilters {
 }
 export interface ForestRow {
   label: string;
+  /** The split this row covers (a side or a size bucket), kept apart from the label; null when not split. */
+  part: string | null;
   type: LevelType;
   /** Real minus placebo, as a fraction (0.42 = 42 pts). Null while collecting (never a number then). */
   d: number | null;
@@ -47,22 +49,22 @@ const byBucket = (a: string, b: string) => {
   return ka - kb || na - nb;
 };
 
-interface Key { side: ScoreRow['side']; bucket: string; suffix: string }
+interface Key { side: ScoreRow['side']; bucket: string; part: string | null }
 
 function keysFor(rows: ScoreRow[], split: ForestFilters['split']): Key[] {
-  const pooled: Key = { side: '*', bucket: '*', suffix: '' };
+  const pooled: Key = { side: '*', bucket: '*', part: null };
   if (split === 'side') {
     const sides = (['support', 'resistance'] as const).filter((s) => rows.some((r) => r.side === s && r.bucket === '*'));
-    return sides.length ? sides.map((s) => ({ side: s, bucket: '*', suffix: ` · ${s}` })) : [pooled];
+    return sides.length ? sides.map((s) => ({ side: s, bucket: '*', part: s })) : [pooled];
   }
   if (split === 'bucket') {
     const bs = [...new Set(rows.filter((r) => r.side === '*' && r.bucket !== '*').map((r) => r.bucket))].sort(byBucket);
-    return bs.length ? bs.map((b) => ({ side: '*' as const, bucket: b, suffix: ` · ${b}` })) : [pooled];
+    return bs.length ? bs.map((b) => ({ side: '*' as const, bucket: b, part: b })) : [pooled];
   }
   return [pooled];
 }
 
-function build(r: ScoreRow | undefined, base: Pick<ForestRow, 'label' | 'type' | 'source'>, view: ForestFilters['view']): ForestRow | null {
+function build(r: ScoreRow | undefined, base: Pick<ForestRow, 'label' | 'part' | 'type' | 'source'>, view: ForestFilters['view']): ForestRow | null {
   const empty = { d: null, ci: null, real: null, placebo: null, rev15: null, rev60: null, pulled: null };
   if (!r || r.n < MIN_N || r.verdict === 'too_few') {
     return { ...base, ...empty, n: r?.n ?? 0, verdict: 'too_few', collecting: true, confirmed: false };
@@ -96,15 +98,15 @@ export function forestRows(live: Scorecard | null, ref: Scorecard, f: ForestFilt
     const scoped = refRows.some((r) => r.scope !== null) || liveRows.some((r) => r.scope !== null);
     const pnl = scoped && f.scope === 'pnl' ? ' +PnL' : '';
     for (const k of keysFor([...liveRows, ...refRows], f.split)) {
-      const label = `${TYPE_NAME[type] ?? type}${pnl}${k.suffix}`;
+      const label = `${TYPE_NAME[type] ?? type}${pnl}`, part = k.part;
       const match = (rs: ScoreRow[]) => rs.find((r) => r.side === k.side && r.bucket === k.bucket);
       if (live) {
-        const row = build(match(liveRows), { label, type, source: 'live' }, f.view);
+        const row = build(match(liveRows), { label, part, type, source: 'live' }, f.view);
         if (row) out.push(row);
       }
       const rr = match(refRows);
       if (rr) {
-        const row = build(rr, { label, type, source: 'ref' }, f.view);
+        const row = build(rr, { label, part, type, source: 'ref' }, f.view);
         if (row) out.push(row);
       }
     }
@@ -114,16 +116,20 @@ export function forestRows(live: Scorecard | null, ref: Scorecard, f: ForestFilt
 
 export const canShare = (rows: ForestRow[]): boolean => rows.some((r) => r.source === 'live' && r.confirmed && !r.collecting);
 
+/** The verdict column: the same grade words the map and rail use. Status is separate (`verdictStatus`). */
 export function verdictWords(r: ForestRow): string {
-  if (r.collecting) return 'not enough data';
+  if (r.collecting) return gradeWords({ state: 'collecting', d: null, n: r.n, source: r.source });
   if (r.verdict === 'descriptive') return 'descriptive, no interval';
   if (r.verdict === 'pulled') return `pulled first ${Math.round((r.pulled ?? 0) * 100)}%`;
-  const w = r.verdict === 'beats' ? 'beats random'
-    : r.verdict === 'worse' ? 'worse than random'
-      : r.verdict === 'too_few' ? 'not enough data' : 'unclear';
-  if (r.verdict !== 'beats' && r.verdict !== 'worse') return w;
-  if (r.source === 'ref') return `${w} · historical`;
-  return r.confirmed ? `${w} · confirmed` : `${w} · exploratory`;
+  const state = r.verdict === 'beats' ? 'holds' : r.verdict === 'worse' ? 'breaks' : 'random';
+  return gradeWords({ state, d: r.d, n: r.n, source: r.source });
+}
+
+/** Where a real difference stands: the reference sample, a confirmed live result, or an exploratory one. */
+export function verdictStatus(r: ForestRow): 'historical' | 'confirmed' | 'exploratory' | null {
+  if (r.collecting || (r.verdict !== 'beats' && r.verdict !== 'worse')) return null;
+  if (r.source === 'ref') return 'historical';
+  return r.confirmed ? 'confirmed' : 'exploratory';
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -197,7 +203,10 @@ export function renderForest(rows: ForestRow[], opts: { width: number; xRangePts
     if (r.source === 'ref' && anyLive) g.setAttribute('opacity', '0.4');
     g.append(el('rect', { x: 0, y: -ROW_H / 2, width: W, height: ROW_H, fill: 'transparent' }));
     g.append(el('line', { x1: 8, x2: W - 8, y1: ROW_H / 2, y2: ROW_H / 2, stroke: PALETTE.rule, 'stroke-width': 1 }));
-    g.append(el('text', { x: 8, y: 4.5, fill: PALETTE.text, 'font-size': 13 }, r.label));
+    const name = el('text', { x: 8, y: 4.5, fill: PALETTE.text, 'font-size': 13 });
+    name.append(el('tspan', {}, r.label));
+    if (r.part) name.append(el('tspan', { dx: 8, fill: PALETTE.muted, 'font-size': 12 }, r.part));
+    g.append(name);
     if (r.source === 'ref') {
       g.append(el('rect', { x: LABEL_W - 26, y: -8, width: 24, height: 15, rx: 3, fill: 'none', stroke: PALETTE.muted, 'stroke-width': 1 }));
       g.append(el('text', { x: LABEL_W - 14, y: 3, 'text-anchor': 'middle', fill: PALETTE.muted, 'font-size': 10, class: 'chip' }, 'ref'));
@@ -224,13 +233,21 @@ export function renderForest(rows: ForestRow[], opts: { width: number; xRangePts
     const words = verdictWords(r);
     const vt = el('text', { x: colV, y: r.rev15 != null ? -2 : 4.5, fill: r.collecting ? PALETTE.muted : color === PALETTE.muted ? PALETTE.text : color, 'font-size': 12.5 }, words);
     g.append(vt);
+    // The second line is separate spans (tspans), never one joined string.
+    const second = (...parts: Array<[string, boolean]>) => {
+      vt.setAttribute('y', '-3');
+      const line = el('text', { x: colV, y: 11, fill: PALETTE.muted, 'font-size': 10.5 });
+      parts.forEach(([text, num], k) => line.append(el('tspan', { ...(k && { dx: 10 }), ...(num && { 'font-family': FONT_NUM }),
+        ...(!num && { fill: PALETTE.faint }) }, text)));
+      g.append(line);
+    };
     if (r.verdict === 'descriptive' && r.d != null) {
-      const rev = `${fmtPts(r.d)} swept${r.rev15 != null && r.rev60 != null ? ` · back ${Math.round(r.rev15)}/${Math.round(r.rev60)} bps (15/60m)` : ''}`;
-      vt.setAttribute('y', '-3');
-      g.append(el('text', { x: colV, y: 11, fill: PALETTE.muted, 'font-size': 10.5, 'font-family': FONT_NUM }, rev));
+      second([`${fmtPts(r.d)} swept`, true],
+        ...(r.rev15 != null && r.rev60 != null ? [[`back ${Math.round(r.rev15)}/${Math.round(r.rev60)} bps (15/60m)`, true] as [string, boolean]] : []));
     } else if (!r.collecting && r.d != null && r.ci) {
-      vt.setAttribute('y', '-3');
-      g.append(el('text', { x: colV, y: 11, fill: PALETTE.muted, 'font-size': 10.5, 'font-family': FONT_NUM }, `${fmtPts(r.d)}  [${Math.round(r.ci[0] * 100)}, ${Math.round(r.ci[1] * 100)}]`.replace(/-/g, '−')));
+      const status = verdictStatus(r);
+      second([`${fmtPts(r.d)}  [${Math.round(r.ci[0] * 100)}, ${Math.round(r.ci[1] * 100)}]`.replace(/-/g, '−'), true],
+        ...(status ? [[status, false] as [string, boolean]] : []));
     }
     svg.append(g);
   });

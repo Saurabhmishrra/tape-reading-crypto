@@ -54,13 +54,12 @@ describe('forestRows', () => {
       row({ side: 'resistance' }), row({ side: 'support' }), row({ type: 'wall', scope: null }),
     ]);
     const rows = forestRows(null, r2, { ...F, split: 'side' });
-    expect(rows.map((r) => r.label)).toEqual(['Forced flow · support', 'Forced flow · resistance', 'Wall']);
+    expect(rows.map((r) => [r.label, r.part])).toEqual([['Forced flow', 'support'], ['Forced flow', 'resistance'], ['Wall', null]]);
   });
   it('split by bucket orders <X, a-b ascending, then X+', () => {
     const r2 = card('tape_reader', ['16M+', '8-16M', '<8M', '16-32M'].map((bucket) => row({ bucket })));
     const rows = forestRows(null, r2, { ...F, split: 'bucket' });
-    expect(rows.map((r) => r.label)).toEqual(
-      ['Forced flow · <8M', 'Forced flow · 8-16M', 'Forced flow · 16-32M', 'Forced flow · 16M+']);
+    expect(rows.map((r) => r.part)).toEqual(['<8M', '8-16M', '16-32M', '16M+']);
   });
   it('swept view: swept difference, no interval, walls show pulled share without a dot', () => {
     const r2 = card('tape_reader', [row({}), row({ type: 'wall', scope: null, pulled_share: 0.22, swept_real: null, swept_placebo: null }), row({ type: 'pivot', scope: null })]);

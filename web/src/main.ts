@@ -130,6 +130,7 @@ store.on('ladderVenue', venue => {
 function setCoin(next: Coin) {
   if (next === store.get().coin && store.get().epoch) return;
   store.setCoin(next);
+  quotedBy = null;
   const coin = next, request = store.get().epoch;
   top.setCoin(coin);
   lab.setCoin(coin);

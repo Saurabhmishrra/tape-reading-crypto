@@ -101,7 +101,8 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
     if (ratio === null || !(ratio > 0)) {
       paceVal.textContent = '–';
       paceBar.style.width = '0%';
-      paceCap.textContent = p?.usualPerMin == null ? 'No baseline for this hour yet' : 'Warming up';
+      // No pace message yet (start, or just after a coin switch) is warming up, not a missing baseline.
+      paceCap.textContent = p !== null && p.usualPerMin == null ? 'No baseline for this hour yet' : 'Warming up';
       return;
     }
     paceVal.textContent = `${ratio.toFixed(1)}×`;

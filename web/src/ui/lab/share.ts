@@ -11,8 +11,8 @@ export function shareLayout(n: number) {
   const top = 190;
   const explainerY = CARD_H - 74;
   const rh = Math.min(48, (explainerY - 30 - top) / Math.max(1, rows));
-  const colD = 720, colV = 810, vFont = 16;
-  const longest = 'n=1000  worse than random'.length;
+  const colD = 700, colV = 770, vFont = 15;
+  const longest = 'n=1000  held 100 pts less often than random'.length;
   return { rows, top, rh, explainerY, lastBottom: top + rows * rh, colD, colV, rightEdge: colV + longest * vFont * 0.6 };
 }
 export const CREDIT = 'Designed and specified by @Saurabhmishrra · built with Claude.';
@@ -65,7 +65,14 @@ async function exportCard(rows: ForestRow[], meta: CardMeta, source: ForestRow['
     const cy = top + i * rh + rh / 2;
     const col = r.verdict === 'beats' ? PALETTE.holds : r.verdict === 'worse' ? PALETTE.breaks : PALETTE.muted;
     g.fillStyle = PALETTE.text; g.font = `500 20px ${FONT_UI}`;
-    g.fillText(r.label, labelX, cy + 7, x0 - labelX - 16);
+    const room = x0 - labelX - 16;
+    g.fillText(r.label, labelX, cy + 7, room);
+    if (r.part) {
+      const used = Math.min(room, g.measureText(r.label).width) + 10;
+      g.fillStyle = PALETTE.muted; g.font = `400 18px ${FONT_UI}`;
+      g.fillText(r.part, labelX + used, cy + 7, Math.max(10, room - used));
+      g.fillStyle = PALETTE.text; g.font = `500 20px ${FONT_UI}`;
+    }
     if (r.ci) {
       g.strokeStyle = col; g.lineWidth = 3;
       g.beginPath(); g.moveTo(sx(r.ci[0] * 100), cy); g.lineTo(sx(r.ci[1] * 100), cy); g.stroke();
@@ -73,8 +80,9 @@ async function exportCard(rows: ForestRow[], meta: CardMeta, source: ForestRow['
     g.fillStyle = col; g.beginPath(); g.arc(sx(r.d! * 100), cy, 8, 0, Math.PI * 2); g.fill();
     g.fillStyle = PALETTE.text; g.font = `500 18px ${FONT_NUM}`;
     g.fillText(`${fmtPts(r.d!)}`, L.colD, cy + 6);
-    g.fillStyle = PALETTE.muted; g.font = `400 16px ${FONT_NUM}`;
-    g.fillText(`n=${r.n}  ${words(r).replace(' · confirmed', '')}`, L.colV, cy + 6);
+    g.fillStyle = PALETTE.muted; g.font = `400 15px ${FONT_NUM}`;
+    g.fillText(`n=${r.n}`, L.colV, cy + 6);
+    g.fillText(words(r), L.colV + g.measureText(`n=${r.n}`).width + 14, cy + 6);
   });
   g.fillStyle = PALETTE.muted; g.font = `400 16px ${FONT_UI}`;
   g.fillText(`Each row: real levels vs 3 random placebo levels at the same distance. Rows need n ≥ ${MIN_N}. A lead, not proof.`, 48, CARD_H - 74);

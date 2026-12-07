@@ -3,6 +3,7 @@ import { fmtPx } from './rail/format';
 import { labSummaryParts } from './labSummary';
 import { gradeWords, levelName, levelState } from './map/levels';
 import type { GradedLevel } from './map/renderer';
+import { PHONE_QUERY } from './phone';
 
 const MINUS = '−';
 
@@ -67,7 +68,14 @@ export function mountNearest(store: Store): HTMLElement {
     list.replaceChildren(...above.slice().reverse().map(l => row(l, lastPx)), mid, ...below.map(l => row(l, lastPx)));
   }
 
-  for (const key of ['remote', 'reference', 'coin', 'lastPx', 'gradedLevels'] as const) store.on(key, draw);
+  // The block shows only on the phone layout; redrawing it every second while hidden or on desktop is wasted work.
+  const query = typeof matchMedia === 'function' ? matchMedia(PHONE_QUERY) : null;
+  const visible = () => !document.hidden && (query ? query.matches : true);
+  let stale = false;
+  const update = () => { if (visible()) { stale = false; draw(); } else stale = true; };
+  for (const key of ['remote', 'reference', 'coin', 'lastPx', 'gradedLevels'] as const) store.on(key, update);
+  query?.addEventListener('change', () => { if (stale || visible()) update(); });
+  document.addEventListener('visibilitychange', () => { if (stale) update(); });
   draw();
   return el;
 }

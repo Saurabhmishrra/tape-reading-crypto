@@ -2,7 +2,7 @@ import type { Coin, EpisodeRow, Scorecard } from '../../types';
 import { loadEpisodes } from '../../data/remote';
 import { fmtDay, fmtIst, fmtPts } from '../../util/format';
 import { fullPrice } from '../../app/ladderModel';
-import { canShare, forestRows, renderForest, verdictWords, type ForestFilters, type ForestRow } from './forest';
+import { canShare, forestRows, renderForest, verdictStatus, verdictWords, type ForestFilters, type ForestRow } from './forest';
 import { shareCard } from './share';
 
 interface Opt<T extends string> { v: T; t: string }
@@ -24,6 +24,13 @@ function seg<T extends string>(label: string, opts: Opt<T>[], cur: T, on: (v: T)
     box.append(b);
   }
   return wrap;
+}
+
+function textSpan(cls: string, text: string, tag: 'span' | 'small' = 'span'): HTMLElement {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.textContent = text;
+  return e;
 }
 
 const emptyRef: Scorecard = { version: 1, source: 'tape_reader', generated_ms: 0,
@@ -117,18 +124,25 @@ export function mountLab(panel: HTMLElement, onCoin: (coin: Coin) => void = () =
         label.type = 'button';
         label.addEventListener('click', () => void openEpisodes(row));
       }
-      label.textContent = row.label + (row.source === 'ref' ? ' · ref' : '');
+      label.className = 'compact-label';
+      label.textContent = row.label;
+      const head = document.createElement('div');
+      head.className = 'compact-head';
+      head.append(label, ...(row.part ? [textSpan('compact-part', row.part)] : []),
+        ...(row.source === 'ref' ? [textSpan('compact-ref', 'ref')] : []));
       const effect = document.createElement('span');
       effect.className = 'compact-effect num';
       effect.textContent = row.collecting ? `collecting ${row.n}/20` : row.d === null ? '—' : fmtPts(row.d);
-      const verdict = document.createElement('small');
-      verdict.textContent = verdictWords(row);
-      const rates = document.createElement('small');
-      rates.className = 'compact-effect num';
-      const pair = row.real === null || row.placebo === null ? ''
-        : `${Math.round(row.real * 100)}% vs ${Math.round(row.placebo * 100)}% · `;
-      rates.textContent = `${pair}n=${row.n}`;
-      item.append(label, effect, verdict, rates);
+      const verdict = document.createElement('div');
+      verdict.className = 'compact-verdict';
+      const status = verdictStatus(row);
+      verdict.append(textSpan('compact-words', verdictWords(row), 'small'), ...(status ? [textSpan('compact-status', status, 'small')] : []));
+      const rates = document.createElement('div');
+      rates.className = 'compact-rates';
+      rates.append(...(row.real === null || row.placebo === null ? []
+        : [textSpan('compact-effect num', `${Math.round(row.real * 100)}% vs ${Math.round(row.placebo * 100)}%`, 'small')]),
+      textSpan('compact-effect num', `n=${row.n}`, 'small'));
+      item.append(head, effect, verdict, rates);
       return item;
     }));
     const hasRef = rows.some(r => r.source === 'ref');
@@ -144,14 +158,15 @@ export function mountLab(panel: HTMLElement, onCoin: (coin: Coin) => void = () =
     const row = forestRows(device, emptyRef, { ...filters, split: 'none', view: 'held' })
       .find(r => r.source === 'live' && r.type === 'wall');
     const n = row?.n ?? 0;
-    deviceNote.textContent = `Walls graded on this device · n = ${n} · ${row && !row.collecting ? verdictWords(row) : 'collecting data'}`;
+    deviceNote.replaceChildren(textSpan('', 'Walls graded on this device'), textSpan('', `n = ${n}`),
+      textSpan('', row && !row.collecting ? verdictWords(row) : 'collecting data'));
   }
 
   async function openEpisodes(row: ForestRow) {
     const request = ++selected;
     const f = { ...filters };
     const title = document.createElement('h3');
-    title.textContent = `${row.label} · recent episodes`;
+    title.append(textSpan('', row.label), ...(row.part ? [textSpan('', row.part)] : []), textSpan('', 'recent episodes'));
     const status = document.createElement('p');
     status.textContent = 'Loading episodes…';
     details.replaceChildren(title, status);
@@ -162,15 +177,16 @@ export function mountLab(panel: HTMLElement, onCoin: (coin: Coin) => void = () =
       const history = (await Promise.all(days.map(day => loadEpisodes(day)))).flat();
       if (request !== selected) return;
       const scopeMatches = (r: EpisodeRow) => r.scope === null || r.scope === f.scope;
-      const splitMatches = (r: EpisodeRow) => f.split === 'none' || !row.label.includes(' · ')
-        || row.label.endsWith(` · ${f.split === 'side' ? r.side : r.bucket}`);
+      const splitMatches = (r: EpisodeRow) => f.split === 'none' || row.part === null
+        || row.part === (f.split === 'side' ? r.side : r.bucket);
       const recent = history.filter(r => !r.placebo && r.status === 'closed' && r.coin === f.coin
         && r.type === row.type && scopeMatches(r) && splitMatches(r)).sort((a, b) => b.close_ms - a.close_ms).slice(0, 12);
       status.textContent = recent.length ? '' : 'No matching episodes in the latest four UTC days.';
       const list = document.createElement('ul');
       for (const r of recent) {
         const item = document.createElement('li');
-        item.textContent = `${fmtDay(r.close_ms)} · ${fmtIst(r.close_ms)} · ${fullPrice(r.level)} · ${r.label.replaceAll('_', ' ')}`;
+        item.append(textSpan('', fmtDay(r.close_ms)), textSpan('', fmtIst(r.close_ms)), textSpan('num', fullPrice(r.level)),
+          textSpan('', r.label.replaceAll('_', ' ')));
         list.append(item);
       }
       if (recent.length) details.append(list);

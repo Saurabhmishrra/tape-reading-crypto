@@ -69,9 +69,10 @@ export function renderNotes(panel: HTMLElement, ref: Scorecard | null, offline =
         <li>The outcome is read over the next 60 minutes: did the level hold, or was it broken?</li>
         <li>The difference in held rate (real minus placebo) gets a 95% interval from a 6-hour block bootstrap, which resamples whole 6-hour windows so neighbouring episodes are not counted as independent.</li>
         <li>The oldest 70% of six-hour blocks are the discovery set and the newest 30% are held out. A result is exploratory when the discovery interval excludes 0.</li>
-        <li>A grade needs n ≥ 20 pairs. With fewer, the page says "not enough data" and shows no number.</li>
-        <li>A result is confirmed when at least 5 held-out blocks pass a one-sided t-test on their mean differences, all in the same direction, after a Holm correction across the exploratory rows only. An exploratory result is a lead, not proof. Until a live row is confirmed, the map uses the historical reference grade, which keeps its original rule.</li>
+        <li>A grade needs n ≥ 20 pairs. With fewer, the page says "collecting n of 20" and shows no number.</li>
+        <li>A result is confirmed when at least 5 held-out blocks pass a one-sided t-test on the held-out block mean differences, in the direction the discovery set found, after a Holm correction across the exploratory rows only. An exploratory result is a lead, not proof. Until a live row is confirmed, the map uses the historical reference grade, which keeps its original rule.</li>
       </ul>
-    </section>`;  const labels = panel.querySelectorAll<HTMLElement>('.notes-venues .vn');
+    </section>`;
+  const labels = panel.querySelectorAll<HTMLElement>('.notes-venues .vn');
   VENUES.forEach((v, i) => { labels[i]!.textContent = v.label; });
 }
