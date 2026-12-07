@@ -1,5 +1,5 @@
 import { VENUES } from '../config';
-import type { Coin, EpisodeRow, Liq, Trade, VenueId } from '../types';
+import type { Candle, Coin, EpisodeRow, Liq, Trade, VenueId } from '../types';
 import * as binance from '../feeds/binance';
 import * as bitget from '../feeds/bitget';
 import * as bybit from '../feeds/bybit';
@@ -19,7 +19,7 @@ import { PaceMeter } from '../engine/pace';
 import { ladderBins, TradedRing } from '../engine/ladder';
 import { CandleBuilder, fetchVenueKlines } from '../engine/candles';
 import { GapReconnect, SnapshotBackoff, SteadyPoll } from '../engine/backoff';
-import { CandleThrottle, pickReference } from '../engine/reference';
+import { CandleThrottle, pickReference, REFERENCE_ORDER } from '../engine/reference';
 import { ColumnScheduler } from '../engine/columns';
 import { fromVolume, HourlyVolume } from '../quality/metrics';
 import { WallRegistry } from '../walls/wallRegistry';
@@ -42,6 +42,8 @@ const HIDDEN_STOP_MS = 10 * 60_000;
 const MAX_PENDING_ABSORBS = 200;
 /** Venues with no sequence number: a book that stays stale this long is resubscribed (through the gap throttle). */
 const REFERENCE_HOLD_TICKS = 3;
+const STARTUP_CANDLE_VENUE = REFERENCE_ORDER[0]!;
+const CHART_CANDLE_LIMIT = 300;
 const MAX_PENDING_SWEEPS = 200;
 const STALE_RESUBSCRIBE = new Set<VenueId>(['kraken_spot', 'bitfinex_spot']);
 const STALE_RESUBSCRIBE_MS = 20_000;
@@ -91,6 +93,7 @@ export class Market {
   private histories = new Map<VenueId, CandleBuilder>();
   private klines = new Map<VenueId, { at: number; state: 'loading' | 'done' | 'failed' }>();
   private reference: VenueId | null = null;
+  private hadReference = false;
   private candlePosts = new CandleThrottle();
   private volumes = new HourlyVolume();
   private wallRegistry: WallRegistry;
@@ -140,6 +143,7 @@ export class Market {
 
   start() {
     const { coin } = this;
+    this.fetchMinutes(STARTUP_CANDLE_VENUE, this.clock());
     this.checkpoint(Date.now());
     this.openBinance('binance_perp');
     this.openBinance('binance_spot');
@@ -572,8 +576,10 @@ export class Market {
     this.sweeps.push(...this.sweepDetector.flush(this.clock()));
     if (this.sweeps.length > MAX_PENDING_SWEEPS) this.sweeps.splice(0, this.sweeps.length - MAX_PENDING_SWEEPS);
     if (this.sweeps.length) this.send({ kind: 'sweeps', coin, items: this.sweeps.splice(0) });
-    if (this.candleDirty && this.reference && this.candlePosts.due(Date.now())) {
-      this.send({ kind: 'candles', coin, candles: this.builder(this.reference).candles().slice(-300) });
+    const candleVenue = this.reference ?? (this.hadReference ? null : STARTUP_CANDLE_VENUE);
+    if (this.candleDirty && candleVenue && this.candlePosts.due(Date.now())) {
+      const candles = this.builder(candleVenue).candles().slice(-CHART_CANDLE_LIMIT);
+      if (candles.length) this.send({ kind: 'candles', coin, venue: candleVenue, candles });
       this.candleDirty = false;
     }
     this.persist();
@@ -588,9 +594,10 @@ export class Market {
   /**
    * Switches the reference venue: its candles, prints, pace and wall episodes follow; the old venue's stop.
    * A new pick must hold for three consecutive calls (one per second) before it takes over, except the first
-   * pick from nothing. Every switch refetches the 1m candles, so the series has no gap, and the 1h pace baseline.
+   * pick from nothing. The first pick can reuse prefetched history. Later picks refresh it.
    */
   private setReference(next: VenueId | null, now: number) {
+    const firstSelection = !this.hadReference;
     let switched = false;
     if (next === this.reference) this.pendingReference = null;
     else if (this.reference === null) switched = true;
@@ -602,6 +609,7 @@ export class Market {
     if (switched) {
       this.pendingReference = null;
       this.reference = next;
+      this.hadReference ||= next !== null;
       this.latest = null;
       this.candleDirty = true;
       this.pace.reset(now);
@@ -611,18 +619,25 @@ export class Market {
     const venue = this.reference;
     if (!venue) return;
     const k = this.klines.get(venue);
-    if (switched || !k || k.state === 'failed' && now - k.at >= 30_000) this.fetchMinutes(venue, now);
+    const candleAge = k ? now - k.at : Infinity;
+    if (!k || k.state === 'failed' && candleAge >= 30_000 ||
+      switched && k.state !== 'loading' && (!firstSelection || candleAge >= 10_000)) this.fetchMinutes(venue, now);
     const h = this.paceKlines.get(venue);
     if (switched || !h || h.state === 'failed' && now - h.at >= 30_000) this.fetchHours(venue, now);
   }
 
   private fetchMinutes(venue: VenueId, now: number) {
     this.klines.set(venue, { at: now, state: 'loading' });
-    void fetchVenueKlines(venue, this.coin, '1m', 1500).then(candles => {
+    const seed = (candles: Candle[]) => {
       if (this.closed) return;
-      this.builder(venue).seed(candles);
+      this.builder(venue).seed(candles, this.clock());
+      if (venue === this.reference || !this.hadReference && venue === STARTUP_CANDLE_VENUE) this.candleDirty = true;
+    };
+    void fetchVenueKlines(venue, this.coin, '1m', CHART_CANDLE_LIMIT, fetch, seed).then(candles => {
+      if (this.closed) return;
+      if (!candles.length) throw new Error('No candles returned');
+      seed(candles);
       this.klines.set(venue, { at: Date.now(), state: 'done' });
-      this.candleDirty = true;
     }).catch(() => { this.klines.set(venue, { at: Date.now(), state: 'failed' }); });
   }
 

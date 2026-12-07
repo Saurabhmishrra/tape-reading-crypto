@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { VENUES } from '../src/config';
 import { createStore } from '../src/app/state';
 import { mountDrawer } from '../src/ui/drawer';
@@ -16,23 +16,34 @@ describe('footer', () => {
 });
 
 describe('techno player', () => {
-  it('loads the playlist only on request and removes the player when closed', () => {
-    const { toggle, panel } = mountMusic();
-    expect(panel.hidden).toBe(true);
-    expect(panel.querySelector('iframe')).toBeNull();
+  it('plays on request, loads the full feed inline, and advances to the next set', async () => {
+    const first = 'https://traffic.libsyn.com/secure/drumcode/drumcodelive852_online.mp3?dest-id=52647';
+    const next = 'https://traffic.libsyn.com/secure/drumcode/next.mp3';
+    const fetchFeed = vi.fn(async () => new Response(`<rss><channel>
+      <item><title>DCR852 - Drumcode Radio Live - First</title><enclosure url="${first}" /></item>
+      <item><title>DCR851 - Drumcode Radio Live - Next</title><enclosure url="${next}" /></item>
+      <item><title>Outside source</title><enclosure url="https://example.com/other.mp3" /></item>
+    </channel></rss>`));
+    const el = mountMusic(fetchFeed);
+    const toggle = el.querySelector<HTMLButtonElement>('.music-toggle')!;
+    const audio = el.querySelector('audio')!;
+    const picker = el.querySelector('select')!;
+    const play = vi.spyOn(audio, 'play').mockResolvedValue();
+    expect(audio.hasAttribute('src')).toBe(false);
+    expect(fetchFeed).not.toHaveBeenCalled();
 
     toggle.click();
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(panel.hidden).toBe(false);
-    const player = new URL(panel.querySelector('iframe')!.src);
-    expect(player.hostname).toBe('w.soundcloud.com');
-    expect(player.searchParams.get('url')).toContain('/playlists/8751394');
-    expect(player.searchParams.get('auto_play')).toBe('false');
+    expect(audio.src).toBe(first);
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(el.querySelector('iframe')).toBeNull();
+    await vi.waitFor(() => expect([...picker.options].map(option => option.text)).toEqual(['DCR852 · First', 'DCR851 · Next']));
+    expect(picker.value).toBe(first);
 
-    toggle.click();
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(panel.hidden).toBe(true);
-    expect(panel.querySelector('iframe')).toBeNull();
+    audio.dispatchEvent(new Event('ended'));
+    expect(audio.src).toBe(next);
+    expect(play).toHaveBeenCalledTimes(2);
+    audio.dispatchEvent(new Event('pause'));
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
   });
 });
 

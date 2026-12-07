@@ -60,6 +60,15 @@ describe('map:view', () => {
     expect(seen.at(-1)!.plotWidth).toBe(800 - 69);
   });
 
+  it('opens the view from the grader snapshot before candles or books arrive', () => {
+    const { map, seen } = mount();
+    const before = Date.now();
+    map.setLevels([], 47_500);
+    flush();
+    expect(seen.at(-1)!.t1).toBeGreaterThanOrEqual(before);
+    expect(seen.at(-1)!.t1 - seen.at(-1)!.t0).toBe(5 * 60_000);
+  });
+
   it('fires at most once per frame, and not when nothing moved', () => {
     const { map, seen } = mount();
     map.setCandles([candle as never]);
@@ -139,6 +148,23 @@ describe('map:hole-fill (R35)', () => {
     const c = cols();
     expect(c[5]).toBeUndefined(); expect(c[9]).toBeUndefined(); expect(c[11]).toBeUndefined();
     expect(c[10]!.t).toBe(T + 10_000);
+  });
+
+  it('restores a late cache behind the live edge and leaves its gaps unpainted', () => {
+    const { map, cols } = mk();
+    const live = col(T + 5000);
+    map.pushColumn(live);
+    map.restoreColumns([col(T), col(T + 2000), col(T + 5000)], T + 6000);
+    expect(cols()[0]?.t).toBe(T);
+    expect(cols()[1]).toBeUndefined();
+    expect(cols()[2]?.t).toBe(T + 2000);
+    expect(cols()[5]).toBe(live);
+
+    map.reset();
+    map.restoreColumns([col(T)], T + 3000);
+    map.pushColumn(col(T + 3000));
+    expect(cols()[1]).toBeUndefined();
+    expect(cols()[2]).toBeUndefined();
   });
 
   it('fills are derived: not real columns for window or last-column logic', () => {

@@ -1,4 +1,4 @@
-# Tape reading-Crypto
+# Tape reading
 
 A BTC/ETH liquidity map that checks whether its plotted levels hold more or less often than matched random levels.
 
@@ -8,7 +8,7 @@ One screen, layout A. A top bar shows the coin switch, how many of the 12 venues
 
 ## The 12 venues
 
-The browser reads public books and trades from six perpetual venues (Binance, Bybit, OKX, Bitget, Deribit, Hyperliquid) and six spot venues (Binance, Bybit, OKX, Coinbase, Kraken, Bitfinex). Four of them quote in USD: Coinbase, Kraken, Bitfinex and the Deribit perp. They are drawn at their own prices, a few bps off the USDT books, and marked USD in the Venues and Notes panels. The heatmap starts collecting when the tab opens. Hyperliquid uses rounded depth for the heatmap and native depth for quote quality, the ladder, and the study. Kraken verifies its top-ten checksum before applying a book to live features. The Venues panel shows spread, observed depth and market-impact estimates for each, and how much of Hyperliquid open interest the map's levels cover.
+The browser reads public books and trades from six perpetual venues (Binance, Bybit, OKX, Bitget, Deribit, Hyperliquid) and six spot venues (Binance, Bybit, OKX, Coinbase, Kraken, Bitfinex). Four of them quote in USD: Coinbase, Kraken, Bitfinex and the Deribit perp. They are drawn at their own prices, a few bps off the USDT books, and marked USD in the Venues and Notes panels. The heatmap starts collecting when the tab opens and keeps the last five minutes of sampled depth for each coin in this browser so a reload can show those observations. Earlier unobserved depth stays blank. Candles and published levels load independently of this history. Hyperliquid uses rounded depth for the heatmap and native depth for quote quality, the ladder, and the study. Kraken verifies its top-ten checksum before applying a book to live features. The Venues panel shows spread, observed depth and market-impact estimates for each, and how much of Hyperliquid open interest the map's levels cover.
 
 ## Grading
 
@@ -17,7 +17,7 @@ The grader uses closed Hyperliquid candles. It starts an episode when price come
 ## Order-flow research
 
 - **Flow** separates spot venues from the perpetual venues. It shows rolling taker buy and sell notional, session CVD, a price-by-price trade footprint, changes in observed resting bid and ask size, and public open interest and funding. Removed resting size can include fills. USD-quoted and USDT-quoted prices keep their native units. Basis is shown against the active reference book.
-- **Replay** records accepted events and native book checkpoints in browser storage, but only after you press Record. Nothing is recorded before that, and recording stops on its own after 10 minutes with the tab hidden. Each Record period creates a separate session. The page reports retained recording time, and says so when the buffer overflows or storage fails. It also marks late and duplicate events, sequence discontinuities when the feed exposes them, and reconnects. Replay follows receive order and can export the capture window and complete observable book state. Raw capture rolls at 192 MiB or two days when new data arrives. The public feeds can publish aggregated trades and depth snapshots.
+- **Replay** records accepted events and native book checkpoints in browser storage after you press Record. Recording stops on its own after 10 minutes with the tab hidden. Each Record period creates a separate session. The page reports retained recording time, and says so when the buffer overflows or storage fails. It also marks late and duplicate events, sequence discontinuities when the feed exposes them, and reconnects. Replay follows receive order and can export the capture window and complete observable book state. Raw capture rolls at 192 MiB or two days when new data arrives. The public feeds can publish aggregated trades and depth snapshots.
 - **Study** tracks trades at the best quote after repeated displayed size additions. It compares 1s, 5s, and 30s absorption markouts against matched hits and a best-quote imbalance baseline. Markouts are mid-price moves in bps, positive when the price moves against the side that hit the book; there are no simulated orders. Study observations roll at 48 MiB or 14 days. Results stay exploratory until purged held-out evidence passes correction across the nine comparisons.
 
 ## Run locally

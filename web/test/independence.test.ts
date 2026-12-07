@@ -14,7 +14,7 @@ const URL_RE = /(?:https?|wss?):\/\/([A-Za-z0-9.-]+)/gi;
 const BANNED = ['liquidity' + 'mapper', 'hyper' + 'tracker'];
 const root = join(__dirname, '..');
 const musicSource = join(root, 'src', 'ui', 'music.ts');
-const musicHosts = new Set(['soundcloud.com', 'w.soundcloud.com', 'api.soundcloud.com']);
+const musicHosts = new Set(['rss.libsyn.com', 'traffic.libsyn.com']);
 
 function walk(p: string): string[] {
   if (statSync(p).isFile()) return [p];

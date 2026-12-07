@@ -7,8 +7,8 @@ import './ui/styles.css';
 import { VENUES } from './config';
 import { createStore } from './app/state';
 import { detectHits } from './app/hits';
-import { REFERENCE_ORDER } from './engine/reference';
 import { DATA_POLL_MS, loadRemote } from './data/remote';
+import { HeatHistory } from './data/heatHistory';
 import { binFor } from './book/grid';
 import { fetchKlines } from './engine/candles';
 import { gradeFor } from './grade/gradeFor';
@@ -69,8 +69,7 @@ eventsCell.setAttribute('aria-label', 'Events');
 rail.append(ladderCell, tapeCell, eventsCell);
 const bottomBar = document.createElement('div');
 bottomBar.className = 'bottom-bar';
-const music = mountMusic();
-bottomBar.append(drawer.el, music.toggle, music.panel, mountFooter());
+bottomBar.append(drawer.el, mountMusic(), mountFooter());
 app.append(top.el, nearest, mapCell, stripCell, rail, phone.el, bottomBar);
 
 const canvas = mapCell.querySelector<HTMLCanvasElement>('canvas')!;
@@ -96,6 +95,7 @@ let demoLive: Scorecard | null = null;
 let demoTimer: ReturnType<typeof setInterval> | undefined;
 let profile: number[] | null = null;
 let worker: Worker | null = null;
+let heatHistory = !demoMode && typeof indexedDB !== 'undefined' ? new HeatHistory() : null;
 
 function tick() {
   const now = Date.now();
@@ -104,12 +104,13 @@ function tick() {
 
 /** The map's source label: the store's reference venue (else the venue that last quoted), plus what the candles are. */
 let quotedBy: VenueId | null = null;
+let candleVenue: VenueId | null = null;
 function showSource(quoted: VenueId | null) {
   if (quoted) quotedBy = quoted;
-  const id = store.get().referenceVenue ?? quotedBy;
+  const id = candleVenue ?? store.get().referenceVenue ?? quotedBy;
   if (!id) return;
   const label = VENUES.find(v => v.id === id)?.label ?? id;
-  chart.setSource(REFERENCE_ORDER.includes(id) ? `${label}, 1-minute candles` : label);
+  chart.setSource(candleVenue ? `${label}, 1-minute candles` : label);
 }
 
 function gradeLevels() {
@@ -131,7 +132,15 @@ function gradeLevels() {
   store.set({ gradedLevels: graded });
 }
 
-store.on('gradedLevels', graded => map.setLevels(graded));
+store.on('gradedLevels', graded => {
+  const { coin, remote, lastPx } = store.get();
+  const price = remote?.levels?.coins[coin].price ?? 0;
+  map.setLevels(graded, price);
+  if (!demoMode && price > 0 && !lastPx && !candleVenue) {
+    chart.setQuote(coin, price);
+    chart.setSource('Grader snapshot');
+  }
+});
 store.on('ladderVenue', venue => {
   worker?.postMessage({ kind: 'ladderVenue', venue } satisfies WorkerIn);
   // The demo's book is synthetic and the same for every venue: answer for the selected one.
@@ -143,6 +152,7 @@ function setCoin(next: Coin) {
   if (next === store.get().coin && store.get().epoch) return;
   store.setCoin(next);
   quotedBy = null;
+  candleVenue = null;
   const coin = next, request = store.get().epoch;
   top.setCoin(coin);
   lab.setCoin(coin);
@@ -164,6 +174,9 @@ function setCoin(next: Coin) {
   worker?.postMessage({ kind: 'setCoin', coin } satisfies WorkerIn);
   // The worker builds a new market with the ladder on 'all'; put the user's choice back.
   worker?.postMessage({ kind: 'ladderVenue', venue: store.get().ladderVenue } satisfies WorkerIn);
+  void heatHistory?.read(coin).then(columns => {
+    if (request === store.get().epoch) map.restoreColumns(columns);
+  }).catch(() => { heatHistory = null; });
   void fetchKlines(next, '1h', 720).then(bars => {
     if (request !== store.get().epoch) return;
     profile = hourOfWeekProfile(bars.filter(k => k.t + 3_600_000 <= Date.now()));
@@ -222,7 +235,10 @@ function wireWorker() {
     const coin = store.get().coin;
     if (data.coin !== coin) return;
     switch (data.kind) {
-      case 'column': map.pushColumn(data.col); break;
+      case 'column':
+        map.pushColumn(data.col);
+        void heatHistory?.save(coin, data.col).catch(() => { heatHistory = null; });
+        break;
       case 'gap': break; // The strip's fixed cadence leaves the missing interval blank.
       case 'tick':
         store.set({ lastPx: data.px });
@@ -231,7 +247,13 @@ function wireWorker() {
         map.setPrice(data.px);
         gradeLevels();
         break;
-      case 'candles': map.setCandles(data.candles); break;
+      case 'candles': {
+        candleVenue = data.venue;
+        map.setCandles(data.candles);
+        if (!store.get().lastPx) chart.setQuote(coin, data.candles.at(-1)?.c ?? null);
+        showSource(null);
+        break;
+      }
       case 'prints': {
         map.addPrints(data.items);
         const { gradedLevels, hits } = store.get();

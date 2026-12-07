@@ -32,6 +32,31 @@ const snap = (venue: VenueId, bid: number[], ask: number[], seq = 1000): BookMsg
   bids: bid.map(p => [p, 1] as [number, number]), asks: ask.map(p => [p, 1] as [number, number]),
 });
 
+it('publishes recent candles before any book connects', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.UTC(2026, 11, 7, 12));
+  vi.stubGlobal('WebSocket', FakeSocket);
+  posted.length = 0;
+  const fetchMock = vi.fn(async (url: string) => {
+    if (!url.includes('interval=1m&limit=300')) throw new Error('offline');
+    return Response.json([[Date.now() - 60_000, 100, 102, 99, 101, 1, 0, 101]]);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const market = new Market('BTC');
+  try {
+    market.start();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(posted).toContainEqual({ kind: 'candles', coin: 'BTC', venue: 'binance_perp',
+      candles: [{ t: Date.UTC(2026, 11, 7, 11, 59), o: 100, h: 102, l: 99, c: 101, v: 101 }] });
+    expect(posted).not.toContainEqual(expect.objectContaining({ kind: 'column' }));
+  } finally {
+    market.close();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.stubGlobal('self', globalThis);
+  }
+});
+
 describe('A1 (R37): Binance re-snapshots when mid nears a frozen coverage edge', () => {
   it('nearSnapshotEdge: only Binance perp and spot, and only inside a quarter of the span', () => {
     const b = new VenueBook('binance_perp');

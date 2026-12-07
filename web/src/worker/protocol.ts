@@ -23,7 +23,7 @@ export type WorkerOut = { coin: Coin } & (
   | { kind: 'column'; col: GridColumn }
   | { kind: 'gap'; range: [number, number] }
   | { kind: 'tick'; t: number; px: number; venue: VenueId }
-  | { kind: 'candles'; candles: Candle[] }
+  | { kind: 'candles'; venue: VenueId; candles: Candle[] }
   | { kind: 'prints' | 'tape'; items: Trade[] }
   | { kind: 'liqs'; items: Liq[] }
   | { kind: 'absorb'; items: Absorb[] }

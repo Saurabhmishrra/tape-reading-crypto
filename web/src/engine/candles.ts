@@ -7,9 +7,12 @@ export class CandleBuilder {
   private series: Candle[] = [];
   private lastPriceTime = 0;
 
-  seed(rest: Candle[]) {
+  seed(rest: Candle[], now = Date.now()) {
     const initial = new Map(rest.map(c => [c.t, c]));
-    for (const c of this.series) initial.set(c.t, c);
+    for (const c of this.series) {
+      // The exchange has the full OHLC for closed minutes, including trades before the tab connected.
+      if (!initial.has(c.t) || c.t + MINUTE > now) initial.set(c.t, c);
+    }
     this.series = [...initial.values()].sort((a, b) => a.t - b.t).slice(-LIMIT);
   }
 
@@ -68,7 +71,7 @@ export async function fetchKlines(coin: Coin, interval: Interval, limit: number,
 }
 
 /** OKX history, newest first, 100 rows a page, paged back with `after`. `v` is volCcyQuote (index 7). */
-async function okxKlines(coin: Coin, interval: Interval, limit: number, fetchFn: typeof fetch) {
+async function okxKlines(coin: Coin, interval: Interval, limit: number, fetchFn: typeof fetch, onLatest?: (bars: Candle[]) => void) {
   const bar = interval === '1h' ? '1H' : '1m';
   const out: Candle[] = [];
   let after: string | null = null;
@@ -80,6 +83,7 @@ async function okxKlines(coin: Coin, interval: Interval, limit: number, fetchFn:
     const page = body.data.filter((r: unknown) => Array.isArray(r) && r.length >= 8);
     if (!page.length) break;
     for (const r of page) out.push({ t: Number(r[0]), o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]), v: Number(r[7]) });
+    if (after === null && page.length === 100 && out.length < limit) onLatest?.(finite(out));
     after = String(page[page.length - 1][0]);
     if (page.length < 100) break;
   }
@@ -129,10 +133,11 @@ async function bitgetKlines(coin: Coin, interval: Interval, limit: number, fetch
 }
 
 /** Candle history from a reference venue's REST, ascending, with `v` as quote volume (USD). */
-export function fetchVenueKlines(venue: VenueId, coin: Coin, interval: Interval, limit: number, fetchFn: typeof fetch = fetch) {
+export function fetchVenueKlines(venue: VenueId, coin: Coin, interval: Interval, limit: number,
+  fetchFn: typeof fetch = fetch, onLatest?: (bars: Candle[]) => void) {
   switch (venue) {
     case 'binance_perp': return fetchKlines(coin, interval, limit, true, fetchFn);
-    case 'okx_perp': return okxKlines(coin, interval, limit, fetchFn);
+    case 'okx_perp': return okxKlines(coin, interval, limit, fetchFn, onLatest);
     case 'bybit_perp': return bybitKlines(coin, interval, limit, fetchFn);
     case 'bitget_perp': return bitgetKlines(coin, interval, limit, fetchFn);
     default: return Promise.reject(new Error(`Kline fetcher not wired for ${venue}`));

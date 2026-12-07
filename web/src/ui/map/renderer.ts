@@ -58,6 +58,7 @@ export class MapRenderer {
   private feedAvailable = false;
   private targetT1: number | null = null;
   private viewSet = false;
+  private fittedCandles = false;
   private timeWindow: number;
   private lastPrice = 0;
   private layers: Record<ChartLayer, boolean> = { trades: true, liquidations: true, levels: true };
@@ -65,6 +66,7 @@ export class MapRenderer {
   private cols: Array<GridColumn | undefined> = [];
   private colT0 = 0;
   private colMs: number;
+  private receivedColumn = false;
   private bin = 1;
   private stripTop = 0; // price at the top edge of strip row 0
   private strip: HTMLCanvasElement;
@@ -124,10 +126,12 @@ export class MapRenderer {
     this.view = { t0: 0, t1: 1, p0: 0, p1: 1 };
     this.live = true;
     this.viewSet = false;
+    this.fittedCandles = false;
     this.lastPrice = 0;
     this.feedAvailable = false;
     this.targetT1 = null;
     this.cols = [];
+    this.receivedColumn = false;
     this.candles = [];
     this.prints = [];
     this.liqs = [];
@@ -181,7 +185,8 @@ export class MapRenderer {
     // Fill a short hole (<= MAX_FILL_HOLE columns) with this column so the map shows no stripe.
     // Only when idx is past the newest index: out-of-order / duplicate columns never fill.
     const newest = this.cols.length - 1;
-    const fillFrom = newest >= 0 && idx > newest + 1 && idx - newest - 1 <= MAX_FILL_HOLE ? newest + 1 : idx;
+    const fillFrom = this.receivedColumn && idx > newest + 1 && idx - newest - 1 <= MAX_FILL_HOLE ? newest + 1 : idx;
+    this.receivedColumn = true;
     // The fills hold a reference to the same column object: columns are immutable once pushed
     // (nothing mutates bids/asks/t), so sharing is safe and costs no memory. isFill() tells them apart.
     for (let i = fillFrom; i <= idx; i++) this.cols[i] = c;
@@ -197,6 +202,33 @@ export class MapRenderer {
       this.targetT1 = c.t + this.colMs;
       this.followPrice();
     }
+    this.invalidate();
+  }
+
+  /** Merge the observed samples without interpolating over time when this page was closed. */
+  restoreColumns(history: GridColumn[], now = Date.now()): void {
+    const cached = history.at(-1);
+    if (!cached) return;
+    const live = this.lastColumn();
+    const last = live && live.t >= cached.t ? live : cached;
+    const oldest = Math.min(history[0]!.t, live ? this.colT0 : cached.t);
+    const { cols: capacity } = stripGeometry(last.bids.length);
+    const start = Math.max(oldest, last.t - (capacity - 1) * this.colMs);
+    const columns: Array<GridColumn | undefined> = [];
+    for (const c of history) {
+      if (c.t >= start) columns[(c.t - start) / this.colMs] = c;
+    }
+    this.cols.forEach((c, i) => {
+      const at = (this.colT0 - start) / this.colMs + i;
+      if (c && at >= 0 && (!columns[at] || !this.isFill(i))) columns[at] = c;
+    });
+    this.colT0 = start;
+    this.cols = columns;
+    this.bin = last.bin;
+    this.winAt = columns.length;
+    if (!live) this.win = autoWindow([last.bids, last.asks]);
+    this.rebuildStrip(last);
+    if (!this.viewSet) this.fitView(now, last.p0 + last.bids.length * last.bin / 2, last.bids.length * last.bin / 4);
     this.invalidate();
   }
 
@@ -223,14 +255,21 @@ export class MapRenderer {
   setCandles(c: Candle[]): void {
     this.candles = c;
     const last = c.at(-1);
-    if (!this.viewSet && last && this.source === 'live') {
-      this.fitView(last.t + 60_000, last.c, last.c * .004);
+    if (last && this.live && this.source === 'live' && (!this.viewSet || !this.fittedCandles && c.length > 1)) {
+      this.fitView(this.targetT1 ?? Math.min(Date.now(), last.t + 60_000), last.c, last.c * .004);
+      this.fittedCandles = c.length > 1;
     }
     this.invalidate();
   }
   addPrints(t: Trade[]): void { this.prints = pruneBefore([...this.prints, ...t], this.colT0); this.invalidate(); }
   addLiqs(l: Liq[]): void { this.liqs = pruneBefore([...this.liqs, ...l], this.colT0); this.invalidate(); }
-  setLevels(l: GradedLevel[]): void { this.levels = l; this.invalidate(); }
+  setLevels(l: GradedLevel[], snapshotPrice = 0): void {
+    this.levels = l;
+    if (!this.viewSet && this.live && this.source === 'live' && snapshotPrice > 0) {
+      this.fitView(Date.now(), snapshotPrice, snapshotPrice * .004);
+    }
+    this.invalidate();
+  }
   /** Level hits from the store (any order). */
   setHits(h: Hit[]): void { this.hits = h; this.invalidate(); }
 
@@ -506,8 +545,16 @@ export class MapRenderer {
       return { text: this.source === 'demo' ? 'Demo paused, double-click to resume' : 'Paused, double-click to return to live', tone: 'warn' };
     }
     if (this.source === 'demo') return { text: 'Demo', tone: 'idle' };
-    if (this.feedAvailable) return { text: 'Live', tone: 'ok' };
-    return { text: this.cols.length ? 'Feeds paused' : 'Connecting', tone: 'warn' };
+    if (this.feedAvailable) {
+      const start = Math.floor((this.view.t0 - this.colT0) / this.colMs);
+      const end = Math.floor((this.view.t1 - this.colT0 - 1) / this.colMs);
+      for (let i = start; i <= end; i++) {
+        if (!this.cols[i]) return { text: 'Live · partial depth history', tone: 'ok' };
+      }
+      return { text: 'Live', tone: 'ok' };
+    }
+    const text = this.receivedColumn ? 'Feeds paused' : this.cols.length ? 'Connecting · recent depth' : 'Connecting';
+    return { text, tone: 'warn' };
   }
 
   private drawHeat(g: CanvasRenderingContext2D, p: Plot): void {

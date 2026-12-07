@@ -43,7 +43,7 @@ async function exportCard(rows: ForestRow[], meta: CardMeta, source: ForestRow['
   ramp.addColorStop(0, PALETTE.rule2); ramp.addColorStop(1, PALETTE.text);
   g.fillStyle = ramp; g.fillRect(0, 0, CARD_W, 6);
   g.textBaseline = 'alphabetic';
-  g.fillStyle = PALETTE.text; g.font = `700 34px ${FONT_UI}`; g.fillText('Tape reading-Crypto', 48, 72);
+  g.fillStyle = PALETTE.text; g.font = `700 34px ${FONT_UI}`; g.fillText('Tape reading', 48, 72);
   g.fillStyle = PALETTE.muted; g.font = `400 20px ${FONT_UI}`;
   const range = `${fmtDay(meta.window.from_ms)} to ${fmtDay(meta.window.to_ms)}`;
   const subtitle = source === 'ref' ? `Historical reference sample · ${range}` : `Held vs random · ${range}`;
