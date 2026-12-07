@@ -21,7 +21,7 @@ const snap = (o: Partial<LadderSnapshot> = {}): LadderSnapshot => {
   const bids = new Array(81).fill(0), asks = new Array(81).fill(0);
   for (let i = 0; i <= 40; i++) bids[i] = 100_000 + i * 1000;
   for (let i = 40; i < 81; i++) asks[i] = 50_000;
-  return { kind: 'ladder', coin: 'BTC', venue: 'all', t: 0, p0: 44_600, bin: 10, bids, asks,
+  return { kind: 'ladder', coin: 'BTC', venue: 'all', t: Date.now(), p0: 44_600, bin: 10, bids, asks,
     tradedBuy: new Array(81).fill(0), tradedSell: new Array(81).fill(0), ...o } as LadderSnapshot;
 };
 const MID = 45_003; // bin index 40 (price 45,000); the 23 rows are 44,890 to 45,110
@@ -347,6 +347,30 @@ describe('ladder resets', () => {
       store.set({ ladder: snap({ venue: 'okx_perp' }) });
       vi.advanceTimersByTime(500);
       expect(root.querySelectorAll('.lrow')).toHaveLength(23);
+    } finally { vi.useRealTimers(); }
+  });
+  it('A2: an empty ladder, or one older than 3 s, says the book is missing', () => {
+    vi.useFakeTimers();
+    try {
+      const store = createStore('BTC');
+      const root = document.createElement('section');
+      mountBookLadder(root, store);
+      store.set({ lastPx: MID, ladderVenue: 'okx_perp' });
+      store.set({ ladder: snap({ venue: 'okx_perp', t: Date.now() }) });
+      vi.advanceTimersByTime(500);
+      expect(root.querySelectorAll('.lrow')).toHaveLength(23);
+      // The worker's empty ladder for a venue with no live book.
+      store.set({ ladder: snap({ venue: 'okx_perp', t: Date.now(), p0: 0, bids: [], asks: [], tradedBuy: [], tradedSell: [] }) });
+      vi.advanceTimersByTime(500);
+      expect(root.querySelectorAll('.lrow')).toHaveLength(0);
+      expect(root.querySelector('.rail-wait')!.textContent).toBe('Waiting for OKX perp\'s book');
+      // Rows come back, then no ladder message at all for 3 s: stale on the page's own clock.
+      store.set({ ladder: snap({ venue: 'okx_perp', t: Date.now() }) });
+      vi.advanceTimersByTime(500);
+      expect(root.querySelectorAll('.lrow')).toHaveLength(23);
+      vi.advanceTimersByTime(3600);
+      expect(root.querySelectorAll('.lrow')).toHaveLength(0);
+      expect(root.querySelector('.rail-wait')!.textContent).toBe('Waiting for OKX perp\'s book');
     } finally { vi.useRealTimers(); }
   });
 });

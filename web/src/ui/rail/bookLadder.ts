@@ -43,7 +43,8 @@ export function tradedMap(s: LadderSnapshot): Map<number, [number, number]> {
  */
 export function ladderView(s: LadderSnapshot | null, levels: readonly GradedLevel[], mid: number,
   traded: Map<number, [number, number]>, rows = 23): LadderRow[] {
-  if (!s || !(mid > 0) || !(s.bin > 0)) return [];
+  // An empty ladder is the worker saying the chosen venue has no live book.
+  if (!s || !s.bids.length || !(mid > 0) || !(s.bin > 0)) return [];
   const c = Math.floor((mid - s.p0) / s.bin);
   const top = c + Math.floor(rows / 2), bottom = top - rows + 1;
   const at = (arr: number[], i: number) => (i >= 0 && i < HALF * 2 + 1 ? arr[i] ?? 0 : 0);
@@ -151,6 +152,7 @@ export function mountBookLadder(root: HTMLElement, store: Store) {
 
   let last = 0, timer: ReturnType<typeof setTimeout> | undefined, dirty = false;
   let staleTimer: ReturnType<typeof setTimeout> | undefined, timedOut = false;
+  let silentTimer: ReturnType<typeof setTimeout> | undefined;
   const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
   function render() {
@@ -166,10 +168,11 @@ export function mountBookLadder(root: HTMLElement, store: Store) {
       if (timedOut) body.replaceChildren(el('p', 'rail-wait', `Waiting for ${who}'s book`));
       return;
     }
-    const snap = ladder && ladder.coin === coin ? ladder : null;
+    // A ladder the worker stopped refreshing (its venue went down) is as good as none.
+    const snap = ladder && ladder.coin === coin && Date.now() - ladder.t <= STALE_MS ? ladder : null;
     const rows = ladderView(snap, gradedLevels, lastPx, snap ? tradedMap(snap) : new Map());
     if (!rows.length) {
-      body.replaceChildren(el('p', 'rail-wait', 'Waiting for the book'));
+      body.replaceChildren(el('p', 'rail-wait', ladderVenue === 'all' ? 'Waiting for the book' : `Waiting for ${who}'s book`));
       return;
     }
     const w = reference?.window;
@@ -183,17 +186,22 @@ export function mountBookLadder(root: HTMLElement, store: Store) {
     timer = setTimeout(render, Math.max(0, MIN_GAP_MS - (Date.now() - last)));
   }
   const offs = [
-    store.on('ladder', schedule), store.on('gradedLevels', schedule),
+    store.on('ladder', () => {
+      clearTimeout(silentTimer);
+      silentTimer = setTimeout(() => { if (hidden()) dirty = true; else render(); }, STALE_MS + 50);
+      schedule();
+    }),
+    store.on('gradedLevels', schedule),
     store.on('ladderVenue', () => {
       timedOut = false; clearTimeout(staleTimer);
       staleTimer = setTimeout(() => { timedOut = true; if (hidden()) dirty = true; else render(); }, STALE_MS);
       schedule();
     }),
     // A coin switch clears at once: the old coin's rows and bin size never show.
-    store.on('epoch', () => { timedOut = false; clearTimeout(staleTimer); render(); }),
+    store.on('epoch', () => { timedOut = false; clearTimeout(staleTimer); clearTimeout(silentTimer); render(); }),
   ];
   const onVis = () => { if (!hidden() && dirty) schedule(); };
   document.addEventListener('visibilitychange', onVis);
   render();
-  return { render, destroy() { for (const o of offs) o(); document.removeEventListener('visibilitychange', onVis); clearTimeout(timer); clearTimeout(staleTimer); } };
+  return { render, destroy() { for (const o of offs) o(); document.removeEventListener('visibilitychange', onVis); clearTimeout(timer); clearTimeout(staleTimer); clearTimeout(silentTimer); } };
 }

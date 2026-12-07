@@ -31,6 +31,7 @@ export function detectHits(events: (Trade | Sweep)[], levels: GradedLevel[], coi
   for (const e of events) {
     let lo: number, hi: number, px: number, usd: number, sweep: boolean;
     if (isSweep(e)) {
+      if (e.usdOnly) continue; // R38: a USD-venue range sits off the USDT books
       lo = Math.min(e.pxFrom, e.pxTo); hi = Math.max(e.pxFrom, e.pxTo); px = e.pxTo; usd = e.usd; sweep = true;
     } else {
       if (USD_QUOTED.has(e.venue) || e.usd < HIT_PRINT_USD[coin]) continue;

@@ -1,7 +1,9 @@
 import type { Coin, Trade, VenueId } from '../types';
 import { VENUES } from '../config';
 
-export interface Sweep { t: number; side: 'buy' | 'sell'; usd: number; venues: VenueId[]; pxFrom: number; pxTo: number; prints: number }
+export interface Sweep { t: number; side: 'buy' | 'sell'; usd: number; venues: VenueId[]; pxFrom: number; pxTo: number; prints: number;
+  /** Only USD-quoted venues printed: the range is not usable for hits (R38). */
+  usdOnly?: boolean }
 
 export const SWEEP_WINDOW_MS = 100;
 /** Lateness allowance on the local clock: venues deliver prints 100-300 ms apart. */
@@ -53,11 +55,14 @@ export class SweepDetector {
     const { multi, single } = SWEEP_USD[this.coin];
     if (!(venues.size >= 2 && usd >= multi || usd >= single)) return null;
     // The move is read on one venue: venues quote a few dollars apart, and that offset is not movement.
-    // Each venue walks from its first print to its extreme in the sweep direction; the largest walk wins, and
-    // ties (including a zero move) go to the first non-USD venue in lane order.
-    const rank = new Map(VENUES.map((v, i) => [v.id, (v.quote === 'USD' ? VENUES.length : 0) + i]));
+    // Each venue walks from its first print to its extreme in the sweep direction. R38: the largest walk among
+    // non-USD venues wins (ties go to lane order); a sweep printed only on USD venues keeps its own range, flagged.
+    const usdVenues = new Set(VENUES.filter(v => v.quote === 'USD').map(v => v.id));
+    const usdOnly = [...venues].every(id => usdVenues.has(id));
+    const rank = new Map(VENUES.map((v, i) => [v.id, i]));
     let best: { rank: number; from: number; to: number } | null = null, bestMove = -1;
     for (const id of venues) {
+      if (!usdOnly && usdVenues.has(id)) continue;
       const own = prints.filter(p => p.venue === id);
       const from = own[0]!.px;
       const to = side === 'buy' ? Math.max(...own.map(p => p.px)) : Math.min(...own.map(p => p.px));
@@ -65,6 +70,6 @@ export class SweepDetector {
       if (move > bestMove || (move === bestMove && r < best!.rank)) { best = { rank: r, from, to }; bestMove = move; }
     }
     return { t: prints[0]!.t, side, usd, venues: VENUES.map(v => v.id).filter(id => venues.has(id)),
-      pxFrom: best!.from, pxTo: best!.to, prints: prints.length };
+      pxFrom: best!.from, pxTo: best!.to, prints: prints.length, ...(usdOnly && { usdOnly: true }) };
   }
 }

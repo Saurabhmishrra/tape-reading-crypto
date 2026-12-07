@@ -111,7 +111,8 @@ export function createStore(coin: Coin = 'BTC') {
         const spot = tape.findIndex(n => n.kind === 'absorb' && cohort(n) === cohort(item));
         const pending = fresh.findIndex(n => n.kind === 'absorb' && cohort(n) === cohort(item));
         if (spot >= 0) tape[spot] = note;
-        else if (pending >= 0) fresh[pending] = note;        else if (item.takerUsd >= ABSORB_NOTE_USD[state.coin]) fresh.push(note);
+        else if (pending >= 0) fresh[pending] = note;
+        else if (item.takerUsd >= ABSORB_NOTE_USD[state.coin]) fresh.push(note);
       }
       set({ absorbs: newest(absorbs, CAPS.absorbs), tapeNotes: addNotes(fresh, tape) });
     },

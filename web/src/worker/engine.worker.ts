@@ -45,6 +45,8 @@ const REFERENCE_HOLD_TICKS = 3;
 const MAX_PENDING_SWEEPS = 200;
 const STALE_RESUBSCRIBE = new Set<VenueId>(['kraken_spot', 'bitfinex_spot']);
 const STALE_RESUBSCRIBE_MS = 20_000;
+/** R37: least time between two drift snapshots of one Binance book. */
+const DRIFT_COOLDOWN_MS = 30_000;
 
 const worker = self as unknown as {
   onmessage: (event: MessageEvent<WorkerIn>) => void;
@@ -286,14 +288,14 @@ export class Market {
       },
     }));
     const book = this.books.get(venue)!;
-    let buffer: BookMsg[] = [], revision = 0, connected = false, fetching = false;
+    let buffer: BookMsg[] = [], revision = 0, connected = false, fetching = false, drifting = false, driftAt = 0;
     const backoff = new SnapshotBackoff();
     const allowed = () => backoff.next(Date.now()) === 0;
     const sync = () => {
       if (fetching || !connected || this.closed || !allowed()) return;
       fetching = true;
       const generation = revision;
-      const settled = () => { if (revision === generation) fetching = false; };
+      const settled = () => { if (revision === generation) { fetching = false; drifting = false; } };
       void binance.fetchSnapshot(coin, venue).then(snapshot => {
         backoff.ok(Date.now());
         if (this.closed || generation !== revision) return;
@@ -334,12 +336,23 @@ export class Market {
             if (book.needsSnapshot) {
               buffer.push(event);
               sync();
+            } else if (drifting && buffer.length < 1000) {
+              // A drift snapshot replaces a live book: deltas that arrive meanwhile are replayed on top of it.
+              buffer.push(event);
             }
           }
         }
       },
     }));
-    this.every(() => { if (book.needsSnapshot) sync(); }, 1000);
+    this.every(() => {
+      if (book.needsSnapshot) { sync(); return; }
+      // R37: the REST snapshot froze coverage; ask for a new one before mid runs past it (through the same backoff).
+      const now = Date.now();
+      if (fetching || !connected || now - driftAt < DRIFT_COOLDOWN_MS || !book.nearSnapshotEdge() || !allowed()) return;
+      driftAt = now;
+      drifting = true;
+      sync();
+    }, 1000);
   }
 
   private openOther(venue: VenueId, url: string, onOpen: (ws: WebSocket) => void,
@@ -557,6 +570,8 @@ export class Market {
       this.latest = null;
       this.candleDirty = true;
       this.pace.reset(now);
+      // The old venue's usual rate is not this one's: show no baseline until its 1h data lands.
+      this.pace.setUsual([]);
     }
     const venue = this.reference;
     if (!venue) return;
@@ -601,7 +616,12 @@ export class Market {
     const now = this.clock(), live = [...this.books.values()].filter(b => this.live(b.venue, now));
     const books = this.ladderVenue === 'all' ? live : live.filter(b => b.venue === this.ladderVenue);
     const mid = (books.find(b => b.venue === this.reference) ?? books[0])?.mid();
-    if (!mid) return;
+    if (!mid) {
+      // No live book: say so with an empty ladder, so the page does not keep the last rows up.
+      this.send({ kind: 'ladder', coin: this.coin, venue: this.ladderVenue, t: now, p0: 0, bin: binFor(this.coin),
+        bids: [], asks: [], tradedBuy: [], tradedSell: [] });
+      return;
+    }
     const bins = ladderBins(books, this.coin, mid);
     this.send({ kind: 'ladder', coin: this.coin, venue: this.ladderVenue, t: now, ...bins, ...this.traded.window(this.ladderVenue, bins.p0, now) });
   }
@@ -619,7 +639,11 @@ export class Market {
       if (up) this.liveAt.set(id, now);
       else if (STALE_RESUBSCRIBE.has(id) && now - (this.liveAt.get(id) ?? this.openedAt) > STALE_RESUBSCRIBE_MS) {
         const open = this.gates.get(id);
-        if (open?.socket.status === 'up') open.gate.request();
+        if (open?.socket.status === 'up') {
+          open.gate.request();
+          // Asked once: the next ask waits another STALE_RESUBSCRIBE_MS, so a socket that recovers is left alone.
+          this.liveAt.set(id, now);
+        }
       }
       if (!up && clock && !this.timedOut.has(id)) {
         this.timedOut.add(id);

@@ -170,6 +170,18 @@ export class VenueBook {
     return { bid, ask };
   }
 
+  /**
+   * R37: true when mid is within a quarter of the covered span of either frozen edge. Binance perp and spot only:
+   * their coverage is frozen at the REST snapshot, so a drifting mid runs out of covered range until a new one lands.
+   */
+  nearSnapshotEdge(): boolean {
+    if (this.venue !== 'binance_perp' && this.venue !== 'binance_spot') return false;
+    const mid = this.mid();
+    if (!this.ready || mid === null || this.covBid === null || this.covAsk === null) return false;
+    const guard = (this.covAsk - this.covBid) / 4;
+    return this.covAsk - mid < guard || mid - this.covBid < guard;
+  }
+
   reach() {
     const mid = this.mid(), { bid, ask } = this.coverage();
     if (mid === null || bid === null || ask === null) return { bid: 0, ask: 0 };

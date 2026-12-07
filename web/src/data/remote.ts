@@ -53,6 +53,7 @@ export async function loadRemote(fetchFn = fetch, now = Date.now(), previous?: R
       || !Number.isFinite(meta?.run_started_ms) || !Number.isFinite(meta?.run_ended_ms) || meta?.version !== 1) {
       throw new Error('Invalid grader bundle');
     }
+    scorecard.rows = scorecard.rows.filter((r: unknown) => r !== null && typeof r === 'object' && !Array.isArray(r));
     for (const coin of ['BTC', 'ETH'] as const) levels.coins[coin].levels = validateLevels(levels.coins[coin].levels);
     const updatedAt = gradeUpdatedAt({ levels, scorecard, meta })!;
     const state = now - updatedAt > STALE_AFTER_MIN * 60_000 ? 'stale' : 'ok';
