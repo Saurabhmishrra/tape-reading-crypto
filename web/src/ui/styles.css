@@ -140,7 +140,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .graveyard li .num { color: var(--random); white-space: nowrap; }
 
 /* Rail: book and levels, the tape (mockup .rail) */
-.rail { grid-column: 2; grid-row: 2 / 4; display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--deck); min-height: 0; min-width: 0; border-left: 1px solid var(--rule); }
+.rail { grid-column: 2; grid-row: 2 / 4; display: grid; grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); background: var(--deck); min-height: 0; min-width: 0; border-left: 1px solid var(--rule); }
 .panel-h { display: flex; align-items: center; gap: 10px; padding: 10px 14px 8px; }
 .panel-h h2 { font-size: 13px; font-weight: 500; }
 .panel-h .sub { color: var(--faint); font-size: 11px; margin-left: auto; }
@@ -180,6 +180,8 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .ref { font-size: 10px; color: var(--muted); border: 1px solid var(--rule-2); border-radius: 2px; padding: 0 4px; margin-left: 6px; }
 
 .tape { display: flex; flex-direction: column; min-height: 0; }
+.events { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--rule-2); }
+.tempty { padding: 8px 14px; color: var(--faint); font-size: 12px; }
 .tlist { overflow: hidden; flex: 1; padding: 0 0 6px; }
 .trow { display: grid; grid-template-columns: 62px 82px 1fr 64px; column-gap: 8px; padding: 2px 14px; font-size: 12px; border-left: 2px solid transparent; }
 .trow .tm { color: var(--faint); }
@@ -200,7 +202,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 @media (prefers-reduced-motion: no-preference) {
   .trow.fresh { animation: fresh 600ms ease-out; }
 }
-@keyframes fresh { from { filter: brightness(1.9); } to { filter: brightness(1); } }
+@keyframes fresh { from { box-shadow: inset 0 0 0 999px rgb(232 234 237 / .12); } to { box-shadow: inset 0 0 0 999px rgb(232 234 237 / 0); } }
 /* Map overlays: HUD, status, legend and the quiet toolbar sit over the canvas (mockup .hud, .legend) */
 .map-overlay { position: absolute; inset: 0; pointer-events: none; }
 .hud { position: absolute; left: 14px; top: 12px; display: flex; align-items: baseline; gap: 12px; padding: 3px 8px; background: rgb(10 11 13 / .85); border-radius: 3px; }
@@ -329,6 +331,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   .rail { display: block; border-left: 0; border-top: 1px solid var(--rule); }
   .ladder { display: none; }
   .tape { height: 300px; }
+  .events { height: 260px; }
   .phone-panels { display: block; background: var(--deck-2); border-top: 1px solid var(--rule-2); }
   .drawer { display: none; }
   .footer { padding: 8px 12px; flex-wrap: wrap; gap: 2px 12px; height: auto; }

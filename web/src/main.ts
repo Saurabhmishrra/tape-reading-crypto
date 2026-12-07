@@ -62,7 +62,10 @@ ladderCell.setAttribute('aria-label', 'Book and levels');
 const tapeCell = document.createElement('section');
 tapeCell.className = 'tape';
 tapeCell.setAttribute('aria-label', 'The tape');
-rail.append(ladderCell, tapeCell);
+const eventsCell = document.createElement('section');
+eventsCell.className = 'events';
+eventsCell.setAttribute('aria-label', 'Events');
+rail.append(ladderCell, tapeCell, eventsCell);
 app.append(top.el, nearest, mapCell, stripCell, rail, phone.el, drawer.el, mountFooter());
 
 const canvas = mapCell.querySelector<HTMLCanvasElement>('canvas')!;
@@ -71,7 +74,8 @@ canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simula
 const strip = mountTapeStrip(stripCell, store);
 phone.init();
 mountBookLadder(ladderCell, store);
-new TapeList(tapeCell, store);
+new TapeList(tapeCell, store, 'trades');
+new TapeList(eventsCell, store, 'events');
 const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');
 const chart = mountChartControls(mapCell, map, demoMode);
 canvas.addEventListener('map:zoom', chart.clearRangeSelection);

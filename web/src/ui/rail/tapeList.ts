@@ -1,10 +1,11 @@
-import { mergeTape } from '../../app/state';
 import type { Store, TapeItem, TapeNote, TapePrint } from '../../app/state';
 import { fmtUsd } from '../../util/format';
 import { BIG_USD, CHIP_USD, fmtPx, istClock, shortVenue } from './format';
 import { noteFor } from './notes';
 
+export type TapeMode = 'trades' | 'events';
 export type TapeFilter = 'all' | 'size' | 'sweeps';
+const EMPTY_EVENTS = 'Sweeps, level hits and refills show here.';
 export const TAPE_ROWS = 120;
 const REFRESH_MS = 200;
 
@@ -18,9 +19,9 @@ function keyOf(i: TapeItem): string {
   }
 }
 
-/** The tape rail: prints and notes, newest on top, at most 120 rows. Updates the DOM incrementally. */
+/** One fixed box of the tape rail: trades only, or events (sweeps, hits, refills) only. Newest on top, at most 120 rows; updates the DOM incrementally. */
 export class TapeList {
-  filter: TapeFilter = 'size';
+  filter: TapeFilter;
   private readonly list: HTMLElement;
   private readonly chips: Record<TapeFilter, HTMLButtonElement>;
   private readonly rows = new Map<string, HTMLElement>();
@@ -29,13 +30,20 @@ export class TapeList {
   private readonly offs: (() => void)[] = [];
   private readonly onVis = () => { if (!this.hidden() && this.dirty) this.flush(); };
 
-  constructor(root: HTMLElement, private readonly store: Store) {
-    root.innerHTML = `<div class="panel-h"><h2>The tape</h2>
+  private readonly empty: HTMLElement;
+
+  constructor(root: HTMLElement, private readonly store: Store, private readonly mode: TapeMode = 'trades') {
+    this.filter = this.defaultFilter();
+    root.innerHTML = `<div class="panel-h"><h2>${mode === 'trades' ? 'The tape' : 'Events'}</h2>
       <div class="chips" role="group" aria-label="Filter"></div></div><div class="tlist"></div>`;
     this.list = root.querySelector('.tlist')!;
+    this.empty = document.createElement('div');
+    this.empty.className = 'tempty';
+    this.empty.textContent = EMPTY_EVENTS;
+    if (mode === 'events') this.list.before(this.empty);
     const group = root.querySelector('.chips')!;
     this.chips = {} as Record<TapeFilter, HTMLButtonElement>;
-    for (const f of ['all', 'size', 'sweeps'] as const) {
+    for (const f of this.filters()) {
       const b = document.createElement('button');
       b.type = 'button';
       b.addEventListener('click', () => this.setFilter(f));
@@ -44,18 +52,21 @@ export class TapeList {
     }
     this.labelChips();
     this.offs.push(this.store.on('tapePrints', () => this.schedule()), this.store.on('tapeNotes', () => this.schedule()),
-      this.store.on('coin', () => { this.filter = 'size'; this.labelChips(); this.flush(); }));
+      this.store.on('coin', () => { this.filter = this.defaultFilter(); this.labelChips(); this.flush(); }));
     document.addEventListener('visibilitychange', this.onVis);
   }
+
+  private filters(): TapeFilter[] { return this.mode === 'trades' ? ['all', 'size'] : ['all', 'sweeps']; }
+  private defaultFilter(): TapeFilter { return this.mode === 'trades' ? 'size' : 'all'; }
 
   private hidden() { return typeof document !== 'undefined' && document.visibilityState === 'hidden'; }
 
   private labelChips() {
     const coin = this.store.get().coin;
     this.chips.all.textContent = 'All';
-    this.chips.size.textContent = `${fmtUsd(CHIP_USD[coin])}+`;
-    this.chips.sweeps.textContent = 'Sweeps';
-    for (const f of ['all', 'size', 'sweeps'] as const) this.chips[f].setAttribute('aria-pressed', String(f === this.filter));
+    if (this.mode === 'trades') this.chips.size.textContent = `${fmtUsd(CHIP_USD[coin])}+`;
+    else this.chips.sweeps.textContent = 'Sweeps';
+    for (const f of this.filters()) this.chips[f].setAttribute('aria-pressed', String(f === this.filter));
   }
 
   setFilter(f: TapeFilter) { this.filter = f; this.labelChips(); this.flush(); }
@@ -68,10 +79,13 @@ export class TapeList {
 
   private visible(): TapeItem[] {
     const { tapePrints, tapeNotes, coin } = this.store.get();
+    if (this.mode === 'events') {
+      const notes = this.filter === 'sweeps' ? tapeNotes.filter(n => n.kind === 'sweep') : tapeNotes;
+      return [...notes].sort((a, b) => b.t - a.t).slice(0, TAPE_ROWS);
+    }
     const floor = CHIP_USD[coin];
-    if (this.filter === 'sweeps') return mergeTape([], tapeNotes.filter(n => n.kind === 'sweep'), TAPE_ROWS);
     const prints = this.filter === 'all' ? tapePrints : tapePrints.filter(p => p.usd >= floor);
-    return mergeTape(prints, tapeNotes, TAPE_ROWS);
+    return [...prints].sort((a, b) => b.t - a.t).slice(0, TAPE_ROWS);
   }
 
   /** Brings the DOM to the store's state: new items prepended, absorb notes updated in place, the tail trimmed. */
@@ -102,6 +116,10 @@ export class TapeList {
       cursor = next;
     }
     for (const [k, row] of this.rows) if (!seen.has(k)) this.rows.delete(k);
+    if (this.mode === 'events') {
+      if (this.rows.size === 0 && !this.empty.parentNode) this.list.before(this.empty);
+      else if (this.rows.size > 0 && this.empty.parentNode) this.empty.remove();
+    }
   }
 
   private build(item: TapeItem): HTMLElement {
@@ -140,4 +158,4 @@ export class TapeList {
   }
 }
 
-export function mountTapeList(root: HTMLElement, store: Store): TapeList { return new TapeList(root, store); }
+export function mountTapeList(root: HTMLElement, store: Store, mode: TapeMode = 'trades'): TapeList { return new TapeList(root, store, mode); }

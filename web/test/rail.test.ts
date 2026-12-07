@@ -157,10 +157,10 @@ describe('noteFor', () => {
 
 const trade = (t: number, usd: number, extra: Partial<Trade> = {}): Trade =>
   ({ venue: 'binance_perp', coin: 'BTC', t, px: 45_000 + t, usd, side: 'buy', ...extra });
-const mount = (coin: 'BTC' | 'ETH' = 'BTC') => {
+const mount = (coin: 'BTC' | 'ETH' = 'BTC', mode: 'trades' | 'events' = 'trades') => {
   const store = createStore(coin);
   const root = document.createElement('section');
-  const list = new TapeList(root, store);
+  const list = new TapeList(root, store, mode);
   const rows = () => [...root.querySelectorAll('.tlist > .trow')] as HTMLElement[];
   const chips = () => [...root.querySelectorAll('.chips button')] as HTMLButtonElement[];
   return { store, root, list, rows, chips };
@@ -177,10 +177,42 @@ describe('TapeList', () => {
     expect(rows()[0]!.className).toBe('trow buy');
     expect(rows()[0]!.children).toHaveLength(4);
   });
-  it('has chips All, $25K+, Sweeps, with $25K+ pressed by default', () => {
-    const { chips } = mount();
-    expect(chips().map(c => c.textContent)).toEqual(['All', '$25K+', 'Sweeps']);
-    expect(chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
+  it('trades chips are All and $25K+ with $25K+ pressed; events chips are All and Sweeps with All pressed', () => {
+    const t = mount();
+    expect(t.chips().map(c => c.textContent)).toEqual(['All', '$25K+']);
+    expect(t.chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
+    expect(t.root.querySelector('h2')!.textContent).toBe('The tape');
+    const e = mount('BTC', 'events');
+    expect(e.chips().map(c => c.textContent)).toEqual(['All', 'Sweeps']);
+    expect(e.chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
+    expect(e.root.querySelector('h2')!.textContent).toBe('Events');
+  });
+  it('trades mode never renders a note row, events mode never renders a print row', () => {
+    const t = mount();
+    t.store.pushTape([trade(1, 300_000)]);
+    t.store.pushSweeps([sweepNote(2)]);
+    t.list.flush();
+    expect(t.rows().map(r => r.className)).toEqual(['trow buy big']);
+    const e = mount('BTC', 'events');
+    e.store.pushTape([trade(1, 300_000)]);
+    e.store.pushSweeps([sweepNote(2)]);
+    e.list.flush();
+    expect(e.rows().map(r => r.className)).toEqual(['trow note sweep-s']);
+  });
+  it('events mode shows the empty line with no notes and drops it after a note arrives', () => {
+    const { store, list, root } = mount('BTC', 'events');
+    expect(root.querySelector('.tempty')!.textContent).toBe('Sweeps, level hits and refills show here.');
+    store.pushSweeps([sweepNote(2)]);
+    list.flush();
+    expect(root.querySelector('.tempty')).toBeNull();
+    expect(mount().root.querySelector('.tempty')).toBeNull();
+  });
+  it('a coin switch resets both lists to their own defaults', () => {
+    const t = mount(), e = mount('BTC', 'events');
+    t.chips()[0]!.click(); e.chips()[1]!.click();
+    t.store.setCoin('ETH'); e.store.setCoin('ETH');
+    expect(t.chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
+    expect(e.chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
   });
   it('reads $10K+ on ETH and filters at $10K', () => {
     const { store, list, rows, chips } = mount('ETH');
@@ -189,22 +221,23 @@ describe('TapeList', () => {
     list.flush();
     expect(rows()).toHaveLength(1);
   });
-  it('filters prints by size on the middle chip, keeps every note, and All shows all prints', () => {
+  it('filters prints by size on the size chip, and All shows all prints', () => {
     const { store, list, rows, chips } = mount();
     store.pushTape([trade(1, 5_000), trade(2, 30_000), trade(4, 260_000)]);
-    store.pushSweeps([sweepNote(3)]);
     list.flush();
-    expect(rows().map(r => r.className)).toEqual(['trow buy big', 'trow note sweep-s', 'trow buy']);
+    expect(rows().map(r => r.className)).toEqual(['trow buy big', 'trow buy']);
     chips()[0]!.click();
-    expect(rows()).toHaveLength(4);
-    expect(chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
+    expect(rows()).toHaveLength(3);
+    expect(chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
   });
   it('shows only sweep notes on Sweeps', () => {
-    const { store, list, rows, chips } = mount();
+    const { store, list, rows, chips } = mount('BTC', 'events');
     store.pushTape([trade(2, 300_000)]);
     store.pushSweeps([sweepNote(3)]);
     store.pushAbsorbs([{ t: 4, venue: 'okx_perp', side: 'bid', px: 45_000, refills: 2, takerUsd: 1e5 }]);
-    chips()[2]!.click();
+    list.flush();
+    expect(rows()).toHaveLength(2);
+    chips()[1]!.click();
     list.flush();
     expect(rows().map(r => r.className)).toEqual(['trow note sweep-s']);
   });
@@ -238,7 +271,7 @@ describe('TapeList', () => {
     expect(rows()[0]!.classList.contains('fresh')).toBe(true);
   });
   it('updates an absorb note in place when it re-emits', () => {
-    const { store, list, rows } = mount();
+    const { store, list, rows } = mount('BTC', 'events');
     const a = { t: 4, venue: 'okx_perp' as const, side: 'bid' as const, px: 45_990 };
     store.pushAbsorbs([{ ...a, refills: 2, takerUsd: 400_000 }]);
     list.flush();
@@ -251,7 +284,7 @@ describe('TapeList', () => {
     expect(row.textContent).toBe('Bid refilled 3 times at 45,990 while $640K sold into it.');
   });
   it('builds notes from text nodes, never HTML', () => {
-    const { store, list, rows } = mount();
+    const { store, list, rows } = mount('BTC', 'events');
     store.pushHits([hitOf(lv('x', 1))]);
     list.flush();
     expect(rows()[0]!.querySelectorAll('b')).toHaveLength(1);
@@ -275,7 +308,7 @@ describe('TapeList', () => {
 
 describe('hit notes keep their level (R30)', () => {
   it('reads the full note when the level is no longer on the map', () => {
-    const { store, list, rows } = mount();
+    const { store, list, rows } = mount('BTC', 'events');
     expect(store.get().gradedLevels).toEqual([]);
     store.pushHits([hitOf(lv('gone', 45_780))]);
     list.flush();
