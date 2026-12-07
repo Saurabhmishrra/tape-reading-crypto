@@ -2,7 +2,7 @@ import type { Candle, GridColumn, Level, Liq, Trade } from '../../types';
 import type { Grade } from '../../grade/gradeFor';
 import type { Hit } from '../../app/hits';
 import { fmtUsd } from '../../util/format';
-import { fullPrice, priceDigits } from '../../app/ladderModel';
+import { fullPrice } from '../../app/ladderModel';
 import { autoWindow, heatColor } from './heat';
 import { pruneBefore, stripGeometry } from './strip';
 import { HIT_FADE_MS, hitMark, levelName, levelStyle } from './levels';
@@ -12,6 +12,7 @@ import { PHONE_QUERY } from '../phone';
 export interface View { t0: number; t1: number; p0: number; p1: number }
 export type ChartLayer = 'trades' | 'liquidations' | 'levels';
 type Plot = { l: number; t: number; w: number; h: number };
+type PriceTick = { price: number; label: string };
 export type GradedLevel = Level & { grade: Grade };
 /** The `detail` of the `map:view` event, dispatched on `window`. Plot values are CSS px from the map root's left edge. */
 export interface MapViewDetail { t0: number; t1: number; plotLeft: number; plotWidth: number }
@@ -22,9 +23,10 @@ export interface MapHooks {
   status?: (text: string, tone: 'ok' | 'warn' | 'idle') => void;
 }
 
-const AXIS_W = 69; // price labels, right
+const MIN_AXIS_W = 69;
 const AXIS_H = 4; // a thin gutter: the tape strip below carries the time labels
-const MIN_SPAN = 60_000;
+const CANDLE_MS = 60_000;
+const MIN_SPAN = CANDLE_MS;
 const MAX_SPAN = 8 * 3_600_000;
 export const NICE_MIN = [1, 2, 5, 10, 15, 30, 60, 120, 240];
 
@@ -40,6 +42,7 @@ const priceStep = (range: number, rows: number) => {
   const n = raw / mag;
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * mag;
 };
+const priceFormats = new Map<number, Intl.NumberFormat>();
 
 /**
  * Canvas 2D liquidity map. Columns are painted once into an offscreen strip (one pixel per column, one per
@@ -53,6 +56,7 @@ export class MapRenderer {
   private dpr = 1;
   private w = 0;
   private h = 0;
+  private axisWidth = MIN_AXIS_W;
 
   private view: View = { t0: 0, t1: 1, p0: 0, p1: 1 };
   private live = true;
@@ -60,8 +64,10 @@ export class MapRenderer {
   private targetT1: number | null = null;
   private viewSet = false;
   private fittedCandles = false;
+  private autoPrice = true;
   private timeWindow: number;
   private lastPrice = 0;
+  private snapshotPrice = 0;
   private layers: Record<ChartLayer, boolean> = { trades: true, liquidations: true, levels: true };
 
   private cols: Array<GridColumn | undefined> = [];
@@ -112,6 +118,7 @@ export class MapRenderer {
     this.view = { ...v };
     this.viewSet = true;
     this.live = false;
+    this.autoPrice = false;
     this.targetT1 = null;
     this.invalidate();
   }
@@ -123,15 +130,19 @@ export class MapRenderer {
     this.invalidate();
   }
 
-  reset(): void {
+  reset(bin = 1): void {
     this.view = { t0: 0, t1: 1, p0: 0, p1: 1 };
     this.live = true;
     this.viewSet = false;
     this.fittedCandles = false;
+    this.autoPrice = true;
     this.lastPrice = 0;
+    this.snapshotPrice = 0;
     this.feedAvailable = false;
     this.targetT1 = null;
     this.cols = [];
+    this.colT0 = 0;
+    this.bin = bin;
     this.receivedColumn = false;
     this.candles = [];
     this.prints = [];
@@ -139,6 +150,8 @@ export class MapRenderer {
     this.levels = [];
     this.hits = [];
     this.winAt = 0;
+    this.win = { lo: 1e4, hi: 1e7 };
+    this.stripRows = 0;
     this.strip.width = 0;
     this.strip.height = 0;
     this.invalidate();
@@ -157,9 +170,9 @@ export class MapRenderer {
   }
 
   setPrice(price: number): void {
-    if (!(price > 0)) return;
+    if (!(price > 0) || !Number.isFinite(price)) return;
     this.lastPrice = price;
-    if (this.live && this.viewSet) this.followPrice();
+    if (this.live && this.viewSet) this.adjustPriceFit();
     this.invalidate();
   }
 
@@ -201,7 +214,7 @@ export class MapRenderer {
     if (!this.viewSet) this.initView(c);
     if (this.live) {
       this.targetT1 = c.t + this.colMs;
-      this.followPrice();
+      this.adjustPriceFit();
     }
     this.invalidate();
   }
@@ -238,27 +251,33 @@ export class MapRenderer {
   }
 
   private fitView(t1: number, fallback: number, fallbackHalf: number): void {
-    const t0 = t1 - this.timeWindow;
-    const visible = this.candles.filter(k => k.t + 60_000 >= t0 && k.t <= t1);
-    const last = this.lastPrice || visible.at(-1)?.c || fallback;
-    let mid = last;
-    let half = Math.min(fallbackHalf, mid * .0075);
-    if (visible.length) {
-      const hi = Math.max(...visible.map(k => k.h), last);
-      const lo = Math.min(...visible.map(k => k.l), last);
-      mid = (hi + lo) / 2;
-      half = Math.max((hi - lo) * .8, mid * .003);
-    }
-    this.view = { t0, t1, p0: mid - half, p1: mid + half };
+    const { p0, p1 } = this.fitPrices(t1, this.lastPrice || this.candles.at(-1)?.c || fallback, fallbackHalf);
+    this.view = { t0: t1 - this.timeWindow, t1, p0, p1 };
     this.viewSet = true;
+  }
+
+  private fitPrices(t1: number, anchor: number, fallbackHalf: number) {
+    let low = anchor, high = anchor, visible = false;
+    for (const bar of this.candles) {
+      if (bar.t + CANDLE_MS <= t1 - this.timeWindow || bar.t >= t1) continue;
+      low = Math.min(low, bar.l);
+      high = Math.max(high, bar.h);
+      visible = true;
+    }
+    const mid = (low + high) / 2;
+    const half = visible ? Math.max((high - low) * .8, mid * .003)
+      : Math.min(fallbackHalf, mid * .0075);
+    return { low, high, p0: Math.max(0, mid - half), p1: mid + half };
   }
 
   setCandles(c: Candle[]): void {
     this.candles = c;
     const last = c.at(-1);
-    if (last && this.live && this.source === 'live' && (!this.viewSet || !this.fittedCandles && c.length > 1)) {
-      this.fitView(this.targetT1 ?? Math.min(Date.now(), last.t + 60_000), last.c, last.c * .004);
+    if (last && this.live && this.autoPrice && this.source === 'live' && (!this.viewSet || !this.fittedCandles && c.length > 1)) {
+      this.fitView(this.targetT1 ?? Math.min(Date.now(), last.t + CANDLE_MS), last.c, last.c * .004);
       this.fittedCandles = c.length > 1;
+    } else if (this.viewSet && this.live) {
+      this.adjustPriceFit();
     }
     this.invalidate();
   }
@@ -266,8 +285,9 @@ export class MapRenderer {
   addLiqs(l: Liq[]): void { this.liqs = pruneBefore([...this.liqs, ...l], this.colT0); this.invalidate(); }
   setLevels(l: GradedLevel[], snapshotPrice = 0): void {
     this.levels = l;
-    if (!this.viewSet && this.live && this.source === 'live' && snapshotPrice > 0) {
-      this.fitView(Date.now(), snapshotPrice, snapshotPrice * .004);
+    if (snapshotPrice > 0 && Number.isFinite(snapshotPrice)) this.snapshotPrice = snapshotPrice;
+    if (!this.viewSet && this.live && this.source === 'live' && this.snapshotPrice > 0) {
+      this.fitView(Date.now(), this.snapshotPrice, this.snapshotPrice * .004);
     }
     this.invalidate();
   }
@@ -277,15 +297,20 @@ export class MapRenderer {
   /** Window to the latest data, keeping the current time span. */
   goLive(fit = false): void {
     this.live = true;
+    if (fit) this.autoPrice = true;
     const last = this.lastColumn();
-    if (last) {
+    if (last && this.receivedColumn) {
       if (fit) this.initView(last);
       this.targetT1 = last.t + this.colMs;
-    } else if (fit && this.candles.length) {
-      const candle = this.candles.at(-1)!;
-      this.fitView(candle.t + 60_000, candle.c, candle.c * .004);
+    } else if (fit) {
+      const candle = this.candles.at(-1);
+      const anchor = candle?.c ?? this.snapshotPrice;
+      if (anchor > 0) {
+        this.targetT1 = null;
+        this.fitView(candle ? Math.min(Date.now(), candle.t + CANDLE_MS) : Date.now(), anchor, anchor * .004);
+      }
     }
-    if (!fit) this.followPrice(true);
+    if (!fit) this.adjustPriceFit(true);
     this.invalidate();
   }
 
@@ -382,21 +407,24 @@ export class MapRenderer {
   // ---- view / layout ------------------------------------------------------------------------------
 
   private plot(): Plot {
-    return { l: 0, t: 0, w: Math.max(1, this.w - AXIS_W), h: Math.max(1, this.h - AXIS_H) };
+    return { l: 0, t: 0, w: Math.max(1, this.w - this.axisWidth), h: Math.max(1, this.h - AXIS_H) };
   }
   private xOf(t: number) { const p = this.plot(); return p.l + ((t - this.view.t0) / (this.view.t1 - this.view.t0)) * p.w; }
   private yOf(price: number) { const p = this.plot(); return p.t + ((this.view.p1 - price) / (this.view.p1 - this.view.p0)) * p.h; }
   private tAt(x: number) { return this.view.t0 + (x / this.plot().w) * (this.view.t1 - this.view.t0); }
   private pAt(y: number) { return this.view.p1 - (y / this.plot().h) * (this.view.p1 - this.view.p0); }
 
-  private followPrice(snap = false): void {
+  private adjustPriceFit(force = false): void {
+    if (!this.autoPrice || !this.viewSet) return;
     const price = this.lastPrice || this.candles.at(-1)?.c;
     if (!price) return;
     const { p0, p1 } = this.view;
     const span = p1 - p0;
-    if (snap || price < p0 + span * .12 || price > p1 - span * .12) {
-      this.view.p0 = price - span / 2;
-      this.view.p1 = price + span / 2;
+    const next = this.fitPrices(this.targetT1 ?? this.view.t1, price, price * .004);
+    const edge = span * .04;
+    if (force || next.low < p0 + edge || next.high > p1 - edge || next.p1 - next.p0 < span * .55) {
+      this.view.p0 = next.p0;
+      this.view.p1 = next.p1;
     }
   }
 
@@ -427,6 +455,7 @@ export class MapRenderer {
       const f = Math.exp(Math.max(-200, Math.min(200, e.deltaY)) * 0.0015);
       const v = this.view;
       if (e.shiftKey) {
+        this.autoPrice = false;
         const pa = this.pAt(y);
         const minSpan = 20 * this.bin;
         let k = f;
@@ -436,7 +465,7 @@ export class MapRenderer {
         const span = Math.min(MAX_SPAN, Math.max(MIN_SPAN, (v.t1 - v.t0) * f));
         this.timeWindow = span;
         c.dispatchEvent(new Event('map:zoom'));
-        if (this.live) { v.t0 = v.t1 - span; this.targetT1 = v.t1; } // live: the right edge stays put
+        if (this.live) { v.t0 = v.t1 - span; this.targetT1 = v.t1; this.adjustPriceFit(true); } // live: the right edge stays put
         else { const ta = this.tAt(x); const k = (ta - v.t0) / (v.t1 - v.t0); v.t0 = ta - span * k; v.t1 = v.t0 + span; }
       }
       this.invalidate();
@@ -458,6 +487,7 @@ export class MapRenderer {
         const dt = (dx / p.w) * (dv.t1 - dv.t0);
         const dp = (dy / p.h) * (dv.p1 - dv.p0);
         this.view = { t0: dv.t0 - dt, t1: dv.t1 - dt, p0: dv.p0 + dp, p1: dv.p1 + dp };
+        if (Math.abs(dy) > 2) this.autoPrice = false;
         if (Math.abs(dx) > 2) { this.live = false; this.targetT1 = null; }
       }
       this.invalidate();
@@ -466,7 +496,7 @@ export class MapRenderer {
     c.addEventListener('pointerup', end);
     c.addEventListener('pointercancel', end);
     c.addEventListener('pointerleave', () => { this.mouse = null; this.invalidate(); });
-    c.addEventListener('dblclick', () => this.goLive());
+    c.addEventListener('dblclick', () => this.goLive(true));
     c.style.cursor = 'crosshair';
   }
 
@@ -509,18 +539,19 @@ export class MapRenderer {
     g.textAlign = 'left'; g.setLineDash([]); g.globalAlpha = 1;
     g.fillStyle = PALETTE.ink;
     g.fillRect(0, 0, this.w, this.h);
+    const ticks = this.layoutPriceAxis(g);
     const p = this.plot();
     g.save();
     g.beginPath(); g.rect(p.l, p.t, p.w, p.h); g.clip();
     this.drawHeat(g, p);
-    this.drawGrid(g, p);
+    this.drawGrid(g, p, ticks);
     this.drawCandles(g, p);
     const now = Date.now();
     if (this.layers.levels) this.drawLevels(g, p, now);
     this.drawMarks(g, p);
     this.drawPriceLine(g, p);
     g.restore();
-    this.drawAxes(g, p);
+    this.drawAxes(g, p, ticks);
     if (this.mouse && !this.drag) this.drawCrosshair(g, p);
     this.publish();
     // a fresh hit fades over 25 s: keep painting until the newest in view has settled
@@ -580,14 +611,44 @@ export class MapRenderer {
     g.globalAlpha = 1;
   }
 
-  private drawGrid(g: CanvasRenderingContext2D, p: Plot): void {
+  private layoutPriceAxis(g: CanvasRenderingContext2D): PriceTick[] {
+    const { p0, p1 } = this.view;
+    const step = priceStep(p1 - p0, (this.h - AXIS_H) / 70);
+    const ticks: PriceTick[] = [];
+    if (step > 0 && Number.isFinite(step)) {
+      const digits = Math.max(0, Math.min(20, Math.ceil(-Math.log10(step) - 1e-9)));
+      let format = priceFormats.get(digits);
+      if (!format) {
+        format = new Intl.NumberFormat('en-US', { maximumFractionDigits: digits });
+        priceFormats.set(digits, format);
+      }
+      const start = Math.ceil(p0 / step);
+      const count = Math.ceil(p1 / step) - start;
+      for (let i = 0; i < count; i++) {
+        const price = (start + i) * step;
+        ticks.push({ price, label: format.format(price) });
+      }
+    }
+    g.font = `400 11px ${FONT_NUM}`;
+    const tickWidth = Math.max(0, ...ticks.map(tick => g.measureText(tick.label).width));
+    g.font = `500 11px ${FONT_NUM}`;
+    const last = this.lastPrice || this.candles.at(-1)?.c || this.snapshotPrice;
+    const tagWidth = Math.max(...[p0, p1, last].map(price => g.measureText(fullPrice(price)).width));
+    const width = Math.max(MIN_AXIS_W, Math.min(Math.floor(this.w * .4), Math.ceil(Math.max(tickWidth, tagWidth) + 18)));
+    if (width !== this.axisWidth) {
+      this.axisWidth = width;
+      this.canvas.closest<HTMLElement>('.map')?.style.setProperty('--map-axis-size', `${width}px`);
+    }
+    return ticks;
+  }
+
+  private drawGrid(g: CanvasRenderingContext2D, p: Plot, ticks: PriceTick[]): void {
     const v = this.view;
     g.lineWidth = 1;
     g.strokeStyle = 'rgb(232 234 237 / 0.06)';
     g.beginPath();
-    const ps = priceStep(v.p1 - v.p0, p.h / 70);
-    for (let q = Math.ceil(v.p0 / ps) * ps; q < v.p1; q += ps) {
-      const y = Math.round(this.yOf(q)) + 0.5;
+    for (const tick of ticks) {
+      const y = Math.round(this.yOf(tick.price)) + 0.5;
       g.moveTo(p.l, y); g.lineTo(p.l + p.w, y);
     }
     const stepMs = niceStep(((v.t1 - v.t0) / 60_000) / (p.w / 120), NICE_MIN) * 60_000;
@@ -601,11 +662,13 @@ export class MapRenderer {
 
   private drawCandles(g: CanvasRenderingContext2D, p: Plot): void {
     if (!this.candles.length) return;
-    const cMs = this.candles.length > 1 ? this.candles[1]!.t - this.candles[0]!.t : 60_000;
-    const bw = Math.max(5, Math.min(22, cMs / (this.view.t1 - this.view.t0) * p.w * .42));
+    const { t0, t1 } = this.view;
+    const bodyWidth = Math.max(5, Math.min(22, CANDLE_MS / (t1 - t0) * p.w * .42));
     for (const c of this.candles) {
-      if (c.t + cMs < this.view.t0 || c.t > this.view.t1) continue;
-      const x = Math.round(this.xOf(c.t + cMs / 2)) + 0.5;
+      const start = Math.max(t0, c.t), end = Math.min(t1, c.t + CANDLE_MS);
+      if (end <= start) continue;
+      const bw = Math.max(2, Math.min(bodyWidth, this.xOf(end) - this.xOf(start)));
+      const x = this.xOf((start + end) / 2);
       const col = c.c >= c.o ? PALETTE.buy : PALETTE.sell;
       // wick: a dark halo under a light line keeps it legible over bright cells
       g.lineWidth = 3; g.strokeStyle = 'rgb(10 11 13 / 0.85)';
@@ -716,26 +779,24 @@ export class MapRenderer {
     }
   }
 
-  private drawAxes(g: CanvasRenderingContext2D, p: Plot): void {
-    const v = this.view;
+  private drawAxes(g: CanvasRenderingContext2D, p: Plot, ticks: PriceTick[]): void {
     g.fillStyle = PALETTE.rule; g.fillRect(p.w, 0, 1, this.h);
     g.font = `400 11px ${FONT_NUM}`;
     g.fillStyle = PALETTE.muted;
     g.textBaseline = 'middle'; g.textAlign = 'left';
-    const ps = priceStep(v.p1 - v.p0, p.h / 70);
-    for (let q = Math.ceil(v.p0 / ps) * ps; q < v.p1; q += ps) {
-      const y = this.yOf(q);
+    for (const tick of ticks) {
+      const y = this.yOf(tick.price);
       if (y < 8 || y > p.h - 8) continue;
-      g.fillText(q.toLocaleString('en-US', { maximumFractionDigits: q >= 100 ? 0 : priceDigits(q) }), p.w + 10, y);
+      g.fillText(tick.label, p.w + 10, y, this.axisWidth - 16);
     }
     // last price tag
     const last = this.lastPrice || this.candles.at(-1)?.c;
     if (last) {
       const y = Math.round(this.yOf(last)) + 0.5;
       if (y > 0 && y < p.h) {
-        g.fillStyle = PALETTE.text; g.fillRect(p.w + 2, y - 10, AXIS_W - 4, 20);
+        g.fillStyle = PALETTE.text; g.fillRect(p.w + 2, y - 10, this.axisWidth - 4, 20);
         g.fillStyle = PALETTE.ink; g.font = `500 11px ${FONT_NUM}`;
-        g.fillText(fullPrice(last), p.w + 8, y + 0.5);
+        g.fillText(fullPrice(last), p.w + 8, y + 0.5, this.axisWidth - 16);
       }
     }
   }
@@ -759,9 +820,9 @@ export class MapRenderer {
     g.setLineDash([]);
     const price = this.pAt(m.y), t = this.tAt(m.x);
     g.font = `500 11px ${FONT_NUM}`; g.textBaseline = 'middle';
-    g.fillStyle = PALETTE.text; g.fillRect(p.w + 2, m.y - 10, AXIS_W - 4, 20);
+    g.fillStyle = PALETTE.text; g.fillRect(p.w + 2, m.y - 10, this.axisWidth - 4, 20);
     g.fillStyle = PALETTE.ink; g.textAlign = 'left';
-    g.fillText(fullPrice(price), p.w + 8, m.y + 0.5);
+    g.fillText(fullPrice(price), p.w + 8, m.y + 0.5, this.axisWidth - 16);
     g.fillStyle = PALETTE.text; g.fillRect(m.x - 30, p.h - 20, 60, 20);
     g.fillStyle = PALETTE.ink; g.textAlign = 'center';
     g.fillText(istHm(t), m.x, p.h - 9.5);

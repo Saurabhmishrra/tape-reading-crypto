@@ -9,7 +9,7 @@ import { createStore } from './app/state';
 import { detectHits } from './app/hits';
 import { DATA_POLL_MS, loadRemote } from './data/remote';
 import { HeatHistory } from './data/heatHistory';
-import { isGraderCoin, loadMarketCatalog, MARKET_REFRESH_MS, rememberMarket, type MarketCatalog } from './data/markets';
+import { isGraderCoin, loadMarketCatalog, MARKET_REFRESH_MS, marketFor, rememberMarket, type MarketCatalog } from './data/markets';
 import { binFor } from './book/grid';
 import { fetchVenueKlines } from './engine/candles';
 import { REFERENCE_ORDER } from './engine/reference';
@@ -138,11 +138,12 @@ function gradeLevels() {
 
 store.on('gradedLevels', graded => {
   const { coin, remote, lastPx } = store.get();
-  const price = remote?.levels?.coins[coin]?.price ?? 0;
+  const graderPrice = remote?.levels?.coins[coin]?.price;
+  const price = graderPrice || marketFor(coin)?.price || 0;
   map.setLevels(graded, price);
   if (!demoMode && price > 0 && !lastPx && !candleVenue) {
     chart.setQuote(coin, price);
-    chart.setSource('Grader snapshot');
+    chart.setSource(graderPrice ? 'Grader snapshot' : 'Market snapshot');
   }
 });
 store.on('ladderVenue', venue => {
@@ -170,7 +171,7 @@ function setCoin(next: Coin) {
   demoLive = null;
   demoLevels = [];
   profile = null;
-  map.reset();
+  map.reset(binFor(coin));
   venues.reset();
   research.setCoin(coin);
   chart.setQuote(coin, null);

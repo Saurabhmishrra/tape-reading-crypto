@@ -252,19 +252,29 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 @keyframes fresh { from { box-shadow: inset 0 0 0 999px rgb(232 234 237 / .12); } to { box-shadow: inset 0 0 0 999px rgb(232 234 237 / 0); } }
 /* Map overlays: HUD, status, legend and the quiet toolbar sit over the canvas (mockup .hud, .legend) */
 .map-overlay { position: absolute; inset: 0; pointer-events: none; }
-.hud { position: absolute; left: 14px; top: 12px; display: flex; align-items: baseline; gap: 12px; padding: 3px 8px; background: rgb(10 11 13 / .85); border-radius: 3px; }
-.hud .coin { font-weight: 700; font-size: 13px; }
-.hud .px { font-size: 22px; font-weight: 500; letter-spacing: -.02em; font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.hud .src { color: var(--muted); font-size: 12px; }
-.map-status { position: absolute; left: 14px; top: 48px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); padding: 1px 8px; background: rgb(10 11 13 / .85); border-radius: 3px; }
-.map-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.map-head {
+  position: absolute; left: 14px; right: calc(var(--map-axis-size, 69px) + 12px); top: 10px;
+  display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px;
+}
+.map-market { display: grid; justify-items: start; gap: 5px; flex: 1 1 260px; min-width: 0; max-width: 100%; }
+.hud { display: flex; align-items: baseline; gap: 10px; min-width: 0; max-width: 100%; padding: 3px 8px; background: rgb(10 11 13 / .85); border-radius: 3px; }
+.hud .coin { font-weight: 700; font-size: 13px; white-space: nowrap; }
+.hud .px { flex: none; font-size: clamp(16px, 2.5vw, 22px); font-weight: 500; letter-spacing: -.02em; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.hud .src { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.map-status { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); padding: 1px 8px; background: rgb(10 11 13 / .85); border-radius: 3px; }
+.map-status i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
 .map-status[data-tone='ok'] i { background: var(--buy); }
 .map-status[data-tone='warn'] i { background: var(--breaks); }
-.legend { position: absolute; left: 14px; bottom: 12px; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); padding: 3px 8px; background: rgb(10 11 13 / .85); border-radius: 3px; }
-.legend b { width: 120px; height: 6px; border-radius: 1px; border: 1px solid var(--rule); }
+.legend {
+  position: absolute; left: 14px; bottom: 12px; max-width: calc(100% - var(--map-axis-size, 69px) - 26px);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px;
+  font-size: 11px; color: var(--muted); padding: 3px 8px; background: rgb(10 11 13 / .85); border-radius: 3px;
+}
+.legend-group { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.legend b { width: clamp(18px, 9vw, 120px); height: 6px; border-radius: 1px; border: 1px solid var(--rule); }
 .legend b.bids { background: linear-gradient(90deg, #0A0B0D, #07261A 25%, #0B5E3B 55%, #1FCB7A 82%, #D9FFEA); }
 .legend b.asks { background: linear-gradient(90deg, #0A0B0D, #2B0B11 25%, #7A1626 55%, #F2475B 82%, #FFE3E7); }
-.map-toolbar { position: absolute; right: 81px; top: 10px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; pointer-events: auto; }
+.map-toolbar { display: flex; max-width: 100%; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; pointer-events: auto; }
 .map-toolbar .seg { background: rgb(10 11 13 / .85); }
 .map-toolbar .seg button { padding: 3px 9px; font-size: 11px; }
 .map-toolbar .seg button:hover { color: var(--text); }
@@ -367,8 +377,8 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   .sound { order: 7; margin-left: auto; }
   .sound-vol { display: none; }
   .map { height: max(300px, 52vh); border-right: 0; }
-  /* The toolbar sits under the HUD and status line, never over them. */
-  .map-toolbar { left: 12px; right: 8px; top: 74px; justify-content: flex-start; }
+  .map-head { display: grid; justify-content: stretch; left: 12px; right: 8px; }
+  .map-toolbar { margin-inline-start: 0; }
   .strip { height: 200px; border-right: 0; }
   .strip-switch { display: none; }
   .strip-title { right: 14px; }

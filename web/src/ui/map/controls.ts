@@ -11,25 +11,33 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
   const overlay = document.createElement('div');
   overlay.className = 'map-overlay';
   overlay.innerHTML = `
-    <div class="hud">
-      <span class="coin" data-market-pair>BTC</span>
-      <output class="px num" data-market-price>—</output>
-      <span class="src map-reference"></span>
+    <div class="map-head">
+      <div class="map-market">
+        <div class="hud">
+          <span class="coin" data-market-pair>BTC</span>
+          <output class="px num" data-market-price>—</output>
+          <span class="src map-reference"></span>
+        </div>
+        <div class="map-status" data-tone="idle"><i></i><span></span></div>
+      </div>
+      <div class="map-toolbar">
+        <div class="seg" role="group" aria-label="Chart range">
+          <button type="button" data-range="5">5m</button>
+          <button type="button" data-range="15">15m</button>
+          <button type="button" data-range="30">30m</button>
+        </div>
+        <div class="seg" role="group" aria-label="Chart overlays">
+          <button type="button" data-layer="trades" aria-pressed="true">Trades</button>
+          <button type="button" data-layer="liquidations" aria-pressed="true">Liquidations</button>
+          <button type="button" data-layer="levels" aria-pressed="true">Levels</button>
+        </div>
+        <div class="seg"><button type="button" class="chart-fit" title="Follow the latest prices and fit the chart">Recenter</button></div>
+      </div>
     </div>
-    <div class="map-status" data-tone="idle"><i></i><span></span></div>
-    <div class="legend">Resting bids <b class="bids"></b>Resting asks <b class="asks"></b><span class="num" data-legend-lo>$50K</span><span>to</span><span class="num" data-legend-hi>$6M</span></div>
-    <div class="map-toolbar">
-      <div class="seg" role="group" aria-label="Chart range">
-        <button type="button" data-range="5">5m</button>
-        <button type="button" data-range="15">15m</button>
-        <button type="button" data-range="30">30m</button>
-      </div>
-      <div class="seg" role="group" aria-label="Chart overlays">
-        <button type="button" data-layer="trades" aria-pressed="true">Trades</button>
-        <button type="button" data-layer="liquidations" aria-pressed="true">Liquidations</button>
-        <button type="button" data-layer="levels" aria-pressed="true">Levels</button>
-      </div>
-      <div class="seg"><button type="button" class="chart-fit" title="Follow the latest prices and fit the chart">Recenter</button></div>
+    <div class="legend">
+      <span class="legend-group">Resting bids <b class="bids"></b></span>
+      <span class="legend-group">Resting asks <b class="asks"></b></span>
+      <span class="legend-group"><span class="num" data-legend-lo>$50K</span> to <span class="num" data-legend-hi>$6M</span></span>
     </div>`;
   panel.append(overlay);
   const ranges = [...overlay.querySelectorAll<HTMLButtonElement>('[data-range]')];

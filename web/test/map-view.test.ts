@@ -1,11 +1,14 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MapRenderer } from '../src/ui/map/renderer';
+import { MapRenderer, type View } from '../src/ui/map/renderer';
 
-// A canvas context that accepts every call: this test is about the view event, not pixels.
-const ctxStub = (): CanvasRenderingContext2D => {
+const ctxStub = (measure = (_label: string) => 10, strokeRect = (..._args: number[]) => {}): CanvasRenderingContext2D => {
   const fn: any = new Proxy(function () {}, {
-    get: (_t, k) => (k === 'width' ? 10 : fn),
+    get: (_t, k) => {
+      if (k === 'measureText') return (label: string) => ({ width: measure(label) });
+      if (k === 'strokeRect') return strokeRect;
+      return fn;
+    },
     apply: () => fn,
   });
   return fn;
@@ -34,7 +37,7 @@ describe('map:view', () => {
     const map = new MapRenderer(canvas, 'live');
     const seen: Array<{ t0: number; t1: number; plotLeft: number; plotWidth: number }> = [];
     window.addEventListener('map:view', e => seen.push((e as CustomEvent).detail));
-    return { map, seen };
+    return { canvas, map, seen };
   }
   const candle = { t: 1_000_000_000, o: 100, h: 101, l: 99, c: 100, v: 1 };
 
@@ -67,6 +70,59 @@ describe('map:view', () => {
     flush();
     expect(seen.at(-1)!.t1).toBeGreaterThanOrEqual(before);
     expect(seen.at(-1)!.t1 - seen.at(-1)!.t0).toBe(5 * 60_000);
+  });
+
+  it('gives small-priced markets room for the full price label', () => {
+    HTMLCanvasElement.prototype.getContext = (() => ctxStub(label => label.length * 7)) as never;
+    const { canvas, map, seen } = mount();
+    map.setView({ t0: candle.t, t1: candle.t + 60_000, p0: .00000360, p1: .00000372 });
+    map.setPrice(.000003651);
+    flush();
+    const width = seen.at(-1)!.plotWidth;
+    expect(800 - width).toBeGreaterThanOrEqual('0.000003651'.length * 7 + 16);
+    expect(canvas.parentElement!.style.getPropertyValue('--map-axis-size')).toBe(`${800 - width}px`);
+  });
+
+  it('draws the active candle inside the chart before its midpoint', () => {
+    const rectangles: number[][] = [];
+    HTMLCanvasElement.prototype.getContext = (() => ctxStub(undefined, (...args) => rectangles.push(args))) as never;
+    const { map, seen } = mount();
+    const last = { ...candle, t: candle.t + 180_000 };
+    map.setView({ t0: candle.t, t1: last.t + 3000, p0: 98, p1: 102 });
+    map.setCandles([candle, last]);
+    flush();
+    expect(rectangles).toHaveLength(2);
+    const [x, , w] = rectangles[1]!;
+    expect(x! + w!).toBeLessThan(seen.at(-1)!.plotWidth);
+  });
+
+  it('keeps visible wicks and the latest price inside the live fit', () => {
+    const { map } = mount();
+    const view = () => (map as unknown as { view: View }).view;
+    map.setCandles([candle, { ...candle, t: candle.t + 60_000 }]);
+    map.setPrice(113);
+    expect(view().p0).toBeLessThan(candle.l);
+    expect(view().p1).toBeGreaterThan(113);
+    map.setCandles([candle, { ...candle, t: candle.t + 60_000, l: 89 }]);
+    expect(view().p0).toBeLessThan(89);
+    expect(view().p1).toBeGreaterThan(113);
+  });
+
+  it('resets the market bin and respects manual price zoom until recentering', () => {
+    const { canvas, map } = mount();
+    const view = () => (map as unknown as { view: View }).view;
+    map.reset(1e-9);
+    const price = .000003651;
+    map.setLevels([], price);
+    const zoom = Object.assign(new Event('wheel', { cancelable: true }),
+      { clientX: 400, clientY: 200, deltaY: -100, shiftKey: true });
+    canvas.dispatchEvent(zoom);
+    const manual = { ...view() };
+    expect(manual.p1 - manual.p0).toBeLessThan(price * .01);
+    map.setPrice(price * 1.08);
+    expect(view()).toEqual(manual);
+    map.goLive(true);
+    expect(view().p1).toBeGreaterThan(price * 1.08);
   });
 
   it('fires at most once per frame, and not when nothing moved', () => {
