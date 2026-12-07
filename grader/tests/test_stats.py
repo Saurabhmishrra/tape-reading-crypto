@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from grader.contract import validate
-from grader.stats import block_of, pair_up, bootstrap, scorecard, held, holdout_k
+from grader.stats import block_of, pair_up, bootstrap, scorecard, held, holdout_k, purged_block_sums
 
 H6 = 6 * 3600 * 1000
 NOW = 1_796_558_400_000
@@ -89,11 +89,20 @@ class StatsTests(unittest.TestCase):
         self.assertTrue(all(not r["exploratory"] and not r["confirmed"] for r in short))
         flat = scorecard(rows_for(n_pairs=44, blocks=44), NOW)["rows"]  # identical block means: never confirmed
         self.assertTrue(all(r["verdict"] == "beats" and r["exploratory"] and not r["confirmed"] for r in flat))
-        varied = [dict(r, label="none") if not r["placebo"] and int(r["id"].split("_")[0][1:]) % 7 == 0 else r
-                  for r in rows_for(n_pairs=88, blocks=44)]
+        varied = [dict(r, label="none") if r["id"].endswith("_p0") and int(r["id"].split("_")[0][1:]) % 7 == 0 else r
+                  for r in rows_for(n_pairs=100, blocks=100)]
         card = scorecard(varied, NOW)
         self.assertTrue(all(r["verdict"] == "beats" and r["exploratory"] and r["confirmed"] for r in card["rows"]))
         self.assertEqual(validate("scorecard", card), [])
+
+    def test_purge_includes_placebo_windows_and_drops_overlapping_pairs(self):
+        block = NOW_B
+        rows = rows_for(3, 1, base_block=block)
+        # One candidate crosses via a placebo, and the other two share the same outcome window.
+        rows[1]["close_ms"] = (block + 1) * H6 + 1000
+        placebos = {r["id"]: [p for p in rows if p["parent_id"] == r["id"]] for r in rows if not r["placebo"]}
+        result = purged_block_sums(pair_up(rows), placebos)
+        self.assertEqual(result, [[block, 0.4, 1]])
 
     def test_reference_source_keeps_its_original_rule(self):
         rows = scorecard(rows_for(n_pairs=44, blocks=44), NOW, source="tape_reader")["rows"]

@@ -24,24 +24,54 @@ interface Segment {
   payload: string;
 }
 
+interface SessionBounds { coin: Coin; session: string; start: number; end: number }
+
+const sessionRange = (session: string) => IDBKeyRange.bound([session, 0], [session, Infinity]);
+
+function repairBounds(chunks: IDBObjectStore, sessions: IDBObjectStore, session: string) {
+  const first = chunks.index('session').openCursor(sessionRange(session));
+  first.onsuccess = () => {
+    const head = first.result?.value as Segment | undefined;
+    if (!head) { sessions.delete(session); return; }
+    const last = chunks.index('sessionTime').openKeyCursor(sessionRange(session), 'prev');
+    last.onsuccess = () => {
+      const [, end] = last.result!.key as [string, number];
+      sessions.put({ coin: head.coin, session, start: head.start, end } satisfies SessionBounds);
+    };
+  };
+}
+
 let dbPromise: Promise<IDBDatabase> | undefined;
 
 function database() {
   dbPromise ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DB, 2);
+    const request = indexedDB.open(DB, 3);
     request.onupgradeneeded = event => {
-      if (event.oldVersion === 1) {
+      if (!event.oldVersion) {
+        for (const name of ['chunks', 'study']) {
+          const store = request.result.createObjectStore(name, { keyPath: ['session', 'number'] });
+          store.createIndex('end', 'end');
+          store.createIndex('coin', ['coin', 'end']);
+          store.createIndex('session', ['session', 'number']);
+          store.createIndex('sessionTime', ['session', 'end']);
+        }
+        request.result.createObjectStore('bytes');
+      } else if (event.oldVersion === 1) {
         for (const name of ['chunks', 'study']) request.transaction!.objectStore(name).createIndex('sessionTime', ['session', 'end']);
-        return;
       }
-      for (const name of ['chunks', 'study']) {
-        const store = request.result.createObjectStore(name, { keyPath: ['session', 'number'] });
-        store.createIndex('end', 'end');
-        store.createIndex('coin', ['coin', 'end']);
-        store.createIndex('session', ['session', 'number']);
-        store.createIndex('sessionTime', ['session', 'end']);
+      const sessions = request.result.createObjectStore('sessions', { keyPath: 'session' });
+      sessions.createIndex('coin', 'coin');
+      if (event.oldVersion) {
+        const chunks = request.transaction!.objectStore('chunks');
+        const scan = chunks.index('session').openKeyCursor();
+        scan.onsuccess = () => {
+          const row = scan.result;
+          if (!row) return;
+          const [id] = row.key as [string, number];
+          repairBounds(chunks, sessions, id);
+          row.continue([id + '\0', 0]);
+        };
       }
-      request.result.createObjectStore('bytes');
     };
     request.onsuccess = () => {
       request.result.onversionchange = () => { request.result.close(); dbPromise = undefined; };
@@ -58,14 +88,28 @@ function put(tx: IDBTransaction, name: Store, segment: Segment, now: number) {
   store.add(segment);
   count.onsuccess = () => {
     let total = Number(count.result ?? 0) + segment.bytes;
+    const pruned = new Set<string>();
     const cursor = store.index('end').openCursor();
     cursor.onsuccess = () => {
       const item = cursor.result;
       if (!item || total <= LIMITS[name].bytes && Number(item.key) >= now - LIMITS[name].age) {
         bytes.put(total, name);
+        if (name === 'chunks') {
+          const sessions = tx.objectStore('sessions');
+          for (const id of pruned) repairBounds(store, sessions, id);
+          if (!pruned.has(segment.session)) {
+            const request = sessions.get(segment.session);
+            request.onsuccess = () => {
+              const start = (request.result as SessionBounds | undefined)?.start ?? segment.start;
+              sessions.put({ coin: segment.coin, session: segment.session, start, end: segment.end } satisfies SessionBounds);
+            };
+          }
+        }
         return;
       }
-      total -= (item.value as Segment).bytes;
+      const removed = item.value as Segment;
+      total -= removed.bytes;
+      pruned.add(removed.session);
       item.delete();
       item.continue();
     };
@@ -74,7 +118,7 @@ function put(tx: IDBTransaction, name: Store, segment: Segment, now: number) {
 
 async function write(chunk: CaptureChunk) {
   const hasStudy = chunk.samples.length > 0;
-  const tx = (await database()).transaction(hasStudy ? ['chunks', 'study', 'bytes'] : ['chunks', 'bytes'], 'readwrite');
+  const tx = (await database()).transaction(hasStudy ? ['chunks', 'study', 'bytes', 'sessions'] : ['chunks', 'bytes', 'sessions'], 'readwrite');
   const done = new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? new Error('Capture transaction aborted'));
@@ -89,32 +133,42 @@ async function write(chunk: CaptureChunk) {
   return done;
 }
 
+interface Recording {
+  session: string;
+  number: number;
+  events: CaptureEvent[];
+  samples: StudySample[];
+  started: number;
+  lastAt: number;
+  checkpointAt: number;
+}
+
 export class MarketRecorder {
-  private session = globalThis.crypto?.randomUUID?.() ?? String(Date.now()) + '-' + Math.random();
-  private number = 0;
-  private queue: CaptureEvent[] = [];
-  private samples: StudySample[] = [];
+  private recording: Recording | null = null;
+  private pending: CaptureChunk[] = [];
+  private buffered = 0;
   private inFlight: Promise<void> | null = null;
-  private checkpointAt = -Infinity;
-  private lastAt = -Infinity;
   readonly health: CaptureHealth = { state: typeof indexedDB === 'undefined' ? 'unavailable' : 'ready',
     recording: false, retainedMs: 0, events: 0, rejected: 0, duplicates: 0, late: 0, unlinked: 0, gaps: 0 };
 
-  /** Settles once health.retainedMs reflects what is already stored for this coin (reload, coin switch). */
   readonly loaded: Promise<void>;
 
   constructor(private coin: Coin) {
     this.loaded = typeof indexedDB === 'undefined' ? Promise.resolve()
-      : retainedSpan(coin).then(span => { this.health.retainedMs = Math.max(this.health.retainedMs, span); }, () => {});
+      : this.refreshSpan().catch(() => {});
   }
 
-  /** Capture is off until the user asks; turning it off keeps what was already queued. */
   setRecording(on: boolean) {
     if (on === this.health.recording) return;
-    if (on && this.health.state !== 'ready') return;
+    if (on) {
+      if (this.health.state !== 'ready') return;
+      this.recording = { session: globalThis.crypto?.randomUUID?.() ?? String(Date.now()) + '-' + Math.random(),
+        number: 0, events: [], samples: [], started: Infinity, lastAt: -Infinity, checkpointAt: -Infinity };
+    } else {
+      this.flush();
+      this.recording = null;
+    }
     this.health.recording = on;
-    if (on) this.checkpointAt = -Infinity;
-    else this.flush();
   }
 
   record(event: CaptureEvent) {
@@ -125,73 +179,86 @@ export class MarketRecorder {
       if (event.reason === 'unlinked') this.health.unlinked++;
     }
     if (event.kind === 'boundary') this.health.gaps++;
-    if (!this.health.recording || this.health.state !== 'ready') return;
-    if (this.queue.length >= 30_000) {
+    const recording = this.recording;
+    if (!recording) return;
+    if (this.buffered >= 30_000) {
       this.health.state = 'overflow';
-      this.health.recording = false; // stopped for good: nothing more is written, and the UI can say why
+      this.setRecording(false);
       return;
     }
-    const at = Math.max(event.at, this.lastAt);
-    this.lastAt = at;
-    this.queue.push(at === event.at ? event : { ...event, at });
-    if (this.queue.length >= 2_000) this.flush();
+    const at = Math.max(event.at, recording.lastAt);
+    recording.lastAt = at;
+    recording.started = Math.min(recording.started, at);
+    recording.events.push(at === event.at ? event : { ...event, at });
+    this.buffered++;
+    if (recording.events.length >= 2_000) this.flush();
   }
 
-  checkpoint(now: number, books: () => Extract<CaptureEvent, { kind: 'checkpoint' }>['books']) {
-    if (!this.health.recording || this.health.state !== 'ready' || now - this.checkpointAt < CHECKPOINT_MS) return;
-    this.checkpointAt = now;
-    this.record({ at: now, kind: 'checkpoint', books: books() });
+  checkpoint(now: number, books: () => Extract<CaptureEvent, { kind: 'checkpoint' }>['books'],
+      rounded?: () => NonNullable<Extract<CaptureEvent, { kind: 'checkpoint' }>['rounded']>) {
+    const recording = this.recording;
+    if (!recording || now - recording.checkpointAt < CHECKPOINT_MS) return;
+    recording.checkpointAt = now;
+    this.record({ at: now, kind: 'checkpoint', books: books(), rounded: rounded?.() });
   }
 
   sample(sample: StudySample) {
-    if (this.health.recording && this.health.state === 'ready') this.samples.push(sample);
+    const recording = this.recording;
+    if (recording && sample.at >= recording.started + 3_000) recording.samples.push(sample);
   }
 
   flush() {
-    if (this.inFlight || !this.queue.length) return;
-    const events = this.queue.splice(0), samples = this.samples.splice(0);
-    const start = events[0]!.at, end = events.at(-1)!.at;
-    this.inFlight = write({ coin: this.coin, session: this.session, number: this.number++, start, end, events, samples })
-      .then(async () => {
-        this.health.events += events.length;
-        this.health.retainedMs = await retainedSpan(this.coin);
-      })
-      .catch(() => {
-        this.health.state = 'storage error';
-        this.health.recording = false;
-        this.queue = [];
-        this.samples = [];
-      }).finally(() => {
-        this.inFlight = null;
-        if (this.queue.length >= 2_000 || this.health.state === 'overflow') this.flush();
-      });
+    const recording = this.recording;
+    if (recording?.events.length) {
+      const { events, samples } = recording;
+      const start = events[0]!.at, end = events.at(-1)!.at;
+      this.pending.push({ coin: this.coin, session: recording.session, number: recording.number++, start, end, events, samples });
+      recording.events = [];
+      recording.samples = [];
+    }
+    this.writeNext();
+  }
+
+  private writeNext() {
+    if (this.inFlight || !this.pending.length) return;
+    const chunk = this.pending.shift()!;
+    this.buffered -= chunk.events.length;
+    this.inFlight = write(chunk).then(async () => {
+      this.health.events += chunk.events.length;
+      await this.refreshSpan();
+    }).catch(() => {
+      this.health.state = 'storage error';
+      this.health.recording = false;
+      this.recording = null;
+      this.pending = [];
+      this.buffered = 0;
+    }).finally(() => {
+      this.inFlight = null;
+      this.writeNext();
+    });
+  }
+
+  private async refreshSpan() {
+    const ranges = await captureSessions(this.coin);
+    let span = 0, end = -Infinity;
+    for (const range of ranges.sort((a, b) => a.start - b.start)) {
+      span += Math.max(0, range.end - Math.max(end, range.start));
+      end = Math.max(end, range.end);
+    }
+    this.health.retainedMs = span;
   }
 
   async close() {
-    await this.inFlight;
-    this.flush();
-    await this.inFlight;
+    this.setRecording(false);
+    while (this.inFlight) await this.inFlight;
   }
 }
 
-/** Newest minus oldest stored event for one coin. */
-async function retainedSpan(coin: Coin) {
-  const store = (await database()).transaction('chunks').objectStore('chunks');
-  const range = IDBKeyRange.bound([coin, 0], [coin, Infinity]);
-  const edge = (direction: IDBCursorDirection) => new Promise<Segment | null>((resolve, reject) => {
-    const query = store.index('coin').openCursor(range, direction);
-    query.onerror = () => reject(query.error);
-    query.onsuccess = () => resolve(query.result ? query.result.value as Segment : null);
-  });
-  const [oldest, newest] = await Promise.all([edge('next'), edge('prev')]);
-  return oldest && newest ? Math.max(0, newest.end - oldest.start) : 0;
-}
-
 async function readSegments(name: Store, key: 'coin' | 'sessionTime', range: IDBKeyRange,
-    accept: (row: Segment) => boolean) {
+    accept: (row: Segment) => boolean, direction: IDBCursorDirection = key === 'coin' ? 'prev' : 'next') {
   const store = (await database()).transaction(name).objectStore(name);
   return new Promise<void>((resolve, reject) => {
-    const query = store.index(key).openCursor(range, key === 'coin' ? 'prev' : 'next');
+    const query = store.index(key).openCursor(range, direction);
     query.onerror = () => reject(query.error);
     query.onsuccess = () => {
       const item = query.result;
@@ -202,57 +269,63 @@ async function readSegments(name: Store, key: 'coin' | 'sessionTime', range: IDB
 }
 
 export async function captureSessions(coin: Coin) {
-  const store = (await database()).transaction('chunks').objectStore('chunks');
-  return new Promise<Array<{ session: string; start: number; end: number }>>((resolve, reject) => {
-    const sessions = new Map<string, { session: string; start: number; end: number }>();
-    const query = store.index('coin').openKeyCursor(IDBKeyRange.bound([coin, 0], [coin, Infinity]), 'prev');
+  const store = (await database()).transaction('sessions').objectStore('sessions');
+  return new Promise<SessionBounds[]>((resolve, reject) => {
+    const query = store.index('coin').getAll(coin);
     query.onerror = () => reject(query.error);
-    query.onsuccess = () => {
-      const cursor = query.result;
-      if (cursor) {
-        const [session] = cursor.primaryKey as [string, number];
-        const [, end] = cursor.key as [Coin, number];
-        const s = sessions.get(session);
-        if (s) s.start = end;
-        else sessions.set(session, { session, start: end, end });
-        cursor.continue();
-        return;
-      }
-      const values = [...sessions.values()];
-      if (!values.length) { resolve(values); return; }
-      let unread = values.length;
-      for (const s of values) {
-        const first = store.index('session').get(IDBKeyRange.bound([s.session, 0], [s.session, Infinity]));
-        first.onerror = () => reject(first.error);
-        first.onsuccess = () => {
-          if (first.result) s.start = (first.result as Segment).start;
-          if (--unread === 0) resolve(values);
-        };
-      }
-    };
+    query.onsuccess = () => resolve((query.result as SessionBounds[]).sort((a, b) => b.end - a.end));
   });
+}
+
+interface Anchor { end: number; number: number; index: number }
+
+async function findAnchor(session: string, from: number, to: number): Promise<Anchor | undefined> {
+  let anchor: Anchor | undefined, later: Anchor | undefined;
+  await readSegments('chunks', 'sessionTime', IDBKeyRange.bound([session, Math.max(0, from)], [session, Infinity]), segment => {
+    if (segment.start > to) return false;
+    const data = JSON.parse(segment.payload) as CaptureEvent[];
+    for (const [index, event] of data.entries()) {
+      if (event.at > to) break;
+      if (event.kind !== 'checkpoint') continue;
+      const candidate = { end: segment.end, number: segment.number, index };
+      if (event.at <= from) anchor = candidate;
+      else later ??= candidate;
+    }
+    return segment.end <= from || !anchor && !later;
+  });
+  if (anchor) return anchor;
+  await readSegments('chunks', 'sessionTime', IDBKeyRange.bound([session, 0], [session, Math.max(0, from)]), segment => {
+    const data = JSON.parse(segment.payload) as CaptureEvent[];
+    for (let index = data.length - 1; index >= 0; index--) {
+      if (data[index]!.kind === 'checkpoint') {
+        anchor = { end: segment.end, number: segment.number, index };
+        return false;
+      }
+    }
+    return true;
+  }, 'prev');
+  return anchor ?? later;
 }
 
 export async function readCapture(session: string, from: number, to: number) {
   const events: CaptureEvent[] = [];
-  let anchor = false;
-  let bytes = 0;
+  let bytes = 0, limited = false, started = false;
   const maxBytes = 16 * MIB;
-  await readSegments('chunks', 'sessionTime', IDBKeyRange.bound([session, Math.max(0, from - 25_000)], [session, to + 60_000]), segment => {
-    if (segment.start > to || bytes >= maxBytes) return false;
+  const anchor = await findAnchor(session, from, to);
+  if (!anchor) return { events, limited };
+  await readSegments('chunks', 'sessionTime', IDBKeyRange.bound([session, anchor.end], [session, Infinity]), segment => {
+    if (segment.number < anchor.number) return true;
+    if (segment.start > to) return false;
+    if (bytes >= maxBytes) { limited = true; return false; }
     const data = JSON.parse(segment.payload) as CaptureEvent[];
-    bytes += segment.bytes;
-    for (const event of data) {
-      if (event.at > to) break;
-      if (event.kind === 'checkpoint' && (event.at <= from || !anchor)) {
-        events.length = 0;
-        anchor = true;
-      }
-      if (anchor) events.push(event);
-    }
+    if (segment.end >= from) bytes += segment.bytes;
+    const start = segment.number === anchor.number ? anchor.index : started ? 0 : data.findIndex(event => event.kind === 'checkpoint');
+    if (start < 0) return true;
+    started = true;
+    for (let i = start; i < data.length && data[i]!.at <= to; i++) events.push(data[i]!);
     return true;
   });
-  return { events, limited: bytes >= maxBytes };
+  return { events, limited };
 }
 
 export async function readStudy(coin: Coin) {

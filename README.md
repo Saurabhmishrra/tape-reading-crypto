@@ -8,16 +8,16 @@ One screen, layout A. A top bar shows the coin switch, how many of the 12 venues
 
 ## The 12 venues
 
-The browser reads public books and trades from six perpetual venues (Binance, Bybit, OKX, Bitget, Deribit, Hyperliquid) and six spot venues (Binance, Bybit, OKX, Coinbase, Kraken, Bitfinex). Four of them quote in USD: Coinbase, Kraken, Bitfinex and the Deribit perp. They are drawn at their own prices, a few bps off the USDT books, and marked USD in the Venues and Notes panels. The heatmap starts collecting when the tab opens. The Venues panel shows spread, observed depth and market-impact estimates for each, and how much of Hyperliquid open interest the map's levels cover.
+The browser reads public books and trades from six perpetual venues (Binance, Bybit, OKX, Bitget, Deribit, Hyperliquid) and six spot venues (Binance, Bybit, OKX, Coinbase, Kraken, Bitfinex). Four of them quote in USD: Coinbase, Kraken, Bitfinex and the Deribit perp. They are drawn at their own prices, a few bps off the USDT books, and marked USD in the Venues and Notes panels. The heatmap starts collecting when the tab opens. Hyperliquid uses rounded depth for the heatmap and native depth for quote quality, the ladder, and the study. Kraken verifies its top-ten checksum before applying a book to live features. The Venues panel shows spread, observed depth and market-impact estimates for each, and how much of Hyperliquid open interest the map's levels cover.
 
 ## Grading
 
-The grader uses closed Hyperliquid candles. It starts an episode when price comes within 0.3% of a published level, and starts three placebos at comparable distances. Each level is shown with how often it held against how often a random price would have, in words, and with a count when there is too little data. The Lab compares the outcomes over the last 28 days. A directional finding stays exploratory, a lead and not proof, until at least 5 held-out blocks (the newest 30% of six-hour blocks) pass a one-sided t-test on their mean differences in the same direction, after a Holm correction across the exploratory rows only. The historical reference keeps its original grading rule. The browser grades order-book walls separately and keeps those episodes on the device. The Notes panel gives the venues, the dates and limits of the historical reference sample, and the ideas that did not survive testing.
+The grader uses closed Hyperliquid candles. It starts an episode when price comes within 0.3% of a published level, and starts three placebos at comparable distances. Each level is shown with how often it held against how often a random price would have, in words, and with a count when there is too little data. The Lab compares the outcomes over the last 28 days. Confirmation uses nonoverlapping real and placebo outcome windows. The newest 30% of eligible six-hour blocks are held out, with a six-hour gap before the split. At least five UTC days of held-out data must agree in a one-sided test with variance inflation for serial dependence and Holm correction across exploratory rows. The historical reference keeps its original grading rule. The browser grades order-book walls separately and keeps those episodes on the device. The Notes panel gives the venues, the dates and limits of the historical reference sample, and the ideas that did not survive testing.
 
 ## Order-flow research
 
 - **Flow** separates spot venues from the perpetual venues. It shows rolling taker buy and sell notional, session CVD, a price-by-price trade footprint, changes in observed resting bid and ask size, and public open interest and funding. Removed resting size can include fills. USD-quoted and USDT-quoted prices keep their native units. Basis is shown against the active reference book.
-- **Replay** records accepted events and native book checkpoints in browser storage, but only after you press Record. Nothing is recorded before that, and recording stops on its own after 10 minutes with the tab hidden. The page states how many minutes it actually holds, and says so when the buffer overflows or storage fails. It also marks late and duplicate events, sequence discontinuities when the feed exposes them, and reconnects. Replay follows receive order and can export the capture window and complete observable book state. Raw capture rolls at 192 MiB. The public feeds can publish aggregated trades and depth snapshots.
+- **Replay** records accepted events and native book checkpoints in browser storage, but only after you press Record. Nothing is recorded before that, and recording stops on its own after 10 minutes with the tab hidden. Each Record period creates a separate session. The page reports retained recording time, and says so when the buffer overflows or storage fails. It also marks late and duplicate events, sequence discontinuities when the feed exposes them, and reconnects. Replay follows receive order and can export the capture window and complete observable book state. Raw capture rolls at 192 MiB or two days when new data arrives. The public feeds can publish aggregated trades and depth snapshots.
 - **Study** tracks trades at the best quote after repeated displayed size additions. It compares 1s, 5s, and 30s absorption markouts against matched hits and a best-quote imbalance baseline. Markouts are mid-price moves in bps, positive when the price moves against the side that hit the book; there are no simulated orders. Study observations roll at 48 MiB or 14 days. Results stay exploratory until purged held-out evidence passes correction across the nine comparisons.
 
 ## Run locally
@@ -39,7 +39,13 @@ npm --prefix web test -- --run
 npm --prefix web run build
 ```
 
-To generate grader files locally with public market data, run `.venv/bin/python -m grader.run --data-dir data --backfill-days 3`. The GitHub Actions workflow writes to the `data` branch every 15 minutes once the repository is public and the workflow is active. GitHub may disable an inactive schedule. Re-enable it with `gh workflow enable grade.yml`.
+To generate grader files locally with public market data, run `.venv/bin/python -m grader.run --data-dir data --backfill-days 3`. The scheduled GitHub Actions run targets every five minutes and budgets 210 seconds, with shorter wallet discovery. Manual runs keep the 600-second budget and can backfill. The site reads one versioned `bundle.json` and checks both publication time and the closed-candle watermark. The last full bundle remains available when a run fails. Check health independently using the base URL for the grade files.
+
+```sh
+.venv/bin/python -m grader.health <grader-data-base>
+```
+
+Check the Actions history if publication falls behind. Scheduled runs can be delayed or dropped by GitHub Actions.
 
 Designed and specified by @Saurabhmishrra · built with Claude.
 

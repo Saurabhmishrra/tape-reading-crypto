@@ -2,74 +2,95 @@ import type { Coin, Trade, VenueId } from '../types';
 import { VENUES } from '../config';
 
 export interface Sweep { t: number; side: 'buy' | 'sell'; usd: number; venues: VenueId[]; pxFrom: number; pxTo: number; prints: number;
-  /** Only USD-quoted venues printed: the range is not usable for hits (R38). */
+  /** Only USD-quoted venues printed: the range is not usable for hits. */
   usdOnly?: boolean }
 
 export const SWEEP_WINDOW_MS = 100;
-/** Lateness allowance on the local clock: venues deliver prints 100-300 ms apart. */
 export const SWEEP_GRACE_MS = 500;
-const MAX_AGE_MS = 5000, MAX_PRINTS = 2000;
-/** Same-side prints in one window: ≥ `multi` across 2+ venues, or ≥ `single` on any mix. */
+const MAX_AGE_MS = 5000;
+const FUTURE_FRAME_MS = 2000;
 export const SWEEP_USD = { BTC: { multi: 250_000, single: 1_000_000 }, ETH: { multi: 100_000, single: 400_000 } };
 
-type Side = 'buy' | 'sell';
+type Side = Trade['side'];
+interface Totals { first: number; extreme: number; usd: number; count: number }
+const venueOrder = VENUES.map(v => v.id);
+const usdVenues = new Set(VENUES.filter(v => v.quote === 'USD').map(v => v.id));
 
-/**
- * Prints are buffered per side and clustered by exchange timestamp (a cluster starts at its earliest print and takes
- * prints with start <= t <= start + 100). A cluster is only judged once start + 100 + 500 ms has passed on the local
- * clock, so a slow venue's earlier-stamped print can still join it. Each cluster is emitted at most once, by `flush`.
- * The buffer holds at most 5 s and 2,000 prints per side.
- */
+function combine(side: Side, totals: Map<VenueId, Totals>, venue: VenueId, next: Totals) {
+  const old = totals.get(venue);
+  if (!old) { totals.set(venue, { ...next }); return; }
+  old.usd += next.usd;
+  old.count += next.count;
+  old.extreme = side === 'buy' ? Math.max(old.extreme, next.extreme) : Math.min(old.extreme, next.extreme);
+}
+
+/** Aggregates all prints into sparse exchange-millisecond buckets. Finalized time only moves forward. */
 export class SweepDetector {
-  private buf: Record<Side, Trade[]> = { buy: [], sell: [] };
+  private buckets = { buy: new Map<number, Map<VenueId, Totals>>(), sell: new Map<number, Map<VenueId, Totals>>() };
+  private finalized = { buy: -Infinity, sell: -Infinity };
+  private newest = -Infinity;
+  private lastTrim = -Infinity;
+
   constructor(private coin: Coin) {}
 
-  add(trade: Trade): Sweep | null {
-    const b = this.buf[trade.side];
-    b.push(trade);
-    if (b.length > MAX_PRINTS) b.splice(0, b.length - MAX_PRINTS);
+  add(trade: Trade): null {
+    const { side, venue, px, usd } = trade, t = Math.trunc(trade.t);
+    if (t <= this.finalized[side] || t < this.newest - MAX_AGE_MS - FUTURE_FRAME_MS) return null;
+    this.newest = Math.max(this.newest, t);
+    if (this.newest - this.lastTrim >= 1000) {
+      const oldest = this.newest - MAX_AGE_MS - FUTURE_FRAME_MS;
+      for (const buckets of Object.values(this.buckets)) {
+        for (const at of buckets.keys()) if (at < oldest) buckets.delete(at);
+      }
+      this.lastTrim = this.newest;
+    }
+    const byTime = this.buckets[side];
+    let at = byTime.get(t);
+    if (!at) byTime.set(t, at = new Map());
+    combine(side, at, venue, { first: px, extreme: px, usd, count: 1 });
     return null;
   }
 
   flush(now: number): Sweep[] {
     const out: Sweep[] = [];
+    const due = Math.ceil(now - SWEEP_WINDOW_MS - SWEEP_GRACE_MS) - 1;
     for (const side of ['buy', 'sell'] as const) {
-      const sorted = this.buf[side].filter(t => t.t >= now - MAX_AGE_MS).sort((a, b) => a.t - b.t);
+      const byTime = this.buckets[side];
+      const times = [...byTime.keys()].sort((a, b) => a - b);
       let i = 0;
-      while (i < sorted.length) {
-        const start = sorted[i]!.t;
-        if (!(start + SWEEP_WINDOW_MS + SWEEP_GRACE_MS < now)) break;
-        let j = i;
-        while (j < sorted.length && sorted[j]!.t <= start + SWEEP_WINDOW_MS) j++;
-        const sweep = this.judge(side, sorted.slice(i, j));
+      while (i < times.length && times[i]! < now - MAX_AGE_MS) byTime.delete(times[i++]!);
+      while (i < times.length && times[i]! <= due) {
+        const start = times[i]!, end = start + SWEEP_WINDOW_MS;
+        const volumes = new Map<VenueId, Totals>();
+        while (i < times.length && times[i]! <= end) {
+          const t = times[i++]!;
+          for (const [venue, totals] of byTime.get(t)!) combine(side, volumes, venue, totals);
+          byTime.delete(t);
+        }
+        this.finalized[side] = Math.max(this.finalized[side], end);
+        const sweep = this.judge(start, side, volumes);
         if (sweep) out.push(sweep);
-        i = j;
       }
-      this.buf[side] = sorted.slice(i);
+      this.finalized[side] = Math.max(this.finalized[side], due);
     }
     return out.sort((a, b) => a.t - b.t);
   }
 
-  private judge(side: Side, prints: Trade[]): Sweep | null {
-    const usd = prints.reduce((s, p) => s + p.usd, 0), venues = new Set(prints.map(p => p.venue));
+  private judge(t: number, side: Side, totals: Map<VenueId, Totals>): Sweep | null {
+    const venues = venueOrder.filter(v => totals.has(v));
+    let usd = 0, prints = 0;
+    for (const { usd: volume, count } of totals.values()) { usd += volume; prints += count; }
     const { multi, single } = SWEEP_USD[this.coin];
-    if (!(venues.size >= 2 && usd >= multi || usd >= single)) return null;
-    // The move is read on one venue: venues quote a few dollars apart, and that offset is not movement.
-    // Each venue walks from its first print to its extreme in the sweep direction. R38: the largest walk among
-    // non-USD venues wins (ties go to lane order); a sweep printed only on USD venues keeps its own range, flagged.
-    const usdVenues = new Set(VENUES.filter(v => v.quote === 'USD').map(v => v.id));
-    const usdOnly = [...venues].every(id => usdVenues.has(id));
-    const rank = new Map(VENUES.map((v, i) => [v.id, i]));
-    let best: { rank: number; from: number; to: number } | null = null, bestMove = -1;
+    if (usd < single && (venues.length < 2 || usd < multi)) return null;
+    const usdOnly = venues.every(id => usdVenues.has(id));
+    let best: Totals | undefined, move = -1;
     for (const id of venues) {
       if (!usdOnly && usdVenues.has(id)) continue;
-      const own = prints.filter(p => p.venue === id);
-      const from = own[0]!.px;
-      const to = side === 'buy' ? Math.max(...own.map(p => p.px)) : Math.min(...own.map(p => p.px));
-      const move = Math.abs(to - from), r = rank.get(id) ?? 2 * VENUES.length;
-      if (move > bestMove || (move === bestMove && r < best!.rank)) { best = { rank: r, from, to }; bestMove = move; }
+      const group = totals.get(id)!;
+      const walk = Math.abs(group.extreme - group.first);
+      if (walk > move) { best = group; move = walk; }
     }
-    return { t: prints[0]!.t, side, usd, venues: VENUES.map(v => v.id).filter(id => venues.has(id)),
-      pxFrom: best!.from, pxTo: best!.to, prints: prints.length, ...(usdOnly && { usdOnly: true }) };
+    if (!best) return null;
+    return { t, side, usd, venues, pxFrom: best.first, pxTo: best.extreme, prints, ...(usdOnly && { usdOnly: true }) };
   }
 }

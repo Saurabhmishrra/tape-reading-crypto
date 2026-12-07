@@ -34,9 +34,9 @@ class ConfirmationVectorTests(unittest.TestCase):
         for v in json.loads(T_VECTORS.read_text()):
             self.assertAlmostEqual(t_sf(v["t"], v["df"]), v["p"], places=9, msg=str(v))
 
-    def test_fewer_than_five_heldout_blocks_never_confirm(self):
+    def test_fewer_than_five_heldout_days_never_confirm(self):
         rows = [{"coin": "BTC", "type": "round", "scope": None, "side": "*", "bucket": "all", "n": 100}]
-        blocks = {row_key(rows[0]): [[i, 2.0 + (i % 2) * .5, 5] for i in range(16)]}  # 16 blocks -> 5 held out
+        blocks = {row_key(rows[0]): [[i, 2.0 + (i // 4 % 2) * .5, 5] for i in range(100)]}
         self.assertEqual(confirm([dict(rows[0])], blocks)[0]["confirmed"], True)
         blocks = {row_key(rows[0]): [[i, 0.4 * 5 + (i % 2) * .1, 5] for i in range(13)]}  # 13 blocks -> 4 held out
         out = confirm([dict(rows[0])], blocks)[0]

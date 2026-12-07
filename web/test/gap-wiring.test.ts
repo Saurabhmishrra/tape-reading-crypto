@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { crc32 } from '../src/book/checksum';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The worker module reads `self` on import; Market is exported so it can be driven with fake sockets.
@@ -70,7 +71,7 @@ describe('R23: the worker routes gap reconnects through the throttle', () => {
     // keep the book fresh so the stale-book watchdog (20 s) does not reconnect before the ping is due
     const level = (price: number) => ({ price, qty: 1 });
     const book = (type: string) => ({ channel: 'book', type, data: [{ symbol: 'BTC/USD', bids: [level(99)], asks: [level(101)],
-      checksum: 1, timestamp: new Date().toISOString() }] });
+      checksum: crc32('1011991'), timestamp: new Date().toISOString() }] });
     kraken!.deliver(book('snapshot'));
     for (let i = 0; i < 30; i++) { vi.advanceTimersByTime(1000); kraken!.deliver(book('update')); }
     expect(kraken!.sent.filter(s => s === '{"method":"ping"}')).toHaveLength(1);

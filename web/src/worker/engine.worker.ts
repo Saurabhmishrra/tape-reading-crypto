@@ -69,6 +69,8 @@ worker.onmessage = ({ data }: MessageEvent<WorkerIn>) => {
 
 export class Market {
   private books = new Map(VENUES.map(v => [v.id, new VenueBook(v.id)]));
+  private roundedBook = new VenueBook('hyperliquid_perp');
+  private roundedClock: BookClock | undefined;
   private clocks = new Map<VenueId, BookClock>();
   private timedOut = new Set<VenueId>();
   private tradeGate = new TradeGate();
@@ -167,6 +169,7 @@ export class Market {
         }
         return hyperliquid.parse(raw, { coin });
       }, 30_000, () => '{"method":"ping"}');
+    this.openRoundedHyperliquid();
     let useRest = false;
     this.openOther('coinbase_spot', coinbase.urls(), ws => coinbase.subscribe(ws, coin, !useRest), raw => {
       if (decode(raw)?.type === 'error') useRest = true;
@@ -383,15 +386,48 @@ export class Market {
     this.sockets.push(socket);
   }
 
+  private openRoundedHyperliquid() {
+    let connected = false;
+    this.sockets.push(new ReconnectingSocket(hyperliquid.urls(), {
+      onOpen: ws => hyperliquid.subscribeRounded(ws, this.coin),
+      pingMs: 30_000, ping: () => '{"method":"ping"}',
+      onStatus: status => {
+        if (status === 'up') connected = true;
+        if (status !== 'down' || !connected || this.closed) return;
+        connected = false;
+        this.roundedBook.clear();
+        this.roundedClock = undefined;
+        this.recorder.record({ at: this.clock(), kind: 'boundary', venue: 'hyperliquid_perp',
+          channel: 'book', reason: 'reconnect', precision: 'rounded' });
+      },
+      onMessage: raw => {
+        const at = this.clock();
+        for (const book of hyperliquid.parse(raw, { coin: this.coin, precision: 'rounded' })) {
+          if (book.kind !== 'snapshot') continue;
+          const clock = bookClock(book, at);
+          if (!clock || clock.exchange! < (this.roundedClock?.exchange ?? 0)) continue;
+          if (this.roundedBook.apply(book) !== 'ok' || !this.roundedBook.ready) {
+            this.roundedClock = undefined;
+            this.recorder.record({ at, kind: 'boundary', venue: 'hyperliquid_perp', channel: 'book',
+              reason: 'reset', precision: 'rounded' });
+            continue;
+          }
+          this.roundedClock = clock;
+          this.recorder.record({ at, kind: 'book', book, clock });
+        }
+      },
+    }));
+  }
+
   private checkpoint(at: number) {
     this.recorder.checkpoint(at, () => [...this.books.values()].map(book => ({
       state: book.snapshot(), clock: this.clocks.get(book.venue) ?? null,
-    })));
+    })), () => ({ state: this.roundedBook.snapshot(), clock: this.roundedClock ?? null }));
   }
 
   private clear(venue: VenueId, reason: Extract<CaptureEvent, { kind: 'boundary' }>['reason'] = 'reset') {
     if (this.closed) return;
-    if (this.clocks.delete(venue) || reason === 'sequence') this.gaps.add(venue);
+    if (this.clocks.delete(venue) || reason === 'sequence' || reason === 'checksum') this.gaps.add(venue);
     this.recorder.record({ at: Date.now(), kind: 'boundary', venue, channel: 'book', reason });
     this.books.get(venue)!.clear();
     this.wallRegistry.clear(venue);
@@ -479,8 +515,8 @@ export class Market {
       book.nativeLevels('ask').slice(0, DEPTH_LEVELS)];
     const before = wasLive ? depth() : null;
     const result = book.apply(event);
-    if (result === 'gap') {
-      this.clear(venue, 'sequence');
+    if (result === 'gap' || result === 'checksum') {
+      this.clear(venue, result === 'checksum' ? 'checksum' : 'sequence');
       return true;
     }
     if (result !== 'ok') {
@@ -510,8 +546,7 @@ export class Market {
     if (this.tape.length > 200) this.tape.shift();
     this.volumes.add(event);
     this.wallRegistry.onTrade(event);
-    const sweep = this.sweepDetector.add(event);
-    if (sweep) this.sweeps.push(sweep);
+    this.sweepDetector.add(event);
     this.lanes.add(event);
     this.traded.add(event);
     if (event.venue === this.reference) this.pace.add(event);
@@ -665,7 +700,9 @@ export class Market {
     if (px) {
       this.send({ kind: 'tick', coin, t, px, venue: reference?.venue ?? first!.venue });
       if (active.length) {
-        const col = aggregate(active, coin, px, t);
+        const roundedLive = this.roundedBook.ready && bookIsLive(this.roundedClock, now);
+        const chartBooks = active.map(b => b.venue === 'hyperliquid_perp' && roundedLive ? this.roundedBook : b);
+        const col = aggregate(chartBooks, coin, px, t);
         if (!this.closed) worker.postMessage({ kind: 'column', coin, col }, [col.bids.buffer as ArrayBuffer, col.asks.buffer as ArrayBuffer]);
       }
     }

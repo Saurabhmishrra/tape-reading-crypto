@@ -13,6 +13,8 @@ export interface BookMsg {
   firstSeq?: number;
   timestamp?: 'receipt';
   source?: 'rest';
+  precision?: 'native' | 'rounded';
+  checksum?: { expected: number; bids: string[]; asks: string[] };
 }
 export type FeedEvent = BookMsg | ({ kind: 'trade' } & Trade) | ({ kind: 'liquidation' } & Liq);
 

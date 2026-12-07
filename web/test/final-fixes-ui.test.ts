@@ -97,7 +97,7 @@ describe('B3: Notes grading copy', () => {
   it('names the collecting wording and the direction of the t-test', () => {
     expect(text()).toContain('collecting n of 20');
     expect(text()).not.toContain('not enough data');
-    expect(text()).toContain('a one-sided t-test on the held-out block mean differences, in the direction the discovery set found');
+    expect(text()).toContain('a one-sided t-test in the discovery direction');
     expect(text()).not.toContain('all in the same direction');
   });
 });

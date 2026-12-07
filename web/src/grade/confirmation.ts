@@ -26,7 +26,10 @@ export function holm(values: number[], alpha = .05): Set<number> {
 const DRAWS = 1000;
 const MIN_N = 20;
 const MIN_BLOCKS = 10;
-const MIN_HELDOUT = 5;
+const MIN_HELDOUT_DAYS = 5;
+const EMBARGO_BLOCKS = 1;
+const BLOCKS_PER_DAY = 4;
+const DAILY_VARIANCE_INFLATION = 3;
 export type BlockSum = [block: number, sum: number, count: number];
 
 /** Newest blocks held back: min(max(1, round(0.3 n)), n - 1), rounding half to even like Python. */
@@ -63,13 +66,6 @@ export function interval(blocks: [number, number][]): [number, number] {
   return [means[25]!, means[974]!];
 }
 
-/**
- * Rulings R16 and R18, shared with grader/stats.py `confirm` and contract/fixtures/confirmation_vectors.json.
- * `blocks` maps rowKey(row) to [block, sum of d, count] triples. A row is exploratory when n >= 20, it spans at
- * least 10 blocks, and the interval from its oldest 70% of blocks excludes 0. It is confirmed when its newest 30%
- * of blocks (at least 5) pass a one-sided one-sample t-test on the per-block mean differences, in the direction of
- * the discovery interval, with Holm applied across the exploratory rows only. Sets `exploratory` and `confirmed` on every row.
- */
 /** Lanczos log-gamma (g = 7, n = 9). */
 export function lgamma(x: number): number {
   const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
@@ -116,30 +112,47 @@ export function tSf(t: number, df: number): number {
   return t > 0 ? tail : 1 - tail;
 }
 
-/** One-sided one-sample t-test p of the block means, alternative on the side of `direction`. */
+/** One-sided t-tail on daily means with variance inflation, alternative on the side of `direction`. */
 function tTestP(means: number[], direction: number): number {
   const k = means.length, mean = means.reduce((a, b) => a + b, 0) / k;
   const variance = means.reduce((a, m) => a + (m - mean) ** 2, 0) / (k - 1);
   if (variance <= 1e-24) return 1; // identical block means are too little evidence to confirm
-  return tSf(direction * mean / Math.sqrt(variance / k), k - 1);
+  return tSf(direction * mean / Math.sqrt(DAILY_VARIANCE_INFLATION * variance / k), k - 1);
+}
+
+function dailyEffects(heldOut: BlockSum[], split: number) {
+  const days = new Map<number, number[]>();
+  const firstDay = Math.ceil(split / BLOCKS_PER_DAY);
+  for (const [block, effect, count] of heldOut) {
+    const day = Math.floor(block / BLOCKS_PER_DAY);
+    if (day < firstDay) continue;
+    const effects = days.get(day) ?? [];
+    effects.push(effect / count);
+    days.set(day, effects);
+  }
+  return [...days.values()].map(effects => effects.reduce((sum, x) => sum + x, 0) / effects.length);
 }
 
 export function confirm<T extends Pick<ScoreRow, 'coin' | 'type' | 'scope' | 'side' | 'bucket' | 'n'>>(
-  rows: T[], blocks: Record<string, BlockSum[]>,
+  rows: (T & Partial<Pick<ScoreRow, 'verdict'>>)[], blocks: Record<string, BlockSum[]>,
 ): (T & { exploratory: boolean; confirmed: boolean })[] {
-  const out = rows as (T & { exploratory: boolean; confirmed: boolean })[];
+  const out = rows as (T & Partial<Pick<ScoreRow, 'verdict'>> & { exploratory: boolean; confirmed: boolean })[];
   const pending: [number, number][] = [];
   out.forEach((row, index) => {
     row.exploratory = row.confirmed = false;
     const ordered = [...(blocks[rowKey(row)] ?? [])].sort((a, b) => a[0] - b[0]);
     if (row.n < MIN_N || ordered.length < MIN_BLOCKS) return;
     const k = holdoutCount(ordered.length), cut = ordered.length - k;
-    const [lo, hi] = interval(ordered.slice(0, cut).map(b => [b[1], b[2]]));
+    const split = ordered[cut]![0];
+    const discovery = ordered.slice(0, cut).filter(b => b[0] < split - EMBARGO_BLOCKS);
+    if (!discovery.length) return;
+    const [lo, hi] = interval(discovery.map(b => [b[1], b[2]]));
     if (!(lo > 0 || hi < 0)) return;
     row.exploratory = true;
     const direction = lo > 0 ? 1 : -1;
-    const heldOut = ordered.slice(cut).map(b => b[1] / b[2]);
-    pending.push([index, k >= MIN_HELDOUT ? tTestP(heldOut, direction) : 1]);
+    const heldOut = dailyEffects(ordered.slice(cut), split);
+    const agrees = row.verdict === undefined || row.verdict === (direction > 0 ? 'beats' : 'worse');
+    pending.push([index, agrees && heldOut.length >= MIN_HELDOUT_DAYS ? tTestP(heldOut, direction) : 1]);
   });
   for (const i of holm(pending.map(p => p[1]))) out[pending[i]![0]]!.confirmed = true;
   return out;

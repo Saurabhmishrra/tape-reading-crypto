@@ -77,6 +77,17 @@ class RunTests(unittest.TestCase):
         meta = self.run_grader(NOW, FakeClient(reach=50))
         self.assertEqual(meta["gaps"], [{"from_ms": NOW - 4 * DAY_MS, "to_ms": NOW - 51 * MINUTE_MS}])
 
+    def test_complete_bundle_survives_failed_generation(self):
+        self.run_grader()
+        path = self.data / "bundle.json"
+        before = path.read_bytes()
+        bundle = json.loads(before)
+        self.assertEqual(bundle["run_ms"], bundle["scorecard"]["generated_ms"])
+        self.assertEqual(bundle["run_ms"], bundle["meta"]["run_started_ms"])
+        with patch("grader.run.scorecard", return_value={}):
+            self.run_grader(NOW + MINUTE_MS)
+        self.assertEqual(path.read_bytes(), before)
+
     def test_bad_scorecard_keeps_previous_file(self):
         self.run_grader()
         before = (self.data / "scorecard.json").read_bytes()

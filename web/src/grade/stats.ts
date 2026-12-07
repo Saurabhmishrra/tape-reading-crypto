@@ -44,6 +44,25 @@ const median = (values: (number | null)[]) => {
   return valid.length ? (valid[(valid.length - 1) >> 1]! + valid[valid.length >> 1]!) / 2 : null;
 };
 
+function purgedBlockSums(pairs: Observation[]): BlockSum[] {
+  const windows = pairs.map(pair => {
+    const episodes = [pair.real, ...pair.placebos];
+    return { pair, start: Math.min(...episodes.map(row => row.open_ms)),
+      end: Math.max(...episodes.map(row => Math.max(row.close_ms, row.open_ms + 3_600_000 * (row.far == null ? 1 : 2)))) };
+  }).sort((a, b) => a.start - b.start || a.end - b.end || a.pair.real.id.localeCompare(b.pair.real.id));
+  const sums = new Map<number, BlockSum>();
+  let lastEnd = -Infinity;
+  for (const { pair, start, end } of windows) {
+    if (start <= lastEnd || Math.floor(start / BLOCK) !== pair.block || Math.floor(end / BLOCK) !== pair.block) continue;
+    const cell = sums.get(pair.block) ?? [pair.block, 0, 0];
+    cell[1] += pair.d;
+    cell[2]++;
+    sums.set(pair.block, cell);
+    lastEnd = end;
+  }
+  return [...sums.values()];
+}
+
 export function scorecardFromRows(rows: EpisodeRow[], now: number): Scorecard {
   const from = now - 28 * DAY;
   const eligible = rows.filter(r => r.status === 'closed' && r.open_ms >= from && r.open_ms <= now);
@@ -75,14 +94,7 @@ export function scorecardFromRows(rows: EpisodeRow[], now: number): Scorecard {
   const perBlock: Record<string, BlockSum[]> = {};
   const result = [...groups.values()].map(({ key, pairs }): ScoreRow => {
     const stats = summarize(pairs);
-    const sums = new Map<number, BlockSum>();
-    for (const p of pairs) {
-      const cell = sums.get(p.block) ?? [p.block, 0, 0];
-      cell[1] += p.d;
-      cell[2]++;
-      sums.set(p.block, cell);
-    }
-    perBlock[rowKey(key)] = [...sums.values()];
+    perBlock[rowKey(key)] = purgedBlockSums(pairs);
     const reals = pairs.map(p => p.real);
     const placebos = pairs.flatMap(p => p.placebos);
     const heldReal = average(reals.map(held));

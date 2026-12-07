@@ -5,7 +5,7 @@ import { VenueBook } from '../src/book/venueBook';
 import { SnapshotBackoff, SteadyPoll } from '../src/engine/backoff';
 import { pickReference } from '../src/engine/reference';
 import { validateLevels, offlineLabel } from '../src/data/remote';
-import { subscribe, nSigFigsFor } from '../src/feeds/hyperliquid';
+import { subscribe, subscribeRounded, nSigFigsFor } from '../src/feeds/hyperliquid';
 import { fetchVenueKlines } from '../src/engine/candles';
 import { CandleThrottle } from '../src/engine/reference';
 import { VENUES } from '../src/config';
@@ -227,16 +227,18 @@ describe('remote validation', () => {
 });
 
 describe('Hyperliquid depth', () => {
-  it('subscribes l2Book with nSigFigs', () => {
+  it('uses separate full-precision and rounded subscriptions', () => {
     const sent: string[] = [];
-    subscribe({ send: (s: string) => sent.push(s) } as unknown as WebSocket, 'BTC');
-    const book = sent.map(s => JSON.parse(s)).find(m => m.subscription.type === 'l2Book');
-    expect(book.subscription.nSigFigs).toBe(nSigFigsFor('BTC'));
-    expect(book.subscription.nSigFigs).toBeGreaterThanOrEqual(2);
-    expect(book.subscription.nSigFigs).toBeLessThanOrEqual(5);
-    const eth = sent.length && (() => { const o: string[] = []; subscribe({ send: (s: string) => o.push(s) } as unknown as WebSocket, 'ETH');
-      return JSON.parse(o.find(s => s.includes('l2Book'))!).subscription.nSigFigs; })();
-    expect(eth).toBe(nSigFigsFor('ETH'));
+    const ws = { send: (raw: string) => sent.push(raw) } as unknown as WebSocket;
+    subscribe(ws, 'BTC');
+    const native = sent.map(raw => JSON.parse(raw).subscription);
+    expect(native.find(x => x.type === 'l2Book')).toEqual({ type: 'l2Book', coin: 'BTC' });
+    expect(native.map(x => x.type)).toEqual(['trades', 'l2Book', 'activeAssetCtx']);
+    sent.length = 0;
+    subscribeRounded(ws, 'BTC');
+    subscribeRounded(ws, 'ETH');
+    expect(sent.map(raw => JSON.parse(raw).subscription)).toEqual(['BTC', 'ETH'].map(coin =>
+      ({ type: 'l2Book', coin, nSigFigs: nSigFigsFor(coin as 'BTC' | 'ETH') })));
   });
 });
 

@@ -107,6 +107,7 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
       <div class="research-controls">
         <label>Capture <select data-session></select></label>
         <label>Venue <select data-replay-venue></select></label>
+        <label data-replay-precision hidden>Hyperliquid book <select data-precision><option value="native">Research depth</option><option value="rounded">Rounded chart depth</option></select></label>
         <label>Window <select data-window><option value="30000">30s</option><option value="60000">1 min</option><option value="120000">2 min</option></select></label>
         <button type="button" data-refresh>Refresh captures</button>
         <button type="button" data-load>Load window</button>
@@ -148,6 +149,9 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
   let latest: FlowMessage | null = null;
 
   const replayVenue = replayPanel.querySelector<HTMLSelectElement>('[data-replay-venue]')!;
+  const precisionLabel = replayPanel.querySelector<HTMLElement>('[data-replay-precision]')!;
+  const precision = replayPanel.querySelector<HTMLSelectElement>('[data-precision]')!;
+  const bookPrecision = () => precision.value === 'rounded' ? 'rounded' as const : 'native' as const;
   const windows = replayPanel.querySelector<HTMLSelectElement>('[data-window]')!;
   const sessionsEl = replayPanel.querySelector<HTMLSelectElement>('[data-session]')!;
   const refresh = replayPanel.querySelector<HTMLButtonElement>('[data-refresh]')!;
@@ -287,11 +291,12 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
     const at = Number(cursor.value), venue = replayVenue.value as VenueId;
     replay.seek(at);
     nowLabel.textContent = time(at) + '.' + String(at % 1_000).padStart(3, '0') + ' IST';
-    const { live, book, prints, clock, continuity } = replay.view(venue, at);
+    const { live, book, prints, clock, continuity } = replay.view(venue, at, bookPrecision());
     const status = document.createElement('p');
     status.className = 'research-caption';
     const fresh = clock ? ` · exchange ${age(clock.exchange === null ? null : Math.max(0, at - clock.exchange))} · receive ${age(at - clock.received)}` : '';
-    status.textContent = (live ? 'Book available' : 'Book unavailable') + fresh + (continuity ? ' · last boundary ' + continuity : '');
+    const provenance = live && venue === 'hyperliquid_perp' ? ' · ' + (book.precision ?? 'unlabelled legacy book') : '';
+    status.textContent = (live ? 'Book available' : 'Book unavailable') + provenance + fresh + (continuity ? ' · last boundary ' + continuity : '');
     const depth = (side: 'bid' | 'ask') => book.levels(side).slice(0, 20).map(([px, size]) => [number.format(px), number.format(size)]);
     exportBook.disabled = !live;
     replayOutput.replaceChildren(status, ...(live ? [
@@ -322,7 +327,11 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
   }
 
   footprintVenue.addEventListener('change', drawFlow);
-  replayVenue.addEventListener('change', drawReplay);
+  replayVenue.addEventListener('change', () => {
+    precisionLabel.hidden = replayVenue.value !== 'hyperliquid_perp';
+    drawReplay();
+  });
+  precision.addEventListener('change', drawReplay);
   sessionsEl.addEventListener('change', () => { controls(); ++replayRequest; clearReplay(); });
   offset.addEventListener('input', () => { endLabel.textContent = date(Number(offset.value)); });
   refresh.addEventListener('click', () => void listCaptures());
@@ -352,7 +361,7 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
   });
   exportBook.addEventListener('click', () => {
     const at = Number(cursor.value), venue = replayVenue.value as VenueId;
-    const state = replay?.view(venue, at);
+    const state = replay?.view(venue, at, bookPrecision());
     if (state?.live) download(JSON.stringify({ at, coin, venue, clock: state.clock, book: state.book.snapshot() }),
       `book-${coin}-${venue}-${at}.json`, 'application/json');
   });

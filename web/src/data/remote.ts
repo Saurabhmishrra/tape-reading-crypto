@@ -6,11 +6,12 @@ export type RemoteData = {
   scorecard: Scorecard | null;
   meta: Meta | null;
   state: 'ok' | 'stale' | 'offline';
+  bundled?: boolean;
 };
 
 const baseUrl = import.meta.env.VITE_DATA_BASE || DATA_BASE;
 const requestedPollMs = Number(import.meta.env.VITE_DATA_POLL_MS);
-export const DATA_POLL_MS = Number.isFinite(requestedPollMs) && requestedPollMs > 0 ? requestedPollMs : 5 * 60_000;
+export const DATA_POLL_MS = Number.isFinite(requestedPollMs) && requestedPollMs > 0 ? requestedPollMs : 60_000;
 
 export function gradeUpdatedAt({ levels, scorecard, meta }: Pick<RemoteData, 'levels' | 'scorecard' | 'meta'>) {
   if (!levels || !scorecard || !meta) return null;
@@ -40,27 +41,47 @@ export function offlineLabel(updatedAt: number | null, now: number) {
 export async function loadRemote(fetchFn = fetch, now = Date.now(), previous?: RemoteData, base = baseUrl): Promise<RemoteData> {
   try {
     const url = base.replace(/\/$/, '');
+    const request = (name: string) => fetchFn(`${url}/${name}.json`, { cache: 'no-cache', signal: AbortSignal.timeout(8000) });
     const read = async (name: string) => {
-      const response = await fetchFn(`${url}/${name}.json`, { cache: 'no-cache', signal: AbortSignal.timeout(8000) });
+      const response = await request(name);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.json();
     };
-    const [levels, scorecard, meta] = await Promise.all([read('levels_latest'), read('scorecard'), read('meta')]);
+    const response = await request('bundle');
+    let levels, scorecard, meta;
+    const bundled = response.ok;
+    if (bundled) {
+      const bundle = await response.json();
+      if (bundle?.version !== 1 || !Number.isFinite(bundle.run_ms) || bundle.run_ms !== bundle.meta?.run_started_ms) {
+        throw new Error('Invalid grader publication');
+      }
+      ({ levels, scorecard, meta } = bundle);
+    } else {
+      if (response.status !== 404 || previous?.bundled) throw new Error(`Grader HTTP ${response.status}`);
+      [levels, scorecard, meta] = await Promise.all([read('levels_latest'), read('scorecard'), read('meta')]);
+    }
     if (levels?.version !== 1 || !levels.coins || !Number.isFinite(levels.generated_ms) || !['BTC', 'ETH'].every(coin =>
       Array.isArray(levels.coins[coin]?.levels) && Number.isFinite(levels.coins[coin]?.price) && levels.coins[coin]?.coverage)
       || scorecard?.version !== 1 || scorecard.source !== 'grader' || !Array.isArray(scorecard.rows)
       || !scorecard.window || !Number.isFinite(scorecard.generated_ms)
-      || !Number.isFinite(meta?.run_started_ms) || !Number.isFinite(meta?.run_ended_ms) || meta?.version !== 1) {
+      || !Number.isFinite(meta?.run_started_ms) || !Number.isFinite(meta?.run_ended_ms) || meta?.version !== 1
+      || scorecard.generated_ms !== meta.run_started_ms || levels.generated_ms < meta.run_started_ms
+      || levels.generated_ms > meta.run_ended_ms || meta.run_ended_ms > now + 60_000
+      || previous?.meta && meta.run_ended_ms < previous.meta.run_ended_ms) {
       throw new Error('Invalid grader bundle');
     }
     scorecard.rows = scorecard.rows.filter((r: unknown) => r !== null && typeof r === 'object' && !Array.isArray(r));
+    // Older publications predate purging. Keep their estimates visible while the first complete bundle is deployed.
+    if (!bundled) scorecard.rows = scorecard.rows.map((row: Scorecard['rows'][number]) =>
+      row.confirmed ? { ...row, exploratory: true, confirmed: false } : row);
     for (const coin of ['BTC', 'ETH'] as const) levels.coins[coin].levels = validateLevels(levels.coins[coin].levels);
     const updatedAt = gradeUpdatedAt({ levels, scorecard, meta })!;
-    const state = now - updatedAt > STALE_AFTER_MIN * 60_000 ? 'stale' : 'ok';
-    return { levels, scorecard, meta, state };
+    const latestClosed = (meta.watermark_ms || 0) + 60_000;
+    const state = now - Math.min(updatedAt, latestClosed) > STALE_AFTER_MIN * 60_000 ? 'stale' : 'ok';
+    return { levels, scorecard, meta, state, bundled };
   } catch {
     return { levels: previous?.levels ?? null, scorecard: previous?.scorecard ?? null,
-      meta: previous?.meta ?? null, state: 'offline' };
+      meta: previous?.meta ?? null, state: 'offline', bundled: previous?.bundled };
   }
 }
 

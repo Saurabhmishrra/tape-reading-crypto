@@ -31,10 +31,10 @@ describe('confirmation rule (R16, R18) shared vectors', () => {
   it('computes the Student t upper tail like the reference vectors', () => {
     for (const v of tVectors) expect(tSf(v.t, v.df)).toBeCloseTo(v.p, 9);
   });
-  it('never confirms with fewer than five held-out blocks', () => {
+  it('never confirms with fewer than five held-out days', () => {
     const row = { coin: 'BTC', type: 'round', scope: null, side: '*', bucket: 'all', n: 100 } as any;
-    const mk = (n: number, noise: number) => ({ [rowKey(row)]: Array.from({ length: n }, (_, i) => [i, 2 + (i % 2) * (noise || .5), 5] as [number, number, number]) });
-    expect(confirm([{ ...row }], mk(16, 0))[0]!.confirmed).toBe(true);
+    const mk = (n: number, noise: number) => ({ [rowKey(row)]: Array.from({ length: n }, (_, i) => [i, 2 + (Math.floor(i / 4) % 2) * (noise || .5), 5] as [number, number, number]) });
+    expect(confirm([{ ...row }], mk(100, 0))[0]!.confirmed).toBe(true);
     const out = confirm([{ ...row }], mk(13, .1))[0]!;
     expect([out.exploratory, out.confirmed]).toEqual([true, false]);
   });

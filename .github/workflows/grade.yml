@@ -1,9 +1,12 @@
 name: Grade levels
 
 on:
+  push:
+    branches: [main]
+    paths: ['grader/**', '.github/workflows/grade.yml']
   schedule:
-    # Off the quarter hour: GitHub delays or drops scheduled runs at :00/:15/:30/:45 when it is busy.
-    - cron: '7,22,37,52 * * * *'
+    # Every five minutes, away from the busiest start of the hour.
+    - cron: '2-57/5 * * * *'
   workflow_dispatch:
     inputs:
       backfill_days:
@@ -21,7 +24,7 @@ permissions:
 jobs:
   grade:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: ${{ github.event_name != 'workflow_dispatch' && 5 || 14 }}
     steps:
       - name: Check repository visibility
         id: visibility
@@ -38,6 +41,8 @@ jobs:
         if: steps.visibility.outputs.public == 'true'
         with:
           python-version: '3.11'
+          cache: pip
+          cache-dependency-path: grader/requirements.txt
       - name: Restore the latest data
         id: restore
         if: steps.visibility.outputs.public == 'true'
@@ -54,9 +59,14 @@ jobs:
         if: steps.visibility.outputs.public == 'true'
         env:
           BACKFILL_DAYS: ${{ inputs.backfill_days || 0 }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           python -m pip install -r grader/requirements.txt
-          python -m grader.run --data-dir data --max-seconds 600 --backfill-days "$BACKFILL_DAYS"
+          if [ "$EVENT_NAME" != workflow_dispatch ]; then
+            python -m grader.run --data-dir data --max-seconds 210 --fast
+          else
+            python -m grader.run --data-dir data --max-seconds 600 --backfill-days "$BACKFILL_DAYS"
+          fi
       - name: Publish the data branch
         if: steps.visibility.outputs.public == 'true'
         env:

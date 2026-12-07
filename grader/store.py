@@ -10,7 +10,7 @@ import tempfile
 from datetime import datetime, timezone
 
 STATE = ("registry", "episodes", "snapshots", "watermark")
-OUTPUTS = ("levels_latest", "scorecard", "meta")
+OUTPUTS = ("levels_latest", "scorecard", "meta", "bundle")
 
 
 @contextmanager

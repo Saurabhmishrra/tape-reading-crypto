@@ -111,31 +111,36 @@ describe('grader data and clock', () => {
   const fixture = (name: string) => readFileSync(new URL(`../../contract/fixtures/${name}.json`, import.meta.url), 'utf-8');
 
   it('shows data age, preserves the last bundle on 404, and orders levels by distance', async () => {
-    const smoke = (async (url: string) => new Response(fixture(url.split('/').at(-1)!.replace('.json', '')))) as typeof fetch;
-    const now = JSON.parse(fixture('meta')).run_ended_ms;
+    const meta = JSON.parse(fixture('meta')), now = meta.run_ended_ms;
+    const levels = { ...JSON.parse(fixture('levels_latest')), generated_ms: now };
+    const scorecard = { ...JSON.parse(fixture('scorecard')), generated_ms: meta.run_started_ms };
+    const smoke = (async () => Response.json({ version: 1, run_ms: meta.run_started_ms, levels, scorecard, meta })) as typeof fetch;
     const live = await loadRemote(smoke, now, undefined, '/fixtures');
     expect(live.state).toBe('ok');
     const rows = ladderRows(live.levels!.coins.BTC.levels, live.levels!.coins.BTC.price);
     expect(Math.abs(rows[0]!.distBps)).toBeLessThan(Math.abs(rows.at(-1)!.distBps));
-    expect((await loadRemote(smoke, now + 46 * 60_000, undefined, '/fixtures')).state).toBe('stale');
+    expect((await loadRemote(smoke, now + 16 * 60_000, undefined, '/fixtures')).state).toBe('stale');
     const missing = (async () => new Response('', { status: 404 })) as typeof fetch;
     const fallback = await loadRemote(missing, now, live, '/fixtures');
     expect(fallback.state).toBe('offline');
     expect(fallback.levels).toBe(live.levels);
   });
 
-  it('shows old data when a run kept its previous scorecard', async () => {
-    const now = JSON.parse(fixture('meta')).run_ended_ms;
-    const old = now - 46 * 60_000;
+  it('rejects a mixed legacy publication and keeps the last coherent bundle', async () => {
+    const meta = JSON.parse(fixture('meta')), now = meta.run_ended_ms;
+    const levels = { ...JSON.parse(fixture('levels_latest')), generated_ms: now };
+    const card = { ...JSON.parse(fixture('scorecard')), generated_ms: meta.run_started_ms };
     const read = (async (url: string) => {
-      const name = url.split('/').at(-1)!.replace('.json', '');
-      const data = JSON.parse(fixture(name));
-      if (name === 'scorecard') data.generated_ms = old;
-      return Response.json(data);
+      if (url.endsWith('/bundle.json')) return new Response('', { status: 404 });
+      if (url.endsWith('/meta.json')) return Response.json(meta);
+      if (url.endsWith('/scorecard.json')) return Response.json({ ...card, generated_ms: card.generated_ms - 60_000 });
+      return Response.json(levels);
     }) as typeof fetch;
-    const result = await loadRemote(read, now, undefined, '/fixtures');
-    expect(result.state).toBe('stale');
-    expect(gradeUpdatedAt(result)).toBe(old);
+    const previous = { levels, scorecard: card, meta, state: 'ok' as const };
+    const result = await loadRemote(read, now, previous, '/fixtures');
+    expect(result.state).toBe('offline');
+    expect(result.scorecard).toBe(card);
+    expect(gradeUpdatedAt(result)).toBe(now);
   });
 
   it('loads gzip JSONL and treats missing episode days as empty', async () => {

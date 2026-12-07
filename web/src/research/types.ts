@@ -9,8 +9,9 @@ export type CaptureEvent = { at: number } & (
   | { kind: 'supplement'; book: BookMsg | null }
   | { kind: 'trade'; trade: Trade }
   | { kind: 'liquidation'; liquidation: Liq }
-  | { kind: 'checkpoint'; books: Array<{ state: BookState; clock: BookClock | null }> }
-  | { kind: 'boundary'; venue: VenueId; channel: 'book' | 'trade'; reason: 'reconnect' | 'sequence' | 'stale' | 'reset'; missing?: [number, number] }
+  | { kind: 'checkpoint'; books: Array<{ state: BookState; clock: BookClock | null }>;
+      rounded?: { state: BookState; clock: BookClock | null } }
+  | { kind: 'boundary'; venue: VenueId; channel: 'book' | 'trade'; reason: 'reconnect' | 'sequence' | 'checksum' | 'stale' | 'reset'; precision?: 'rounded'; missing?: [number, number] }
   | { kind: 'rejected'; venue: VenueId; channel: 'book' | 'trade' | 'liquidation'; reason: 'late' | 'duplicate' | 'unlinked'; exchange: number; id?: string }
   | { kind: 'derivative'; context: DerivativeContext }
 );
@@ -39,7 +40,7 @@ export interface CaptureHealth {
   state: 'ready' | 'unavailable' | 'overflow' | 'storage error';
   /** True only while the user has asked for recording and nothing has stopped it. */
   recording: boolean;
-  /** Newest minus oldest stored event for this coin, in ms; 0 when nothing is stored. */
+  /** Time covered by retained recording sessions for this coin, in ms; 0 when nothing is stored. */
   retainedMs: number;
   events: number;
   rejected: number;

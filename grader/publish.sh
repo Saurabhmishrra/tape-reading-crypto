@@ -21,6 +21,7 @@ trap 'rm -rf "$staging"' EXIT HUP INT TERM
 for file in levels_latest.json scorecard.json meta.json; do
     cp "$data_dir/$file" "$staging/"
 done
+if test -f "$data_dir/bundle.json"; then cp "$data_dir/bundle.json" "$staging/"; fi
 for dir in episodes state; do
     if test -d "$data_dir/$dir"; then
         mkdir "$staging/$dir"

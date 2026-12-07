@@ -8,10 +8,15 @@ import random
 from math import exp, lgamma, log, sqrt
 from collections import defaultdict
 
+from .config import EPISODE_MS
+
 H6_MS = 6 * 3600 * 1000
 DAY_MS = 24 * 3600 * 1000
 MIN_N = 20
-MIN_HELDOUT_BLOCKS = 5
+MIN_HELDOUT_DAYS = 5
+EMBARGO_BLOCKS = 1
+BLOCKS_PER_DAY = 4
+DAILY_VARIANCE_INFLATION = 3.0
 FAR_TYPES = ("stop_cluster", "forced_flow")
 BUCKETED = ("wall", "liq_cluster", "stop_cluster", "forced_flow", "tp_cluster")
 
@@ -145,13 +150,44 @@ def t_sf(t, df):
 
 
 def _p_t_test(means, direction):
-    """One-sided one-sample t-test p of block means, alternative on the side of `direction` (+1 or -1)."""
+    """One-sided t-tail on daily means, with variance inflation for residual serial dependence."""
     k = len(means)
     mean = sum(means) / k
     var = sum((m - mean) ** 2 for m in means) / (k - 1)
     if var <= 1e-24:
-        return 1.0  # identical block means are too little evidence to confirm
-    return t_sf(direction * mean / sqrt(var / k), k - 1)
+        return 1.0
+    return t_sf(direction * mean / sqrt(DAILY_VARIANCE_INFLATION * var / k), k - 1)
+
+
+def purged_block_sums(pairs, placebos):
+    """Greedy chronological purging with outcome-independent maximum windows."""
+    windows = []
+    for block, effect, real in pairs:
+        episodes = [real, *placebos[real["id"]]]
+        start = min(row["open_ms"] for row in episodes)
+        end = max(max(row["close_ms"], row["open_ms"] + EPISODE_MS * (2 if row.get("far") is not None else 1))
+                  for row in episodes)
+        windows.append((start, end, real["id"], block, effect))
+    sums = {}
+    last_end = -1
+    for start, end, _, block, effect in sorted(windows):
+        if start <= last_end or block_of(start) != block or block_of(end) != block:
+            continue
+        cell = sums.setdefault(block, [block, 0.0, 0])
+        cell[1] += effect
+        cell[2] += 1
+        last_end = end
+    return list(sums.values())
+
+
+def daily_effects(held_out, split):
+    days = defaultdict(list)
+    first_day = (split + BLOCKS_PER_DAY - 1) // BLOCKS_PER_DAY
+    for block, effect, n in held_out:
+        day = block // BLOCKS_PER_DAY
+        if day >= first_day:
+            days[day].append(effect / n)
+    return [sum(effects) / len(effects) for effects in days.values()]
 
 
 def _holm(probabilities, alpha=0.05):
@@ -162,27 +198,29 @@ def _holm(probabilities, alpha=0.05):
 
 
 def confirm(rows, blocks, n_boot=1000, seed=1, min_blocks=10, alpha=0.05):
-    """Rulings R16 and R18, shared with web/src/grade/confirmation.ts and contract/fixtures/confirmation_vectors.json.
+    """Discovery and held-out confirmation use purged six-hour blocks and a one-block embargo.
 
-    `blocks` maps row_key(row) to [[block, sum_d, count], ...]. A row is exploratory when n >= 20, it has at least
-    `min_blocks` blocks, and the bootstrap interval of its oldest 70% of blocks excludes 0. It is confirmed when its
-    newest 30% of blocks (at least 5 of them) pass a one-sided one-sample t-test on the per-block mean differences, in
-    the direction of the discovery interval, with Holm at `alpha` across the exploratory rows only. Sets `exploratory` and `confirmed` on every row."""
+    Holdout is the newest 30% of blocks. Confirmation tests UTC-day effects (at least five days), with
+    inflated variance and Holm across the discovery-selected rows.
+    """
     pending = {}
     for index, row in enumerate(rows):
         row["exploratory"] = row["confirmed"] = False
         ordered = sorted(blocks.get(row_key(row), []))
         if row["n"] < MIN_N or len(ordered) < max(min_blocks, 2):
             continue
-        k = holdout_k(len(ordered))
-        discovery = [[b[1], b[2]] for b in ordered[:len(ordered) - k]]
+        cut = len(ordered) - holdout_k(len(ordered))
+        split = ordered[cut][0]
+        discovery = [[effect, n] for block, effect, n in ordered[:cut] if block < split - EMBARGO_BLOCKS]
+        if not discovery:
+            continue
         lo, hi = _boot(discovery, n_boot, seed)
         if lo > 0 or hi < 0:
             row["exploratory"] = True
-            if k >= MIN_HELDOUT_BLOCKS:
-                pending[index] = _p_t_test([b[1] / b[2] for b in ordered[len(ordered) - k:]], 1 if lo > 0 else -1)
-            else:
-                pending[index] = 1.0
+            days = daily_effects(ordered[cut:], split)
+            direction = 1 if lo > 0 else -1
+            agrees = row.get("verdict", "beats" if direction > 0 else "worse") == ("beats" if direction > 0 else "worse")
+            pending[index] = _p_t_test(days, direction) if agrees and len(days) >= MIN_HELDOUT_DAYS else 1.0
     keys = list(pending)
     for position in _holm([pending[i] for i in keys], alpha):
         rows[keys[position]]["confirmed"] = True
@@ -247,14 +285,7 @@ def scorecard(rows, now_ms, window_days=28, source="grader"):
                                          order.get(k[4], 1), k[4]))
     out = [_row(*k, groups[k], plac_by_parent) for k in keys]
     if source != "tape_reader":
-        per_block = {}
-        for k, row in zip(keys, out):
-            sums = {}
-            for b, d, _ in groups[k]:
-                cell = sums.setdefault(b, [b, 0.0, 0])
-                cell[1] += d
-                cell[2] += 1
-            per_block[row_key(row)] = list(sums.values())
+        per_block = {row_key(row): purged_block_sums(groups[k], plac_by_parent) for k, row in zip(keys, out)}
         confirm(out, per_block)
     return {"version": 1, "source": source, "generated_ms": now_ms,
             "window": {"from_ms": start, "to_ms": now_ms, "days": window_days}, "rows": out}

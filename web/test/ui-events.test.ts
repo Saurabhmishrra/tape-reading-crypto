@@ -90,17 +90,23 @@ describe('SweepDetector', () => {
     expect(d.flush(1700)).toHaveLength(1);
     for (const now of [1800, 2000, 3000, 9000]) expect(d.flush(now)).toEqual([]);
   });
-  it('(e) the buffer is bounded: 2,000 prints a side, and prints older than 5 s are dropped', () => {
+  it('keeps volume during bursts and rejects trades in a finalized cluster', () => {
     const d = new SweepDetector('BTC');
-    for (let i = 0; i < 5000; i++) d.add(tr('binance_perp', 10_000 + i, 1));
-    expect((d as unknown as { buf: { buy: unknown[] } }).buf.buy.length).toBe(2000);
-    d.add(tr('binance_perp', 100, 1));
-    d.flush(10_000 + 5000 + 200); // young prints stay, the ancient one is gone
-    const buf = (d as unknown as { buf: { buy: Trade[] } }).buf.buy;
-    expect(buf.length).toBeLessThanOrEqual(2000);
-    expect(buf.every(t => t.t >= 100 + 1)).toBe(true);
-    d.flush(60_000);
-    expect((d as unknown as { buf: { buy: unknown[] } }).buf.buy.length).toBe(0);
+    for (let i = 0; i < 3000; i++) d.add(tr(i % 2 ? 'binance_perp' : 'okx_perp', 1000 + i % 100, 100));
+    expect(d.flush(1601)).toMatchObject([{ t: 1000, usd: 300_000, prints: 3000 }]);
+    d.add(tr('binance_perp', 1030, 2_000_000));
+    expect(d.flush(1700)).toEqual([]);
+    d.add(tr('okx_perp', 1101, 2_000_000));
+    expect(d.flush(1900)).toHaveLength(1);
+  });
+
+  it('bounds the timestamp buckets when no drain occurs', () => {
+    const d = new SweepDetector('BTC');
+    for (let i = 0; i < 60_000; i++) d.add(tr('binance_perp', 10_000 + i, 1));
+    const buckets = (d as unknown as { buckets: { buy: Map<number, unknown> } }).buckets.buy;
+    expect(buckets.size).toBeLessThanOrEqual(8000);
+    d.flush(90_000);
+    expect(buckets.size).toBe(0);
   });
 });
 

@@ -146,17 +146,18 @@ def missing_periods(candles, start, last):
 
 
 def run(data_dir: Path, now_ms: int, max_seconds: int = 600, client=None,
-        listen=listen_trades, backfill_days: int = 0, *, seed=stream_leaderboard, clock=time.monotonic):
+        listen=listen_trades, backfill_days: int = 0, *, seed=stream_leaderboard, clock=time.monotonic, fast=False):
     data_dir = Path(data_dir)
     with store.writer_lock(data_dir):
         return _run(data_dir, now_ms, max_seconds, client or InfoClient(clock=clock),
-                    listen, max(0, backfill_days), seed, clock)
+                    listen, max(0, backfill_days), seed, clock, fast)
 
 
-def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clock):
+def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clock, fast):
     started = clock()
     deadline = started + max_seconds
-    poll_until = max(started, deadline - PUBLISH_RESERVE_S)
+    reserve_s = 60 if fast else PUBLISH_RESERVE_S
+    poll_until = max(started, deadline - reserve_s)
     if isinstance(client, InfoClient):
         client.deadline = deadline
 
@@ -200,7 +201,7 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
         except (OSError, ValueError) as exc:
             errors.append(f"leaderboard unavailable: {type(exc).__name__}")
 
-    wait = min(cfg.DISCOVERY_SECONDS, max(0, int(poll_until - clock() - 15)))
+    wait = min(20 if fast else cfg.DISCOVERY_SECONDS, max(0, int(poll_until - clock() - 15)))
     if wait >= 5:
         heard = set()
         try:
@@ -229,7 +230,9 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
     gaps = list(previous["watermark"].get("gaps", []))
     closed = []
     candles_processed = 0
-    last_done = now_ms // cfg.MINUTE_MS * cfg.MINUTE_MS - cfg.MINUTE_MS
+    # The fast cycle grades candles that close while wallet polling is running.
+    candle_end = snapshot_ms if fast else now_ms
+    last_done = candle_end // cfg.MINUTE_MS * cfg.MINUTE_MS - cfg.MINUTE_MS
 
     fetched = {}
     try:
@@ -240,8 +243,8 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
             first = ready + cfg.MINUTE_MS
             start = max(last_done - (cfg.CANDLE_LIMIT - 1) * cfg.MINUTE_MS,
                         min(first - cfg.DAY_MS, last_done - cfg.DAY_MS))
-            daily = candle_rows(client.candles(coin, "1d", now_ms - 16 * cfg.DAY_MS, now_ms), now_ms, cfg.DAY_MS)
-            minute = candle_rows(client.candles(coin, "1m", start, now_ms), now_ms, cfg.MINUTE_MS)
+            daily = candle_rows(client.candles(coin, "1d", candle_end - 16 * cfg.DAY_MS, candle_end), candle_end, cfg.DAY_MS)
+            minute = candle_rows(client.candles(coin, "1m", start, candle_end), candle_end, cfg.MINUTE_MS)
             fetched[coin] = first, daily, minute
     except API_ERRORS as exc:
         return abort(f"hyperliquid candles unavailable: {type(exc).__name__}: {exc}")
@@ -281,7 +284,9 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
             rows_by_id[row["id"]] = row
     rows = list(rows_by_id.values())
     outputs = {}
-    for key, payload in (("levels_latest", latest), ("scorecard", scorecard(rows, now_ms, cfg.WINDOW_DAYS))):
+    grades = scorecard(rows, candle_end, cfg.WINDOW_DAYS)
+    grades["generated_ms"] = now_ms
+    for key, payload in (("levels_latest", latest), ("scorecard", grades)):
         if issues := validate(key, payload):
             errors.extend(f"{key}: {msg}" for msg in issues)
         else:
@@ -301,6 +306,9 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
     if issues := validate("meta", meta):
         raise ValueError(f"invalid metadata: {issues}")
     outputs["meta"] = meta
+    if "levels_latest" in outputs and "scorecard" in outputs:
+        outputs["bundle"] = {"version": 1, "run_ms": now_ms, "meta": meta,
+                             "levels": outputs["levels_latest"], "scorecard": outputs["scorecard"]}
     state = {"registry": registry.to_state(), "episodes": book.to_state(),
              "snapshots": {"coins": snapshots}, "watermark": {"coins": watermarks, "gaps": recent_gaps}, "rows": rows}
     store.save(data_dir, state, outputs)
@@ -312,9 +320,14 @@ def main():
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--max-seconds", type=int, default=600)
     parser.add_argument("--backfill-days", type=int, default=0)
+    parser.add_argument("--fast", action="store_true", help="Use a shorter discovery and publish budget for frequent runs")
     args = parser.parse_args()
-    result = run(args.data_dir, int(time.time() * 1000), args.max_seconds, backfill_days=args.backfill_days)
+    started_ms = int(time.time() * 1000)
+    result = run(args.data_dir, started_ms, args.max_seconds, backfill_days=args.backfill_days, fast=args.fast)
     print(json.dumps(result, indent=2))
+    bundle = store._read_json(args.data_dir / "bundle.json", {})
+    if bundle.get("run_ms") != started_ms:
+        raise SystemExit("The run did not produce a complete publication.")
 
 
 if __name__ == "__main__":

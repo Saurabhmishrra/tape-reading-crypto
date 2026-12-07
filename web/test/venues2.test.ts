@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as deribit from '../src/feeds/deribit';
+import { crc32 } from '../src/book/checksum';
 import * as kraken from '../src/feeds/kraken';
 import * as bitfinex from '../src/feeds/bitfinex';
 import type { BookMsg, FeedEvent } from '../src/feeds/types';
@@ -29,7 +30,9 @@ describe('Deribit perp', () => {
     expect(events.filter(e => e.kind === 'trade').length).toBeGreaterThanOrEqual(5);
     expect(events.filter(e => e.kind === 'liquidation')).toHaveLength(0);
     const book = new VenueBook('deribit_perp');
-    const verdicts = apply(book, events);
+    // The archived fixture has been reserialized, which removes Kraken's original decimal scale.
+    const verdicts = apply(book, events.map(event => event.kind === 'snapshot' || event.kind === 'delta'
+      ? { ...event, checksum: undefined } : event));
     expect(verdicts).toEqual(verdicts.map(() => 'ok'));
     expect(book.ready).toBe(true);
     expect(book.bestBid()!).toBeLessThan(book.bestAsk()!);
@@ -145,7 +148,9 @@ describe('Kraken spot', () => {
     expect(events.filter(e => e.kind === 'snapshot')).toHaveLength(1);
     expect(events.filter(e => e.kind === 'delta').length).toBeGreaterThanOrEqual(5);
     const book = new VenueBook('kraken_spot');
-    const verdicts = apply(book, events);
+    // The archived fixture has been reserialized, which removes Kraken's original decimal scale.
+    const verdicts = apply(book, events.map(event => event.kind === 'snapshot' || event.kind === 'delta'
+      ? { ...event, checksum: undefined } : event));
     expect(verdicts).toEqual(verdicts.map(() => 'ok'));
     expect(book.ready).toBe(true);
     expect(book.bestBid()!).toBeLessThan(book.bestAsk()!);
@@ -165,13 +170,31 @@ describe('Kraken spot', () => {
 
   it('qty 0 deletes a level', () => {
     const book = new VenueBook('kraken_spot');
-    const wire = (type: string, bids: any[], asks: any[]) => kraken.parse(JSON.stringify({ channel: 'book', type,
-      data: [{ symbol: 'BTC/USD', bids, asks, checksum: 1, timestamp: '2026-12-06T19:29:00.841879Z' }] }), { coin: 'BTC' });
-    apply(book, wire('snapshot', [{ price: 99, qty: 1 }, { price: 98, qty: 2 }], [{ price: 101, qty: 1 }, { price: 102, qty: 3 }]));
+    const wire = (type: string, bids: any[], asks: any[], finalBook: string) => kraken.parse(JSON.stringify({ channel: 'book', type,
+      data: [{ symbol: 'BTC/USD', bids, asks, checksum: crc32(finalBook), timestamp: '2026-12-06T19:29:00.841879Z' }] }), { coin: 'BTC' });
+    apply(book, wire('snapshot', [{ price: 99, qty: 1 }, { price: 98, qty: 2 }], [{ price: 101, qty: 1 }, { price: 102, qty: 3 }], '10111023991982'));
     expect(book.levels('bid')).toEqual([[99, 1], [98, 2]]);
-    expect(apply(book, wire('update', [{ price: 99, qty: 0 }], [{ price: 102, qty: 0.00000000 }, { price: 103, qty: 4 }]))).toEqual(['ok']);
+    expect(apply(book, wire('update', [{ price: 99, qty: 0 }], [{ price: 102, qty: 0.00000000 }, { price: 103, qty: 4 }], '10111034982'))).toEqual(['ok']);
     expect(book.levels('bid')).toEqual([[98, 2]]);
     expect(book.levels('ask')).toEqual([[101, 1], [103, 4]]);
+  });
+
+  it('preserves wire decimals and requests a rebase after a missed top-level delete', () => {
+    const wire = (type: string, bids: string, asks: string, sum: number) => kraken.parse(
+      `{"channel":"book","type":"${type}","data":[{"symbol":"BTC/USD","timestamp":"2026-12-06T19:29:00Z","bids":${bids},"asks":${asks},"checksum":${sum}}]}`,
+      { coin: 'BTC' });
+    const snap = wire('snapshot', '[{"price":99.00,"qty":0.030000},{"price":98.00,"qty":0.020000}]',
+      '[{"price":101.00,"qty":0.050000}]', 2874675262);
+    const stale = new VenueBook('kraken_spot'), good = new VenueBook('kraken_spot');
+    expect(apply(stale, snap)).toEqual(['ok']);
+    good.restore(stale.snapshot());
+    expect(apply(good, wire('update', '[{"price":99.00,"qty":0.000000}]', '[]', 973287447))).toEqual(['ok']);
+    const fresh = wire('update', '[]', '[{"price":101.00,"qty":0.050000}]', 973287447);
+    expect(apply(good, fresh)).toEqual(['ok']);
+    expect(apply(stale, fresh)).toEqual(['checksum']);
+    expect(stale.ready).toBe(false);
+    expect(apply(stale, fresh)).toEqual(['ignored']);
+    expect(apply(stale, snap)).toEqual(['ok']);
   });
 
   it('ignores trade snapshots, other symbols and non-data channels', () => {

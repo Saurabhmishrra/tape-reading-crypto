@@ -240,3 +240,50 @@ describe('capture overflow', () => {
     expect(recorder.health.events).toBe(events);
   });
 });
+
+it('seeks the prior checkpoint across the full interval and counts only recorded time after restarting', async () => {
+  const recorder = new MarketRecorder('ETH');
+  await recorder.loaded;
+  const previousSpan = recorder.health.retainedMs;
+  const start = now + 12 * 3_600_000, resume = start + 6 * 3_600_000;
+  recorder.setRecording(true);
+  recorder.checkpoint(start, () => []);
+  recorder.flush();
+  for (let dt = 5000; dt <= 55_000; dt += 5000) {
+    recorder.record({ at: start + dt, kind: 'trade', trade: { ...trade, coin: 'ETH', id: String(dt) } });
+    recorder.flush();
+  }
+  recorder.setRecording(false);
+  recorder.setRecording(true); // Restart while previous writes are still queued.
+  recorder.checkpoint(resume, () => []);
+  recorder.record({ at: resume + 6000, kind: 'trade', trade: { ...trade, coin: 'ETH', id: 'resume' } });
+  await recorder.close();
+
+  const sessions = await captureSessions('ETH');
+  const original = sessions.find(s => s.start === start)!;
+  const later = sessions.find(s => s.start === resume)!;
+  expect(original?.session).not.toBe(later?.session);
+  expect(recorder.health.retainedMs - previousSpan).toBe(61_000);
+  const { events } = await readCapture(original.session, start + 40_000, start + 55_000);
+  expect(events[0]).toMatchObject({ kind: 'checkpoint', at: start });
+  expect(events.at(-1)?.at).toBe(start + 55_000);
+});
+
+it('replays native and rounded Hyperliquid depth independently', () => {
+  const at = now + 100,
+    book = (precision: 'native' | 'rounded', px: number): BookMsg => ({
+      kind: 'snapshot', venue: 'hyperliquid_perp', coin: 'BTC', t: at, precision, bids: [[px, 2]], asks: [[px + 100, 1]]
+    }),
+    clock = { exchange: at, received: at };
+  const replay = new CaptureReplay([
+    { at, kind: 'book', book: book('native', 46_079), clock },
+    { at, kind: 'book', book: book('rounded', 46_000), clock },
+    { at: at + 1, kind: 'boundary', channel: 'book', venue: 'hyperliquid_perp', reason: 'reconnect', precision: 'rounded' },
+  ]);
+  replay.seek(at);
+  expect(replay.view('hyperliquid_perp', at).book.bestBid()).toBe(46_079);
+  expect(replay.view('hyperliquid_perp', at, 'rounded').book.bestBid()).toBe(46_000);
+  replay.seek(at + 1);
+  expect(replay.view('hyperliquid_perp', at + 1, 'rounded').live).toBe(false);
+  expect(replay.view('hyperliquid_perp', at + 1).live).toBe(true);
+});

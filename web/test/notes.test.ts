@@ -21,10 +21,10 @@ describe('Notes copy', () => {
     expect(panel.textContent).toContain('USD venues are drawn at their own prices, a few bps off the USDT books.');
   });
 
-  it('states the confirmation rule as built, and calls an exploratory result a lead', () => {
+  it('states the confirmation rule as built, and describes protection against overlap', () => {
     const text = notes().textContent!;
-    expect(text).toContain('a lead, not proof');
-    expect(text).toContain('at least 5 held-out blocks');
+    expect(text).toContain('discards overlapping outcomes');
+    expect(text).toContain('At least five UTC days');
     expect(text).toContain('one-sided t-test');
     expect(text).toContain('Holm');
     expect(text).not.toContain('block-bootstrap mean');

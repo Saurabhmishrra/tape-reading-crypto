@@ -161,11 +161,12 @@ describe('A7: a malformed scorecard row cannot reach gradeLevels', () => {
   it('drops null and non-object rows in loadRemote', async () => {
     const fx = (name: string) => JSON.parse(
       readFileSync(new URL(`../../contract/fixtures/${name}.json`, import.meta.url), 'utf-8'));
-    const read = (async (url: string) => {
-      const name = url.split('/').at(-1)!.replace('.json', '');
-      const data = fx(name);
-      if (name === 'scorecard') data.rows = [null, 5, 'x', ...data.rows];
-      return Response.json(data);
+    const read = (async () => {
+      const meta = fx('meta'), levels = { ...fx('levels_latest'), generated_ms: meta.run_ended_ms };
+      const scorecard = fx('scorecard');
+      scorecard.generated_ms = meta.run_started_ms;
+      scorecard.rows = [null, 5, 'x', ...scorecard.rows];
+      return Response.json({ version: 1, run_ms: meta.run_started_ms, levels, scorecard, meta });
     }) as typeof fetch;
     const clean = fx('scorecard').rows.length;
     const result = await loadRemote(read, fx('meta').run_ended_ms, undefined, '/fixtures');

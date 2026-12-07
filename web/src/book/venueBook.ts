@@ -1,5 +1,6 @@
 import type { VenueId } from '../types';
 import type { BookMsg, Order } from '../feeds/types';
+import { crc32 } from './checksum';
 import { continuity, UNSEQUENCED } from './sync';
 
 /**
@@ -21,12 +22,15 @@ export interface BookState {
   needsSnapshot: boolean;
   extension: BookMsg | null;
   /** Outermost price the last snapshot covered on each side. */
+  precision?: BookMsg['precision'];
+  checksum?: { bids: [number, string][]; asks: [number, string][] };
   coverage?: { bid: number | null; ask: number | null };
 }
 
 export class VenueBook {
   private bids = new Map<number, number>();
   private asks = new Map<number, number>();
+  private checksum?: { bids: Map<number, string>; asks: Map<number, string> };
   private cached: Partial<Record<BookSide, Order[]>> = {};
   private primary: Partial<Record<BookSide, Order[]>> = {};
   private extension: BookMsg | null = null;
@@ -36,6 +40,7 @@ export class VenueBook {
   private linked = false;
   needsSnapshot = true;
   t = 0;
+  precision?: BookMsg['precision'];
 
   constructor(readonly venue: VenueId) {}
 
@@ -43,7 +48,7 @@ export class VenueBook {
     return !this.needsSnapshot && this.linked && this.levels('bid').length > 0 && this.levels('ask').length > 0;
   }
 
-  apply(m: BookMsg): 'ok' | 'gap' | 'ignored' {
+  apply(m: BookMsg): 'ok' | 'gap' | 'checksum' | 'ignored' {
     if (m.venue !== this.venue) return 'ignored';
     if (m.kind === 'snapshot') {
       if (!UNSEQUENCED.has(this.venue) && !Number.isSafeInteger(m.seq)) {
@@ -52,9 +57,11 @@ export class VenueBook {
       }
       this.bids.clear();
       this.asks.clear();
+      this.checksum = m.checksum ? { bids: new Map(), asks: new Map() } : undefined;
       // Binance only: coverage is what the snapshot showed (see coverage()).
       this.covBid = edge(m.bids, Math.min);
       this.covAsk = edge(m.asks, Math.max);
+      this.precision = m.precision;
       this.needsSnapshot = false;
       this.linked = !this.venue.startsWith('binance_');
     } else {
@@ -64,13 +71,17 @@ export class VenueBook {
       if (verdict !== 'ok') return verdict;
       this.linked = true;
     }
-    this.assign(this.bids, m.bids);
-    this.assign(this.asks, m.asks);
+    this.assign(this.bids, m.bids, this.checksum?.bids, m.checksum?.bids);
+    this.assign(this.asks, m.asks, this.checksum?.asks, m.checksum?.asks);
     this.trim();
     this.lastSeq = m.seq;
     this.t = m.t || Date.now();
     this.cached = {};
     this.primary = {};
+    if (m.checksum && !this.matchesChecksum(m.checksum.expected)) {
+      this.clear();
+      return 'checksum';
+    }
     const bid = this.bestBid(), ask = this.bestAsk();
     if (bid && ask && bid >= ask) {
       this.clear();
@@ -91,18 +102,21 @@ export class VenueBook {
     this.cached = {};
     this.primary = {};
     this.extension = null;
+    this.checksum = undefined;
     this.lastSeq = undefined;
     this.covBid = null;
     this.covAsk = null;
     this.needsSnapshot = true;
     this.linked = false;
     this.t = 0;
+    this.precision = undefined;
   }
 
   snapshot(): BookState {
     return { venue: this.venue, bids: [...this.bids], asks: [...this.asks], t: this.t,
       lastSeq: this.lastSeq, linked: this.linked, needsSnapshot: this.needsSnapshot, extension: this.extension,
-      coverage: { bid: this.covBid, ask: this.covAsk } };
+      coverage: { bid: this.covBid, ask: this.covAsk }, precision: this.precision,
+      ...(this.checksum && { checksum: { bids: [...this.checksum.bids], asks: [...this.checksum.asks] } }) };
   }
 
   restore(state: BookState) {
@@ -110,10 +124,12 @@ export class VenueBook {
     this.assign(this.bids, state.bids);
     this.assign(this.asks, state.asks);
     this.t = state.t;
+    this.precision = state.precision;
     this.lastSeq = state.lastSeq;
     this.linked = state.linked;
     this.needsSnapshot = state.needsSnapshot;
     this.extension = state.extension;
+    if (state.checksum) this.checksum = { bids: new Map(state.checksum.bids), asks: new Map(state.checksum.asks) };
     // Older captures have no coverage: fall back to the outermost level restored.
     this.covBid = state.coverage ? state.coverage.bid : edge(state.bids, Math.min);
     this.covAsk = state.coverage ? state.coverage.ask : edge(state.asks, Math.max);
@@ -191,20 +207,41 @@ export class VenueBook {
   private trim() {
     const cap = MAX_DEPTH[this.venue];
     if (cap === undefined) return;
-    for (const [side, worst] of [[this.bids, Math.min], [this.asks, Math.max]] as const) {
+    for (const [side, worst, digits] of [[this.bids, Math.min, this.checksum?.bids], [this.asks, Math.max, this.checksum?.asks]] as const) {
       // An update adds a few levels at most, so dropping the outermost one at a time is cheap.
       while (side.size > cap) {
         let out = Number.NaN;
         for (const px of side.keys()) out = Number.isNaN(out) ? px : worst(out, px);
         side.delete(out);
+        digits?.delete(out);
       }
     }
   }
 
-  private assign(side: Map<number, number>, delta: Order[]) {
-    for (const [px, size] of delta) {
-      if (size === 0) side.delete(px);
-      else side.set(px, size);
+  private matchesChecksum(expected: number) {
+    if (!this.checksum || expected < 0 || expected > 0xffffffff) return false;
+    let text = '';
+    for (const [side, digits] of [['ask', this.checksum.asks], ['bid', this.checksum.bids]] as const) {
+      for (const [price] of this.nativeLevels(side).slice(0, 10)) {
+        const encoded = digits.get(price);
+        if (encoded === undefined) return false;
+        text += encoded;
+      }
+    }
+    return crc32(text) === expected;
+  }
+
+  private assign(side: Map<number, number>, delta: Order[], digits?: Map<number, string>, encoded?: string[]) {
+    for (const [index, [px, size]] of delta.entries()) {
+      if (size === 0) {
+        side.delete(px);
+        digits?.delete(px);
+      } else {
+        side.set(px, size);
+        const value = encoded?.[index];
+        if (value !== undefined) digits?.set(px, value);
+        else digits?.delete(px);
+      }
     }
   }
 }

@@ -168,6 +168,11 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
         const minutes = Math.max(0, Math.floor((now - updatedAt) / 60_000));
         text = minutes === 0 ? 'Grader updated just now' : `Grader updated ${minutes} min ago`;
         state = remote.state === 'stale' || now - updatedAt > STALE_AFTER_MIN * 60_000 ? 'stale' : 'live';
+        if (state === 'stale') {
+          const dataAt = (remote.meta?.watermark_ms ?? 0) + 60_000;
+          const age = Math.max(minutes, Math.floor((now - dataAt) / 60_000));
+          text = dataAt <= 60_000 ? 'Grader stale · candle watermark missing' : `Grader stale · data ${age} min old`;
+        }
       }
     }
     graderText.textContent = text;

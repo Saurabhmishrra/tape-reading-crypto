@@ -49,7 +49,7 @@ Top level: `version`, `source` (`grader`, `tape_reader` or `device`), `generated
 | `holdout_mean` | Mean difference on the newest 30% of blocks, or `null` |
 | `verdict` | `beats`, `worse`, `not_confirmed`, `unclear`, `too_few` |
 | `exploratory` | Optional (grader and device rows only). True when `n >= 20`, there are at least 10 blocks, and the bootstrap interval of the oldest 70% of blocks (discovery) excludes 0 |
-| `confirmed` | Grader and device rows (rulings R16, R18): an exploratory row is confirmed when its newest 30% of blocks (held out, at least 5 of them) pass a one-sided one-sample Student t-test on the per-block mean differences, in the direction of the discovery interval, with Holm correction at 0.05 across the exploratory rows only. The site uses a live or device row only when confirmed, otherwise it falls back to the reference row. Reference (`tape_reader`) rows keep the original rule: `n >= 20` with a `beats` or `worse` verdict. Held-out block means with zero variance never confirm (p = 1). Shared vectors: `fixtures/confirmation_vectors.json`, `fixtures/t_sf_vectors.json`. Python and TypeScript share the rule and the data but not the RNG stream (the discovery bootstrap uses `random.Random(1)` in Python and `mulberry32(1)` in TypeScript), so `exploratory` flags can differ on borderline rows; the noise cases therefore assert `confirmed` and an `expected_exploratory_count_range`, not per-row `exploratory` |
+| `confirmed` | Live and device rows use nonoverlapping real and placebo windows that fit inside a six-hour block. The newest 30% of those blocks are held out, with a six-hour embargo on the discovery side. The holdout is aggregated into UTC days, excluding the partial first day. At least five days must pass a directional t-test with 3× variance inflation and Holm correction across exploratory rows. The historical reference keeps its original rule. Shared Python and TypeScript vectors cover both decisions. |
 | `swept_real`, `swept_placebo` | Share swept (far-edge types), else `null` |
 | `rev15_median_bps`, `rev60_median_bps` | Median move back 15 and 60 min after a sweep, else `null` |
 | `pulled_share` | Share of wall episodes pulled before touch, else `null` |
@@ -98,3 +98,7 @@ When `meta_ctxs()` or `candles()` fails the run writes only `meta.json` (with th
 Edges in USD per coin and type (tape_reader `episodes.buckets`), labelled `<b0M`, `b0-b1M`, `b1M+`:
 wall BTC 25/50, ETH 10/25; liq_cluster and forced_flow BTC 40/80, ETH 16/40; stop_cluster and tp_cluster BTC 20/40, ETH 8/16.
 Other types use `all`.
+
+## Publication bundle
+
+`bundle.json` is published after a complete successful run. Its envelope contains `version: 1`, `run_ms`, `meta`, `levels`, and `scorecard`. The run ID is the metadata start time and scorecard generation time. Levels must have been generated between start and end. The previous bundle survives an incomplete run.

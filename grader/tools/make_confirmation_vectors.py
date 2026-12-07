@@ -45,8 +45,8 @@ def single(name, index, blocks, expected, n=None):
 def build():
     rnd = random.Random(1)
     cases = []
-    # (a) a true +20 pt effect: held 60% for real levels, 40% for placebos; 1,400 pairs over 40 blocks.
-    cases.append(single("a_true_effect_confirmed", 1, make_blocks(rnd, 40, 35, lambda i: (.6, .4)),
+    # (a) a true +20 pt effect: held 60% for real levels, 40% for placebos; 3,500 pairs over 100 blocks.
+    cases.append(single("a_true_effect_confirmed", 1, make_blocks(rnd, 100, 35, lambda i: (.6, .4)),
                         {"exploratory": True, "confirmed": True}))
     # (b) pure noise: 186 rows, real and placebo both held 50%. No row may be confirmed.
     rows, blocks = [], {}
@@ -85,7 +85,7 @@ def build():
     cases.append(single("i_zero_variance_holdout", 7, [[FIRST_BLOCK + i, 2.0, 5] for i in range(17)],
                         {"exploratory": True, "confirmed": False}))
     # (g) a negative effect confirms on the negative side.
-    cases.append(single("g_negative_effect_confirmed", 6, make_blocks(rnd, 40, 35, lambda i: (.4, .6)),
+    cases.append(single("g_negative_effect_confirmed", 6, make_blocks(rnd, 100, 35, lambda i: (.4, .6)),
                         {"exploratory": True, "confirmed": True}))
     return cases
 

@@ -70,7 +70,7 @@ export function renderNotes(panel: HTMLElement, ref: Scorecard | null, offline =
         <li>The difference in held rate (real minus placebo) gets a 95% interval from a 6-hour block bootstrap, which resamples whole 6-hour windows so neighbouring episodes are not counted as independent.</li>
         <li>The oldest 70% of six-hour blocks are the discovery set and the newest 30% are held out. A result is exploratory when the discovery interval excludes 0.</li>
         <li>A grade needs n ≥ 20 pairs. With fewer, the page says "collecting n of 20" and shows no number.</li>
-        <li>A result is confirmed when at least 5 held-out blocks pass a one-sided t-test on the held-out block mean differences, in the direction the discovery set found, after a Holm correction across the exploratory rows only. An exploratory result is a lead, not proof. Until a live row is confirmed, the map uses the historical reference grade, which keeps its original rule.</li>
+        <li>Confirmation discards overlapping outcomes and leaves a six-hour gap between discovery and holdout. At least five UTC days of held-out outcomes must pass a one-sided t-test in the discovery direction, with variance inflation for serial dependence and Holm correction across exploratory rows. The map uses the historical reference grade until a live result is confirmed.</li>
       </ul>
     </section>`;
   const labels = panel.querySelectorAll<HTMLElement>('.notes-venues .vn');
