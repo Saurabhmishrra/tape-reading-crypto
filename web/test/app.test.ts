@@ -76,6 +76,41 @@ describe('store', () => {
     store.set({ lastPx: 6 });
     expect(fn).toHaveBeenCalledTimes(1);
   });
+  describe('pushTape keeps big prints longer', () => {
+    const mk = (n: number, usd: number, t0: number, coin: 'BTC' | 'ETH' = 'BTC') =>
+      Array.from({ length: n }, (_, i) => trade({ t: t0 + i, usd, coin }));
+    it('keeps 120 big prints plus the newest 400 small ones, newest first', () => {
+      const store = createStore('BTC');
+      store.pushTape(mk(120, 30_000, 0));
+      store.pushTape(mk(500, 1_000, 1_000));
+      const p = store.get().tapePrints;
+      expect(p).toHaveLength(520);
+      expect(p.filter(x => x.usd === 30_000)).toHaveLength(120);
+      expect(p.filter(x => x.usd === 1_000)).toHaveLength(400);
+      expect(p.map(x => x.t)).toEqual([...p.map(x => x.t)].sort((a, b) => b - a));
+    });
+    it('only the newest 120 big prints survive past the window', () => {
+      const store = createStore('BTC');
+      store.pushTape(mk(130, 30_000, 0));
+      store.pushTape(mk(500, 1_000, 1_000));
+      const big = store.get().tapePrints.filter(x => x.usd === 30_000);
+      expect(big).toHaveLength(120);
+      expect(Math.min(...big.map(x => x.t))).toBe(10);
+    });
+    it('uses the coin chip: $10K on ETH', () => {
+      const store = createStore('ETH');
+      store.pushTape([trade({ t: 1, usd: 12_000, coin: 'ETH' }), trade({ t: 2, usd: 9_000, coin: 'ETH' })]);
+      store.pushTape(mk(500, 1_000, 1_000, 'ETH'));
+      const p = store.get().tapePrints;
+      expect(p.some(x => x.usd === 12_000)).toBe(true);
+      expect(p.some(x => x.usd === 9_000)).toBe(false);
+    });
+    it('keeps a big print inside the newest 400 once', () => {
+      const store = createStore('BTC');
+      store.pushTape([...mk(10, 30_000, 0), ...mk(10, 1_000, 100)]);
+      expect(store.get().tapePrints).toHaveLength(20);
+    });
+  });
   it('pushTape stores kind print even when the feed object carries kind trade', () => {
     const store = createStore('BTC');
     store.pushTape([{ ...trade(), kind: 'trade' } as never]);

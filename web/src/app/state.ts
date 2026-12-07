@@ -1,3 +1,4 @@
+import { CHIP_USD } from '../config';
 import type { Coin, Scorecard, Trade, VenueId } from '../types';
 import type { RemoteData } from '../data/remote';
 import type { GradedLevel } from '../ui/map/renderer';
@@ -48,7 +49,7 @@ export interface AppState {
 
 /** Same floors as print hits. */
 export const ABSORB_NOTE_USD = { BTC: 100_000, ETH: 50_000 } as const;
-export const CAPS = { sweeps: 200, absorbs: 200, hits: 200, tapePrints: 400, tapeNotes: 200 } as const;
+export const CAPS = { sweeps: 200, absorbs: 200, hits: 200, tapePrints: 400, bigPrints: 120, tapeNotes: 200 } as const;
 
 const perCoin = (): Partial<AppState> => ({
   device: null, walls: [], gradedLevels: [], lastPx: 0, statuses: [], referenceVenue: null, pace: null, lanes: null,
@@ -119,7 +120,15 @@ export function createStore(coin: Coin = 'BTC') {
     pushTape(items: Trade[]) {
       if (!items.length) return;
       const added = items.map((t): TapePrint => ({ ...t, kind: 'print' }));
-      set({ tapePrints: [...added, ...state.tapePrints].sort((a, b) => b.t - a.t).slice(0, CAPS.tapePrints) });
+      // The newest 400 of any size, plus the newest 120 at or above the chip size even when older than that.
+      const all = [...added, ...state.tapePrints].sort((a, b) => b.t - a.t);
+      const floor = CHIP_USD[state.coin];
+      const keep = new Set(all.slice(0, CAPS.tapePrints));
+      let big = all.slice(0, CAPS.tapePrints).filter(p => p.usd >= floor).length;
+      for (let i = CAPS.tapePrints; i < all.length && big < CAPS.bigPrints; i++) {
+        if (all[i]!.usd >= floor) { keep.add(all[i]!); big++; }
+      }
+      set({ tapePrints: all.filter(p => keep.has(p)) });
     },
   };
 

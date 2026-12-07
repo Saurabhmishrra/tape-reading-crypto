@@ -1,4 +1,4 @@
-import { VENUES } from '../../config';
+import { CHIP_USD, VENUES } from '../../config';
 import type { Coin, VenueId } from '../../types';
 
 /** Short venue names for the tape's 82 px column. */
@@ -21,5 +21,5 @@ export const fmtPx = (coin: Coin, v: number): string => v.toLocaleString('en-US'
   ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** Print floors for the tape: the middle chip and the bold-size mark. */
-export const CHIP_USD: Record<Coin, number> = { BTC: 25_000, ETH: 10_000 };
+export { CHIP_USD };
 export const BIG_USD: Record<Coin, number> = { BTC: 200_000, ETH: 100_000 };
