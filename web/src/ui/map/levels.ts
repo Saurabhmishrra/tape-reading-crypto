@@ -1,14 +1,12 @@
 import type { Grade } from '../../grade/gradeFor';
 import { MIN_N } from '../../grade/gradeFor';
 import type { Hit } from '../../app/hits';
-import { fmtUsd } from '../../util/format';
 import { PALETTE } from './palette';
 import type { GradedLevel } from './renderer';
 
 /** The four looks a level can have. Unconfirmed ("exploratory") results draw as random: no claim yet. */
 export type LevelState = 'breaks' | 'holds' | 'random' | 'collecting';
 export interface LevelStyle { state: LevelState; dash: number[]; alpha: number; width: number; color: string }
-export interface TagPart { text: string; role: 'name' | 'size' | 'grade' | 'ref' }
 
 export function levelState(g: Grade): LevelState {
   if (g.state === 'breaks' || g.state === 'holds' || g.state === 'collecting') return g.state;
@@ -49,18 +47,6 @@ export function levelName(level: GradedLevel): string {
   if (level.type === 'wall') return level.side === 'support' ? 'Bid wall' : 'Ask wall';
   return level.name ?? TYPE_NAME[level.type] ?? level.type;
 }
-
-/** The parts of a level's tag, each drawn or rendered on its own (never joined with separators). */
-export function levelTagParts(level: GradedLevel): TagPart[] {
-  const parts: TagPart[] = [{ text: levelName(level), role: 'name' }];
-  if (level.usd) parts.push({ text: fmtUsd(level.usd), role: 'size' });
-  parts.push({ text: gradeWords(level.grade), role: 'grade' });
-  if (level.grade.source === 'ref') parts.push({ text: 'ref', role: 'ref' });
-  return parts;
-}
-
-/** Colour a tag's grade text: the grade colour, except collecting reads as quiet muted text. */
-export const gradeTextColor = (s: LevelState): string => (s === 'collecting' ? PALETTE.muted : PALETTE[s]);
 
 export const HIT_FADE_MS = 25_000;
 export const HIT_FLOOR = 0.35;

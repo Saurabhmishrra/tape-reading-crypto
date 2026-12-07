@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gradeWords, hitAlpha, hitMark, levelStyle, levelTagParts } from '../src/ui/map/levels';
+import { gradeWords, hitAlpha, hitMark, levelName, levelStyle } from '../src/ui/map/levels';
 import type { Grade } from '../src/grade/gradeFor';
 import type { GradedLevel } from '../src/ui/map/renderer';
 import type { Hit } from '../src/app/hits';
@@ -8,7 +8,6 @@ const level = (grade: Grade, over: Partial<GradedLevel> = {}): GradedLevel => ({
   id: 'L1', coin: 'BTC', type: 'stop_cluster', scope: null, side: 'support', price: 45780, lo: 45770, hi: 45790,
   far: null, usd: 2.2e6, name: null, source: 'hyperliquid', grade, ...over,
 });
-const roles = (l: GradedLevel) => levelTagParts(l).map(p => p.role);
 
 describe('levelStyle', () => {
   it('random is grey and dotted [2,4]', () => {
@@ -49,42 +48,12 @@ describe('gradeWords', () => {
   });
 });
 
-describe('levelTagParts', () => {
-  it('worse: name, size, grade, no ref', () => {
-    const parts = levelTagParts(level({ state: 'breaks', d: -0.31, n: 272, source: 'live' }));
-    expect(parts).toEqual([
-      { text: 'Stops', role: 'name' },
-      { text: '$2.2M', role: 'size' },
-      { text: 'held 31 pts less often than random', role: 'grade' },
-    ]);
-  });
-  it('random', () => {
-    const parts = levelTagParts(level({ state: 'random', d: 0, n: 90, source: 'live' }, { type: 'pivot', usd: null }));
-    expect(parts).toEqual([
-      { text: 'Pivot', role: 'name' },
-      { text: 'held about as often as random', role: 'grade' },
-    ]);
-  });
-  it('collecting', () => {
-    const parts = levelTagParts(level({ state: 'collecting', d: null, n: 7, source: 'live' }, { type: 'forced_flow' }));
-    expect(parts.map(p => p.text)).toEqual(['Forced flow', '$2.2M', 'collecting 7 of 20']);
-  });
-  it('ref part only when the grade came from the reference row', () => {
-    expect(roles(level({ state: 'breaks', d: -0.2, n: 99, source: 'ref' }))).toEqual(['name', 'size', 'grade', 'ref']);
-    expect(levelTagParts(level({ state: 'breaks', d: -0.2, n: 99, source: 'ref' })).at(-1)).toEqual({ text: 'ref', role: 'ref' });
-    expect(roles(level({ state: 'breaks', d: -0.2, n: 99, source: 'live' }))).not.toContain('ref');
-    expect(roles(level({ state: 'breaks', d: -0.2, n: 99, source: 'device' }))).not.toContain('ref');
-  });
-  it('walls read as bid or ask walls', () => {
-    const wall = level({ state: 'random', d: 0, n: 90, source: 'device' }, { type: 'wall', name: 'Binance', side: 'support' });
-    expect(levelTagParts(wall)[0]).toEqual({ text: 'Bid wall', role: 'name' });
-  });
-  it('no part holds a middle dot', () => {
-    for (const source of ['live', 'ref'] as const) {
-      for (const state of ['breaks', 'holds', 'random', 'collecting'] as const) {
-        for (const p of levelTagParts(level({ state, d: 0.1, n: 5, source }))) expect(p.text).not.toContain('·');
-      }
-    }
+describe('levelName', () => {
+  it('uses the short type label or the supplied pivot name', () => {
+    const grade = { state: 'breaks', d: -0.31, n: 272, source: 'ref' } as const;
+    expect(levelName(level(grade, { type: 'round' }))).toBe('Round');
+    expect(levelName(level(grade, { type: 'pivot', name: 'R1' }))).toBe('R1');
+    expect(levelName(level(grade, { type: 'wall', name: 'Binance', side: 'support' }))).toBe('Bid wall');
   });
 });
 

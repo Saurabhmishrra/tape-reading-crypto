@@ -24,7 +24,7 @@ permissions:
 jobs:
   grade:
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name != 'workflow_dispatch' && 5 || 14 }}
+    timeout-minutes: ${{ (inputs.backfill_days || 0) > 0 && 14 || 5 }}
     steps:
       - name: Check repository visibility
         id: visibility
@@ -59,10 +59,9 @@ jobs:
         if: steps.visibility.outputs.public == 'true'
         env:
           BACKFILL_DAYS: ${{ inputs.backfill_days || 0 }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           python -m pip install -r grader/requirements.txt
-          if [ "$EVENT_NAME" != workflow_dispatch ]; then
+          if [ "$BACKFILL_DAYS" -eq 0 ]; then
             python -m grader.run --data-dir data --max-seconds 210 --fast
           else
             python -m grader.run --data-dir data --max-seconds 600 --backfill-days "$BACKFILL_DAYS"

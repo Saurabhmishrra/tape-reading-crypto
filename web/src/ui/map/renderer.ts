@@ -4,7 +4,7 @@ import type { Hit } from '../../app/hits';
 import { fmtUsd } from '../../util/format';
 import { autoWindow, heatColor } from './heat';
 import { pruneBefore, stripGeometry } from './strip';
-import { HIT_FADE_MS, gradeTextColor, gradeWords, hitMark, levelName, levelStyle, levelTagParts } from './levels';
+import { HIT_FADE_MS, hitMark, levelName, levelStyle } from './levels';
 import { FONT_NUM, FONT_UI, PALETTE } from './palette';
 import { PHONE_QUERY } from '../phone';
 
@@ -650,37 +650,21 @@ export class MapRenderer {
     g.globalAlpha = 1;
   }
 
-  /** Right-aligned tags on their lines, nudged apart so none overlap. Each part is its own draw call. */
+  /** Right-aligned names, nudged apart so adjacent labels stay legible. */
   private drawTags(g: CanvasRenderingContext2D, p: Plot, tags: Array<{ y: number; level: GradedLevel }>): void {
-    const GAP = 10;
-    const FONT = {
-      name: `500 12px ${FONT_UI}`, size: `400 11px ${FONT_NUM}`, grade: `400 11px ${FONT_NUM}`, ref: `400 10px ${FONT_UI}`,
-    } as const;
     tags.sort((a, b) => a.y - b.y);
     let prev = -Infinity;
-    g.textBaseline = 'middle'; g.textAlign = 'left';
+    g.textBaseline = 'middle'; g.textAlign = 'left'; g.font = `500 12px ${FONT_UI}`;
     for (const tag of tags) {
       const y = Math.max(12, tag.y, prev + 22);
       if (y > p.h - 12) break;
       prev = y;
-      const st = levelStyle(tag.level.grade);
-      let parts = levelTagParts(tag.level);
-      const widths = (list: typeof parts) => list.map(part => { g.font = FONT[part.role]; return g.measureText(part.text).width; });
-      let w = widths(parts);
-      const total = () => w.reduce((a, b) => a + b, 0) + GAP * (w.length - 1);
-      if (total() > p.w - 24) { // narrow map: the size is the first part to go
-        parts = parts.filter(part => part.role !== 'size');
-        w = widths(parts);
-      }
-      let x = Math.max(p.l + 8, p.l + p.w - 10 - total());
-      g.fillStyle = 'rgb(10 11 13 / 0.86)'; g.fillRect(x - 6, y - 10, total() + 12, 20);
-      g.fillStyle = st.color; g.fillRect(x - 6, y - 10, 2, 20);
-      parts.forEach((part, i) => {
-        g.font = FONT[part.role];
-        g.fillStyle = part.role === 'name' ? PALETTE.text : part.role === 'grade' ? gradeTextColor(st.state) : PALETTE.muted;
-        g.fillText(part.text, x, y + 0.5);
-        x += w[i]! + GAP;
-      });
+      const name = levelName(tag.level);
+      const width = Math.min(g.measureText(name).width, Math.max(1, p.w - 24));
+      const x = Math.max(p.l + 8, p.l + p.w - 10 - width);
+      g.fillStyle = 'rgb(10 11 13 / 0.86)'; g.fillRect(x - 6, y - 10, width + 12, 20);
+      g.fillStyle = levelStyle(tag.level.grade).color; g.fillRect(x - 6, y - 10, 2, 20);
+      g.fillStyle = PALETTE.text; g.fillText(name, x, y + 0.5, width);
     }
   }
 
@@ -749,10 +733,7 @@ export class MapRenderer {
       ['Price', price.toLocaleString('en-US', { maximumFractionDigits: 1 }), PALETTE.text],
       ['Resting', heat, PALETTE.text],
     ];
-    if (lv) {
-      const st = levelStyle(lv.grade);
-      rows.push([levelName(lv), gradeWords(lv.grade), gradeTextColor(st.state)]);
-    }
+    if (lv) rows.push([levelName(lv), '', PALETTE.text]);
     g.font = `400 11px ${FONT_NUM}`;
     const lw = Math.max(...rows.map((r) => g.measureText(r[0]).width));
     const vw = Math.max(...rows.map((r) => g.measureText(r[1]).width));
@@ -766,7 +747,7 @@ export class MapRenderer {
     rows.forEach((r, i) => {
       const yy = by + 15 + i * 18;
       g.fillStyle = PALETTE.muted; g.fillText(r[0], bx + 12, yy);
-      g.fillStyle = r[2]; g.fillText(r[1], bx + 24 + lw, yy);
+      if (r[1]) { g.fillStyle = r[2]; g.fillText(r[1], bx + 24 + lw, yy); }
     });
   }
 }

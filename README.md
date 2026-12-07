@@ -39,7 +39,7 @@ npm --prefix web test -- --run
 npm --prefix web run build
 ```
 
-To generate grader files locally with public market data, run `.venv/bin/python -m grader.run --data-dir data --backfill-days 3`. The scheduled GitHub Actions run targets every five minutes and budgets 210 seconds, with shorter wallet discovery. Manual runs keep the 600-second budget and can backfill. The site reads one versioned `bundle.json` and checks both publication time and the closed-candle watermark. The last full bundle remains available when a run fails. Check health independently using the base URL for the grade files.
+To generate grader files locally with public market data, run `.venv/bin/python -m grader.run --data-dir data --backfill-days 3`. The scheduled GitHub Actions run targets every five minutes and budgets 210 seconds, with shorter wallet discovery. Manual refreshes use the same shorter run. Manual backfills have a 600-second budget. The site reads one versioned `bundle.json` and checks both publication time and the closed-candle watermark. The last full bundle remains available when a run fails. Check health independently using the base URL for the grade files.
 
 ```sh
 .venv/bin/python -m grader.health <grader-data-base>
