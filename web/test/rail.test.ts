@@ -154,6 +154,18 @@ describe('estimated orders in the bars', () => {
     expect(slivers[1]!.classList.contains('rest')).toBe(true);
     expect(widths(cell)[1]!).toBeCloseTo(100 * 6_000 / 1_006_000, 1);
   });
+  it('always gives the marked biggest order its own top sliver, even when tiny', () => {
+    const s = withOrders({ 39: bo([[1_000, 0]], 5_000_000) }, {});
+    const body = draw(s);
+    expect(body.querySelectorAll('.cell.bid .bar i.top')).toHaveLength(1);
+    expect(cellAt(body, 44_990, 'bid').querySelectorAll('.bar i')).toHaveLength(2);
+  });
+  it('draws a single rest sliver and no title for empty top with rest', () => {
+    const cell = cellAt(draw(withOrders({ 39: bo([], 80_000) }, {})), 44_990, 'bid');
+    expect(cell.querySelectorAll('.bar i')).toHaveLength(1);
+    expect(cell.querySelector('.bar i.rest')).not.toBeNull();
+    expect(cell.title).toBe('');
+  });
   it('titles a bar cell with its biggest order and venue', () => {
     const bi = VENUES.findIndex(v => v.id === 'binance_perp');
     const s = withOrders({ 39: bo([[2_100_000, bi]]) }, { 41: bo([[900_000, -1]]) });

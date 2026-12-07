@@ -129,7 +129,7 @@ function slivers(o: BinOrders | undefined, barPct: number, top: boolean | undefi
   const out: HTMLElement[] = [];
   let rest = o.rest;
   o.top.forEach(([usd], k) => {
-    if (barPct * usd / total < MIN_SLIVER_PCT) { rest += usd; return; }
+    if (!(k === 0 && top) && barPct * usd / total < MIN_SLIVER_PCT) { rest += usd; return; }
     const i = el('i', k === 0 && top ? 'top' : '');
     i.style.width = `${(100 * usd / total).toFixed(2)}%`;
     out.push(i);
