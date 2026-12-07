@@ -2,7 +2,7 @@ import type { Coin } from '../types';
 import { decode, positive, trade, type BookMsg, type FeedEvent, type Order } from './types';
 
 const venue = 'bitfinex_spot';
-const symbol = (coin: Coin) => `t${coin}USD`;
+const symbol = (coin: Coin) => `t${coin}${coin.length > 3 ? ':' : ''}USD`;
 export const urls = () => 'wss://api-pub.bitfinex.com/ws/2';
 
 /** Per-connection state: the server assigns chanIds on each connection, so a reconnect needs a fresh one. */

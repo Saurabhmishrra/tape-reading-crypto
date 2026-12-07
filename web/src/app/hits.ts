@@ -12,7 +12,7 @@ export interface Hit {
 }
 
 export const HIT_DEBOUNCE_MS = 20_000;
-export const HIT_PRINT_USD = { BTC: 100_000, ETH: 50_000 } satisfies Record<Coin, number>;
+export const hitPrintUsd = (coin: Coin) => coin === 'BTC' ? 100_000 : 50_000;
 const USD_QUOTED = new Set(VENUES.filter(v => v.quote === 'USD').map(v => v.id));
 
 const isSweep = (e: Trade | Sweep): e is Sweep => 'pxFrom' in e;
@@ -34,7 +34,7 @@ export function detectHits(events: (Trade | Sweep)[], levels: GradedLevel[], coi
       if (e.usdOnly) continue; // R38: a USD-venue range sits off the USDT books
       lo = Math.min(e.pxFrom, e.pxTo); hi = Math.max(e.pxFrom, e.pxTo); px = e.pxTo; usd = e.usd; sweep = true;
     } else {
-      if (USD_QUOTED.has(e.venue) || e.usd < HIT_PRINT_USD[coin]) continue;
+      if (USD_QUOTED.has(e.venue) || e.usd < hitPrintUsd(coin)) continue;
       lo = hi = px = e.px; usd = e.usd; sweep = false;
     }
     for (const level of levels) {

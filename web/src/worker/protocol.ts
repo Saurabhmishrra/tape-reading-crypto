@@ -5,6 +5,7 @@ import type { FlowRow } from '../research/flow';
 import type { Absorb, CaptureHealth, DerivativeContext } from '../research/types';
 import type { Sweep } from '../engine/sweeps';
 import type { Wall } from '../walls/wallRegistry';
+import type { MarketEntry } from '../data/markets';
 
 /**
  * A running count, not a one-off: the first item comes at the 2nd refill, then another follows every later refill
@@ -13,11 +14,11 @@ import type { Wall } from '../walls/wallRegistry';
  * earlier item.
  */
 export type { Absorb, Sweep };
-export type WorkerIn = { kind: 'start' | 'setCoin'; coin: Coin } | { kind: 'levels'; levels: Level[] }
+export type WorkerIn = { kind: 'start' | 'setCoin'; coin: Coin; market?: MarketEntry } | { kind: 'levels'; levels: Level[] }
   | { kind: 'record'; on: boolean } | { kind: 'visibility'; hidden: boolean }
   | { kind: 'ladderVenue'; venue: VenueId | 'all' };
 export interface DepthQuote { venue: VenueId; bids: Order[]; asks: Order[]; t: number }
-export type FeedStatus = { id: VenueId; state: 'up' | 'gap' | 'down'; lagMs: number | null; receivedMs: number | null; exchangeMs: number | null };
+export type FeedStatus = { id: VenueId; state: 'up' | 'gap' | 'down' | 'unlisted'; lagMs: number | null; receivedMs: number | null; exchangeMs: number | null };
 
 export type WorkerOut = { coin: Coin } & (
   | { kind: 'column'; col: GridColumn }

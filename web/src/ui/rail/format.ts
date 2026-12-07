@@ -1,5 +1,6 @@
 import { CHIP_USD, VENUES } from '../../config';
 import type { Coin, VenueId } from '../../types';
+import { priceDigits } from '../../app/ladderModel';
 
 /** Short venue names for the tape's 82 px column. */
 const SHORT: Record<VenueId, string> = {
@@ -18,8 +19,8 @@ export const istClock = (ms: number): string => clock.format(ms);
 
 /** Whole dollars on BTC, cents on ETH. */
 export const fmtPx = (coin: Coin, v: number): string => v.toLocaleString('en-US', coin === 'BTC'
-  ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: priceDigits(v) });
 
 /** Print floors for the tape: the middle chip and the bold-size mark. */
 export { CHIP_USD };
-export const BIG_USD: Record<Coin, number> = { BTC: 200_000, ETH: 100_000 };
+export const BIG_USD = (coin: Coin) => coin === 'BTC' ? 200_000 : 100_000;

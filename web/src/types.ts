@@ -1,4 +1,4 @@
-export type Coin = 'BTC' | 'ETH';
+export type Coin = string;
 export type VenueId =
   | 'binance_perp' | 'binance_spot' | 'bybit_perp' | 'bybit_spot' | 'okx_perp' | 'okx_spot' | 'bitget_perp'
   | 'deribit_perp' | 'hyperliquid_perp' | 'coinbase_spot' | 'kraken_spot' | 'bitfinex_spot';
@@ -41,7 +41,7 @@ export interface LevelsFile {
   version: 1;
   generated_ms: number;
   snapshot_ms: number;
-  coins: Record<Coin, CoinLevels>;
+  coins: Record<'BTC' | 'ETH', CoinLevels> & Partial<Record<Coin, CoinLevels>>;
 }
 
 export interface ScoreRow {

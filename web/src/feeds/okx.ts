@@ -4,7 +4,7 @@ import { decode, jsonAt, liq, orders, positive, trade, type BookMsg, type FeedEv
 
 export type OkxVenue = 'okx_perp' | 'okx_spot';
 const instrument = (coin: Coin, venue: OkxVenue = 'okx_perp') => venue === 'okx_spot' ? `${coin}-USDT` : `${coin}-USDT-SWAP`;
-export const fallback = { BTC: 0.01, ETH: 0.1 };
+export const fallback = (coin: Coin) => coin === 'BTC' ? .01 : coin === 'ETH' ? .1 : 0;
 // OKX retires port 8443; the same public socket serves perp and spot on 443.
 export const urls = () => 'wss://ws.okx.com/ws/v5/public';
 
@@ -41,7 +41,10 @@ export async function multiplier(coin: Coin): Promise<number> {
   const data = await jsonAt(`https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId=${instrument(coin)}`);
   const entry = data.data?.[0];
   const scale = Number(entry?.ctVal) * Number(entry?.ctMult || 1);
-  return positive(scale) ? scale : fallback[coin];
+  if (positive(scale)) return scale;
+  const known = fallback(coin);
+  if (!known) throw new Error('Missing OKX contract size');
+  return known;
 }
 
 export async function fullBook(coin: Coin, scale: number): Promise<BookMsg> {

@@ -5,6 +5,7 @@ import type { Store } from '../app/state';
 import type { Coin } from '../types';
 import { THRESHOLDS, loadPrefs, savePrefs } from '../sound/fills';
 import { fmtUsd } from '../util/format';
+import { isGraderCoin, marketFor, type MarketCatalog } from '../data/markets';
 
 /** What the top bar needs from the fill sound player. */
 export interface SoundControl { setEnabled(on: boolean): boolean | void; setThreshold(usd: number): void; setVolume(v: number): void }
@@ -12,6 +13,7 @@ export interface SoundControl { setEnabled(on: boolean): boolean | void; setThre
 export interface TopbarHandle {
   el: HTMLElement;
   setCoin(c: Coin): void;
+  setMarkets(catalog: MarketCatalog): void;
   /** Redraws the clock, pace caption and grader age. `volRatio` is this hour's volatility against the usual. */
   tick(now: number, volRatio: number | null): void;
 }
@@ -19,7 +21,7 @@ export interface TopbarHandle {
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const IST_MS = 330 * 60_000;
 const two = (n: number) => String(n).padStart(2, '0');
-const STATE_WORD = { up: 'live', gap: 'gap', down: 'down' } as const;
+const STATE_WORD = { up: 'live', gap: 'gap', down: 'down', unlisted: 'unlisted for this market' } as const;
 const label = Object.fromEntries(VENUES.map(v => [v.id, v.label]));
 
 /** IST start of the UTC hour that holds `now`, e.g. "Monday 19:30". The baseline buckets by UTC hour, so it starts at :30 IST. */
@@ -41,7 +43,7 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
       <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="6" width="2" height="6" fill="#1FCB7A"/><rect x="5" y="2" width="2" height="9" fill="#1FCB7A"/><rect x="9" y="9" width="2" height="8" fill="#F2475B"/><rect x="13" y="5" width="2" height="5" fill="#1FCB7A"/></svg>
       <span>Tape reading</span>
     </div>
-    <div class="seg coin-switch" role="group" aria-label="Coin"></div>
+    <select class="coin-switch" aria-label="Market"></select>
     <div class="lamps"><span class="lamp-dots" role="list" aria-label="Venue status"></span><span class="lamp-count"></span></div>
     <div class="pace">
       <span class="lbl">Tape pace</span>
@@ -93,18 +95,28 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
     el.append(box);
   }
 
-  const sw = el.querySelector<HTMLElement>('.coin-switch')!;
-  for (const c of COINS) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = c;
-    b.dataset.coin = c;
-    b.addEventListener('click', () => {
-      handle.setCoin(c);
-      opts.onCoin?.(c);
-    });
-    sw.append(b);
+  const sw = el.querySelector<HTMLSelectElement>('.coin-switch')!;
+  let catalog: MarketCatalog | null = null;
+  function drawMarkets(coin: Coin) {
+    const markets = catalog?.markets ?? [];
+    const offered = new Set(markets.map(market => market.coin));
+    sw.replaceChildren();
+    for (const market of markets) {
+      const option = document.createElement('option');
+      option.value = market.coin;
+      option.textContent = `${market.coin} · ${fmtUsd(market.oi_usd)} OI`;
+      sw.append(option);
+    }
+    for (const fallback of new Set([...COINS, coin])) {
+      if (offered.has(fallback)) continue;
+      const option = document.createElement('option');
+      option.value = fallback;
+      option.textContent = fallback;
+      sw.append(option);
+    }
+    sw.value = coin;
   }
+  sw.addEventListener('change', () => opts.onCoin?.(sw.value));
   const dots = el.querySelector<HTMLElement>('.lamp-dots')!;
   for (const v of VENUES) {
     const dot = document.createElement('i');
@@ -125,16 +137,19 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
 
   function drawLamps() {
     const states = new Map(store.get().statuses.map(s => [s.id, s.state]));
-    let live = 0;
+    const market = marketFor(store.get().coin);
+    let live = 0, listed = 0;
     for (const v of VENUES) {
-      const state = states.get(v.id) ?? 'down';
+      const state = states.get(v.id) ?? (market && !market.feeds[v.id] ? 'unlisted' : 'down');
       if (state === 'up') live++;
+      if (state !== 'unlisted') listed++;
       const dot = dots.querySelector<HTMLElement>(`[data-venue="${v.id}"]`)!;
       dot.dataset.state = state;
+      dot.hidden = state === 'unlisted';
       const title = `${v.label}: ${STATE_WORD[state]}, ${v.quote} prices`;
       if (dot.title !== title) { dot.title = title; dot.setAttribute('aria-label', title); }
     }
-    count.textContent = opts.demo ? 'Simulated market' : `${live} of ${VENUES.length} venues live`;
+    count.textContent = opts.demo ? 'Simulated market' : `${live} of ${listed} venues live`;
     dots.hidden = !!opts.demo;
   }
 
@@ -157,9 +172,13 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
   }
 
   function drawAge(now: number) {
-    const { remote } = store.get();
+    const { remote, coin, device } = store.get();
     let text: string, state: 'live' | 'stale' | 'offline';
     if (opts.demo) { text = 'Demo data'; state = 'offline'; }
+    else if (!isGraderCoin(coin)) {
+      text = device?.rows.length ? 'On-device grades' : 'Local grades collecting';
+      state = device?.rows.length ? 'live' : 'offline';
+    }
     else if (!remote) { text = 'Grader loading'; state = 'offline'; }
     else {
       const updatedAt = gradeUpdatedAt(remote);
@@ -182,7 +201,13 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
   const handle: TopbarHandle = {
     el,
     setCoin(c) {
-      sw.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.coin === c)));
+      if (![...sw.options].some(option => option.value === c)) drawMarkets(c);
+      sw.value = c;
+    },
+    setMarkets(value) {
+      if (catalog && catalog.generated_ms > value.generated_ms) return;
+      catalog = value;
+      drawMarkets(store.get().coin);
     },
     tick(now, volRatio) {
       lastNow = now;
@@ -191,6 +216,9 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
         : `${sessionLabel(volRatio)[0]!.toUpperCase()}${sessionLabel(volRatio).slice(1)} hour, ${volRatio.toFixed(1)}× usual volatility`;
       drawPace();
       drawAge(now);
+      sw.title = catalog
+        ? `Combined perpetual open interest across six exchanges, as of ${istClock(catalog.generated_ms)} (${Math.max(0, Math.floor((now - catalog.generated_ms) / 60_000))} min ago)`
+        : 'Loading the $50M open-interest market catalog';
     },
   };
   handle.setCoin(store.get().coin);

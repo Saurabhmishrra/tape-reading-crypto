@@ -1,4 +1,6 @@
 import { VENUES } from '../config';
+import { rememberMarket, type MarketEntry } from '../data/markets';
+import { hitPrintUsd } from '../app/hits';
 import type { Candle, Coin, EpisodeRow, Liq, Trade, VenueId } from '../types';
 import * as binance from '../feeds/binance';
 import * as bitget from '../feeds/bitget';
@@ -34,7 +36,6 @@ import { ReplenishmentStudy } from '../research/study';
 import type { Absorb, CaptureEvent, DerivativeContext } from '../research/types';
 import type { FeedStatus, WorkerIn, WorkerOut } from './protocol';
 
-const PRINT_FLOOR = { BTC: 100_000, ETH: 50_000 };
 const MAX_AGE = 23 * 60 * 60_000;
 const DAY = 24 * 60 * 60_000;
 const DEPTH_LEVELS = 8;
@@ -42,7 +43,6 @@ const HIDDEN_STOP_MS = 10 * 60_000;
 const MAX_PENDING_ABSORBS = 200;
 /** Venues with no sequence number: a book that stays stale this long is resubscribed (through the gap throttle). */
 const REFERENCE_HOLD_TICKS = 3;
-const STARTUP_CANDLE_VENUE = REFERENCE_ORDER[0]!;
 const CHART_CANDLE_LIMIT = 300;
 const MAX_PENDING_SWEEPS = 200;
 const STALE_RESUBSCRIBE = new Set<VenueId>(['kraken_spot', 'bitfinex_spot']);
@@ -63,7 +63,7 @@ worker.onmessage = ({ data }: MessageEvent<WorkerIn>) => {
   // A coin switch keeps the user's recording choice and the hidden timer; the page shows the worker's health.
   const recording = current?.recording ?? false, hiddenSince = current?.hiddenSince ?? null;
   current?.close();
-  current = new Market(data.coin);
+  current = new Market(data.coin, Date.now, data.market);
   current.visibility(hiddenSince !== null, hiddenSince ?? undefined);
   current.setRecording(recording);
   current.start();
@@ -94,6 +94,7 @@ export class Market {
   private klines = new Map<VenueId, { at: number; state: 'loading' | 'done' | 'failed' }>();
   private reference: VenueId | null = null;
   private hadReference = false;
+  private startupCandles: VenueId | undefined;
   private candlePosts = new CandleThrottle();
   private volumes = new HourlyVolume();
   private wallRegistry: WallRegistry;
@@ -121,7 +122,8 @@ export class Market {
   /** When the page went hidden, or null while it is visible. */
   hiddenSince: number | null = null;
 
-  constructor(readonly coin: Coin, private clock: () => number = Date.now) {
+  constructor(readonly coin: Coin, private clock: () => number = Date.now, private market?: MarketEntry) {
+    if (market) rememberMarket(market);
     this.recorder = new MarketRecorder(coin);
     // The detector always runs in memory; only the recorder is gated by consent.
     this.study = new ReplenishmentStudy(sample => this.recorder.sample(sample), items => {
@@ -130,7 +132,7 @@ export class Market {
     });
     this.wallRegistry = new WallRegistry(coin);
     this.episodes = new PrintEpisodes(coin);
-    this.okxScale = okx.fallback[coin];
+    this.okxScale = market?.feeds.okx_perp?.scale ?? okx.fallback(coin);
     this.sweepDetector = new SweepDetector(coin);
     this.lanes = new LaneBuckets(clock);
     this.pace = new PaceMeter(clock);
@@ -138,32 +140,55 @@ export class Market {
   }
 
   setLadderVenue(venue: VenueId | 'all') {
-    this.ladderVenue = venue;
+    this.ladderVenue = venue === 'all' || this.hasFeed(venue) ? venue : 'all';
+  }
+
+  private hasFeed(venue: VenueId) { return !this.market || this.market.feeds[venue] !== undefined; }
+  private wire(venue: VenueId) { return this.market?.feeds[venue]?.wire ?? this.coin; }
+  private units(venue: VenueId) { return this.market?.feeds[venue]?.units ?? 1; }
+
+  private normalize<T extends FeedEvent>(event: T): T {
+    const units = this.units(event.venue);
+    if (event.coin === this.coin && units === 1) return event;
+    const normalized = { ...event, coin: this.coin };
+    if (normalized.kind === 'trade' || normalized.kind === 'liquidation') normalized.px /= units;
+    else if (units !== 1) {
+      const convert = ([price, size]: Order): Order => [price / units, size * units];
+      normalized.bids = normalized.bids.map(convert);
+      normalized.asks = normalized.asks.map(convert);
+    }
+    return normalized;
   }
 
   start() {
-    const { coin } = this;
-    this.fetchMinutes(STARTUP_CANDLE_VENUE, this.clock());
+    const bybitPerp = this.wire('bybit_perp'), bybitSpot = this.wire('bybit_spot');
+    const okxPerp = this.wire('okx_perp'), okxSpot = this.wire('okx_spot');
+    const bitgetPerp = this.wire('bitget_perp'), deribitPerp = this.wire('deribit_perp');
+    const hyperliquidPerp = this.wire('hyperliquid_perp'), coinbaseSpot = this.wire('coinbase_spot');
+    const krakenSpot = this.wire('kraken_spot'), bitfinexSpot = this.wire('bitfinex_spot');
+    this.startupCandles = REFERENCE_ORDER.find(venue => this.hasFeed(venue));
+    if (this.startupCandles) this.fetchMinutes(this.startupCandles, this.clock());
     this.checkpoint(Date.now());
     this.openBinance('binance_perp');
     this.openBinance('binance_spot');
-    this.openOther('bybit_perp', bybit.urls(), ws => bybit.subscribe(ws, coin),
-      raw => bybit.parse(raw, { coin }), 20_000, () => '{"op":"ping"}');
-    this.openOther('okx_perp', okx.urls(), ws => okx.subscribe(ws, coin),
-      raw => okx.parse(raw, { coin, scale: this.okxScale }), 20_000, () => 'ping');
-    this.openOther('bybit_spot', bybit.urls('bybit_spot'), ws => bybit.subscribe(ws, coin, 'bybit_spot'),
-      raw => bybit.parse(raw, { coin, venue: 'bybit_spot' }), 20_000, () => '{"op":"ping"}');
+    this.openOther('bybit_perp', bybit.urls(), ws => bybit.subscribe(ws, bybitPerp),
+      raw => bybit.parse(raw, { coin: bybitPerp }), 20_000, () => '{"op":"ping"}');
+    this.openOther('okx_perp', okx.urls(), ws => okx.subscribe(ws, okxPerp),
+      raw => this.okxScale > 0 ? okx.parse(raw, { coin: okxPerp, scale: this.okxScale }) : [], 20_000, () => 'ping');
+    this.openOther('bybit_spot', bybit.urls('bybit_spot'), ws => bybit.subscribe(ws, bybitSpot, 'bybit_spot'),
+      raw => bybit.parse(raw, { coin: bybitSpot, venue: 'bybit_spot' }), 20_000, () => '{"op":"ping"}');
     // OKX spot sizes are base coin already, so there is no contract multiplier to wait for.
-    this.openOther('okx_spot', okx.urls(), ws => okx.subscribe(ws, coin, 'okx_spot'),
-      raw => okx.parse(raw, { coin, scale: 1, venue: 'okx_spot' }), 20_000, () => 'ping');
-    this.openOther('bitget_perp', bitget.urls(), ws => bitget.subscribe(ws, coin),
-      raw => bitget.parse(raw, { coin }), 30_000, () => 'ping');
-    this.openOther('deribit_perp', deribit.urls(), ws => deribit.subscribe(ws, coin),
-      raw => deribit.parse(raw, { coin }), undefined, undefined, { reply: deribit.reply });
-    this.openOther('hyperliquid_perp', hyperliquid.urls(), ws => hyperliquid.subscribe(ws, coin),
+    this.openOther('okx_spot', okx.urls(), ws => okx.subscribe(ws, okxSpot, 'okx_spot'),
+      raw => okx.parse(raw, { coin: okxSpot, scale: 1, venue: 'okx_spot' }), 20_000, () => 'ping');
+    this.openOther('bitget_perp', bitget.urls(), ws => bitget.subscribe(ws, bitgetPerp),
+      raw => bitget.parse(raw, { coin: bitgetPerp }), 30_000, () => 'ping');
+    this.openOther('deribit_perp', deribit.urls(), ws => deribit.subscribe(ws, deribitPerp),
+      raw => deribit.parse(raw, { coin: deribitPerp, linear: this.market?.feeds.deribit_perp?.linear }),
+      undefined, undefined, { reply: deribit.reply });
+    this.openOther('hyperliquid_perp', hyperliquid.urls(), ws => hyperliquid.subscribe(ws, hyperliquidPerp),
       raw => {
         const m = decode(raw);
-        if (m?.channel === 'activeAssetCtx' && m.data?.coin === coin && m.data.ctx) {
+        if (m?.channel === 'activeAssetCtx' && m.data?.coin === hyperliquidPerp && m.data.ctx) {
           const at = Date.now();
           if (at - (this.lastContext.get('hyperliquid_perp') ?? 0) >= 15_000) {
             const context = hyperliquidContext(m.data.ctx, at);
@@ -171,34 +196,35 @@ export class Market {
           }
           return [];
         }
-        return hyperliquid.parse(raw, { coin });
+        return hyperliquid.parse(raw, { coin: hyperliquidPerp });
       }, 30_000, () => '{"method":"ping"}');
-    this.openRoundedHyperliquid();
+    if (this.hasFeed('hyperliquid_perp')) this.openRoundedHyperliquid();
     let useRest = false;
-    this.openOther('coinbase_spot', coinbase.urls(), ws => coinbase.subscribe(ws, coin, !useRest), raw => {
+    this.openOther('coinbase_spot', coinbase.urls(), ws => coinbase.subscribe(ws, coinbaseSpot, !useRest), raw => {
       if (decode(raw)?.type === 'error') useRest = true;
-      return coinbase.parse(raw, { coin });
+      return coinbase.parse(raw, { coin: coinbaseSpot });
     });
 
-    this.openOther('kraken_spot', kraken.urls(), ws => kraken.subscribe(ws, coin),
-      raw => kraken.parse(raw, { coin }), 30_000, kraken.ping);
+    this.openOther('kraken_spot', kraken.urls(), ws => kraken.subscribe(ws, krakenSpot),
+      raw => kraken.parse(raw, { coin: krakenSpot }), 30_000, kraken.ping);
     // The chanId map belongs to one connection, so every (re)connect starts a new session.
     let bitfinexSession = bitfinex.session();
-    this.openOther('bitfinex_spot', bitfinex.urls(), ws => { bitfinexSession = bitfinex.session(); bitfinex.subscribe(ws, coin); },
-      raw => bitfinex.parse(raw, { coin, session: bitfinexSession }), undefined, undefined, { wantsReconnect: bitfinex.wantsReconnect });
+    this.openOther('bitfinex_spot', bitfinex.urls(), ws => { bitfinexSession = bitfinex.session(); bitfinex.subscribe(ws, bitfinexSpot); },
+      raw => bitfinex.parse(raw, { coin: bitfinexSpot, session: bitfinexSession }), undefined, undefined, { wantsReconnect: bitfinex.wantsReconnect });
 
     const coinbasePoll = new SteadyPoll(10_000);
     const readCoinbase = () => {
+      if (!this.hasFeed('coinbase_spot')) return;
       if (this.books.get('coinbase_spot')!.ready && !useRest) return;
       if (!coinbasePoll.due(Date.now())) return;
-      void coinbase.fetchSnapshot(coin).then(book => {
+      void coinbase.fetchSnapshot(coinbaseSpot).then(book => {
         coinbasePoll.ok(Date.now());
         if (this.closed || this.books.get('coinbase_spot')!.ready && !useRest) return;
         this.events([book]);
       }).catch(() => coinbasePoll.fail(Date.now()));
     };
     this.every(readCoinbase, 10_000);
-    void okx.multiplier(coin).then(scale => {
+    if (this.hasFeed('okx_perp')) void okx.multiplier(okxPerp).then(scale => {
       if (this.closed || scale === this.okxScale) return;
       this.okxScale = scale;
       this.clear('okx_perp');
@@ -207,17 +233,18 @@ export class Market {
     }).catch(() => {});
     const okxPoll = new SteadyPoll(60_000);
     const fillOkx = () => {
+      if (!this.hasFeed('okx_perp') || this.okxScale <= 0) return;
       if (!okxPoll.due(Date.now())) return;
-      void okx.fullBook(coin, this.okxScale).then(snapshot => {
+      void okx.fullBook(okxPerp, this.okxScale).then(snapshot => {
         okxPoll.ok(Date.now());
         if (this.closed || !bookClock(snapshot, Date.now(), SUPPLEMENT_MAX_AGE)) return;
-        this.okxExtra = snapshot;
+        this.okxExtra = this.normalize(snapshot);
         this.updateSupplement(Date.now());
       }).catch(() => okxPoll.fail(Date.now()));
     };
     fillOkx();
     this.every(fillOkx, 5000);
-    const readDerivatives = () => void derivativeSnapshots(coin, context => this.context(context));
+    const readDerivatives = () => void derivativeSnapshots(this.coin, context => this.context(context), this.market);
     readDerivatives();
     this.every(readDerivatives, 60_000);
 
@@ -281,7 +308,8 @@ export class Market {
   }
 
   private openBinance(venue: binance.BinanceVenue) {
-    const coin = this.coin, endpoint = binance.urls(coin, venue);
+    if (!this.hasFeed(venue)) return;
+    const coin = this.wire(venue), endpoint = binance.urls(coin, venue);
     const context = { coin, venue };
     let tradesUp = false;
     this.sockets.push(new ReconnectingSocket(endpoint.trades, {
@@ -365,6 +393,7 @@ export class Market {
   private openOther(venue: VenueId, url: string, onOpen: (ws: WebSocket) => void,
                     parse: (raw: string) => FeedEvent[], pingMs?: number, ping?: () => string,
                     extra: { reply?: (raw: string) => string | null; wantsReconnect?: (raw: string) => boolean } = {}) {
+    if (!this.hasFeed(venue)) return;
     let connected = false;
     // R23: a gap asks for a new snapshot by resubscribing, which the snapshot backoff spaces out.
     const gate = new GapReconnect(() => socket.reconnect());
@@ -391,9 +420,10 @@ export class Market {
   }
 
   private openRoundedHyperliquid() {
+    const coin = this.wire('hyperliquid_perp');
     let connected = false;
     this.sockets.push(new ReconnectingSocket(hyperliquid.urls(), {
-      onOpen: ws => hyperliquid.subscribeRounded(ws, this.coin),
+      onOpen: ws => hyperliquid.subscribeRounded(ws, coin),
       pingMs: 30_000, ping: () => '{"method":"ping"}',
       onStatus: status => {
         if (status === 'up') connected = true;
@@ -406,8 +436,9 @@ export class Market {
       },
       onMessage: raw => {
         const at = this.clock();
-        for (const book of hyperliquid.parse(raw, { coin: this.coin, precision: 'rounded' })) {
-          if (book.kind !== 'snapshot') continue;
+        for (const event of hyperliquid.parse(raw, { coin, precision: 'rounded' })) {
+          if (event.kind !== 'snapshot') continue;
+          const book = this.normalize(event);
           const clock = bookClock(book, at);
           if (!clock || clock.exchange! < (this.roundedClock?.exchange ?? 0)) continue;
           if (this.roundedBook.apply(book) !== 'ok' || !this.roundedBook.ready) {
@@ -451,6 +482,8 @@ export class Market {
 
   private context(context: DerivativeContext) {
     if (this.closed || context.exchange !== null && !recent(context.exchange, context.at, 180_000)) return;
+    const units = this.units(context.venue);
+    context = { ...context, mark: context.mark / units, oiBase: context.oiBase * units };
     this.contexts.set(context.venue, context);
     this.lastContext.set(context.venue, context.at);
     this.recorder.record({ at: context.at, kind: 'derivative', context });
@@ -474,8 +507,9 @@ export class Market {
     let gap = false;
     const at = Date.now();
     this.checkpoint(at);
-    for (const event of items) {
-      if (event.coin !== this.coin) continue;
+    for (const raw of items) {
+      if (raw.coin !== this.wire(raw.venue)) continue;
+      const event = this.normalize(raw);
       const { venue } = event;
       if (event.kind === 'trade') {
         const gate = this.tradeGate.inspect(event, at);
@@ -554,7 +588,7 @@ export class Market {
     this.lanes.add(event);
     this.traded.add(event);
     if (event.venue === this.reference) this.pace.add(event);
-    if (event.usd >= PRINT_FLOOR[this.coin]) {
+    if (event.usd >= hitPrintUsd(this.coin)) {
       this.prints.push(event);
       if (this.prints.length > 1000) this.prints.shift();
     }
@@ -576,7 +610,7 @@ export class Market {
     this.sweeps.push(...this.sweepDetector.flush(this.clock()));
     if (this.sweeps.length > MAX_PENDING_SWEEPS) this.sweeps.splice(0, this.sweeps.length - MAX_PENDING_SWEEPS);
     if (this.sweeps.length) this.send({ kind: 'sweeps', coin, items: this.sweeps.splice(0) });
-    const candleVenue = this.reference ?? (this.hadReference ? null : STARTUP_CANDLE_VENUE);
+    const candleVenue = this.reference ?? (this.hadReference ? null : this.startupCandles);
     if (this.candleDirty && candleVenue && this.candlePosts.due(Date.now())) {
       const candles = this.builder(candleVenue).candles().slice(-CHART_CANDLE_LIMIT);
       if (candles.length) this.send({ kind: 'candles', coin, venue: candleVenue, candles });
@@ -630,10 +664,13 @@ export class Market {
     this.klines.set(venue, { at: now, state: 'loading' });
     const seed = (candles: Candle[]) => {
       if (this.closed) return;
-      this.builder(venue).seed(candles, this.clock());
-      if (venue === this.reference || !this.hadReference && venue === STARTUP_CANDLE_VENUE) this.candleDirty = true;
+      const units = this.units(venue);
+      const series = units === 1 ? candles : candles.map(c => ({ ...c, o: c.o / units,
+        h: c.h / units, l: c.l / units, c: c.c / units }));
+      this.builder(venue).seed(series, this.clock());
+      if (venue === this.reference || !this.hadReference && venue === this.startupCandles) this.candleDirty = true;
     };
-    void fetchVenueKlines(venue, this.coin, '1m', CHART_CANDLE_LIMIT, fetch, seed).then(candles => {
+    void fetchVenueKlines(venue, this.wire(venue), '1m', CHART_CANDLE_LIMIT, fetch, seed).then(candles => {
       if (this.closed) return;
       if (!candles.length) throw new Error('No candles returned');
       seed(candles);
@@ -643,7 +680,7 @@ export class Market {
 
   private fetchHours(venue: VenueId, now: number) {
     this.paceKlines.set(venue, { at: now, state: 'loading' });
-    void fetchVenueKlines(venue, this.coin, '1h', 720).then(candles => {
+    void fetchVenueKlines(venue, this.wire(venue), '1h', 720).then(candles => {
       if (this.closed) return;
       this.paceKlines.set(venue, { at: Date.now(), state: 'done' });
       if (venue === this.reference) this.pace.setUsual(candles);
@@ -682,6 +719,7 @@ export class Market {
     if (next === 'skip') return;
     if (typeof next !== 'string') this.send({ kind: 'gap', coin, range: next.gap });
     const venues: FeedStatus[] = VENUES.map(({ id }) => {
+      if (!this.hasFeed(id)) return { id, state: 'unlisted', receivedMs: null, exchangeMs: null, lagMs: null };
       const clock = this.clocks.get(id);
       const receivedMs = clock === undefined ? null : Math.max(0, now - clock.received);
       const exchangeMs = clock?.exchange == null ? null : Math.max(0, now - clock.exchange);

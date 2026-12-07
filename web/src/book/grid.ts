@@ -1,8 +1,15 @@
 import type { Coin, GridColumn } from '../types';
 import type { BookSide, VenueBook } from './venueBook';
+import { marketFor } from '../data/markets';
 
 /** Heat grid and ladder bin: $10 for BTC, $0.5 for ETH. */
-export const binFor = (coin: Coin) => coin === 'BTC' ? 10 : 0.5;
+export function binFor(coin: Coin) {
+  if (coin === 'BTC') return 10;
+  if (coin === 'ETH') return 0.5;
+  const mark = marketFor(coin)?.price ?? 1;
+  const step = 10 ** Math.floor(Math.log10(mark * .0003));
+  return step * Math.max(1, Math.round(mark * .0003 / step));
+}
 
 export function aggregate(books: Iterable<VenueBook>, coin: Coin, mid: number, t: number): GridColumn {
   const bin = binFor(coin);

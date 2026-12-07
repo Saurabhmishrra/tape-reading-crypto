@@ -9,8 +9,10 @@ import { createStore } from './app/state';
 import { detectHits } from './app/hits';
 import { DATA_POLL_MS, loadRemote } from './data/remote';
 import { HeatHistory } from './data/heatHistory';
+import { isGraderCoin, loadMarketCatalog, MARKET_REFRESH_MS, rememberMarket, type MarketCatalog } from './data/markets';
 import { binFor } from './book/grid';
-import { fetchKlines } from './engine/candles';
+import { fetchVenueKlines } from './engine/candles';
+import { REFERENCE_ORDER } from './engine/reference';
 import { gradeFor } from './grade/gradeFor';
 import { hourOfWeekProfile, utcHourOfWeek } from './session/clock';
 import type { Coin, GridColumn, Level, Scorecard, VenueId } from './types';
@@ -36,7 +38,8 @@ import type { WorkerIn, WorkerOut } from './worker/protocol';
 const app = document.getElementById('app')!;
 const params = new URLSearchParams(location.search);
 const demoMode = params.get('demo') === '1';
-const store = createStore(params.get('coin') === 'ETH' ? 'ETH' : 'BTC');
+const requestedCoin = params.get('coin')?.toUpperCase();
+const store = createStore(requestedCoin === 'ETH' ? 'ETH' : 'BTC');
 const fills = new FillSound();
 const top = mountTopbar(store, { onCoin: setCoin, demo: demoMode, sound: fills });
 const drawer = mountDrawer();
@@ -96,6 +99,7 @@ let demoTimer: ReturnType<typeof setInterval> | undefined;
 let profile: number[] | null = null;
 let worker: Worker | null = null;
 let heatHistory = !demoMode && typeof indexedDB !== 'undefined' ? new HeatHistory() : null;
+let catalog: MarketCatalog | null = null;
 
 function tick() {
   const now = Date.now();
@@ -134,7 +138,7 @@ function gradeLevels() {
 
 store.on('gradedLevels', graded => {
   const { coin, remote, lastPx } = store.get();
-  const price = remote?.levels?.coins[coin].price ?? 0;
+  const price = remote?.levels?.coins[coin]?.price ?? 0;
   map.setLevels(graded, price);
   if (!demoMode && price > 0 && !lastPx && !candleVenue) {
     chart.setQuote(coin, price);
@@ -150,7 +154,13 @@ store.on('ladderVenue', venue => {
 
 function setCoin(next: Coin) {
   if (next === store.get().coin && store.get().epoch) return;
+  const market = catalog?.markets.find(item => item.coin === next);
+  if (!isGraderCoin(next) && (!market || demoMode)) return;
+  if (market) rememberMarket(market);
   store.setCoin(next);
+  if (market && store.get().ladderVenue !== 'all' && !market.feeds[store.get().ladderVenue as VenueId]) {
+    store.set({ ladderVenue: 'all' });
+  }
   quotedBy = null;
   candleVenue = null;
   const coin = next, request = store.get().epoch;
@@ -171,17 +181,34 @@ function setCoin(next: Coin) {
     void startDemo(next, request);
     return;
   }
-  worker?.postMessage({ kind: 'setCoin', coin } satisfies WorkerIn);
+  worker?.postMessage({ kind: 'setCoin', coin, ...(market ? { market } : {}) } satisfies WorkerIn);
   // The worker builds a new market with the ladder on 'all'; put the user's choice back.
   worker?.postMessage({ kind: 'ladderVenue', venue: store.get().ladderVenue } satisfies WorkerIn);
   void heatHistory?.read(coin).then(columns => {
-    if (request === store.get().epoch) map.restoreColumns(columns);
+    if (request === store.get().epoch) map.restoreColumns(columns.filter(column => column.bin === binFor(coin)));
   }).catch(() => { heatHistory = null; });
-  void fetchKlines(next, '1h', 720).then(bars => {
+  const candleFeed = REFERENCE_ORDER.find(v => !market || market.feeds[v]);
+  if (!candleFeed) return;
+  const wire = market?.feeds[candleFeed]?.wire ?? coin;
+  void fetchVenueKlines(candleFeed, wire, '1h', 720).then(bars => {
     if (request !== store.get().epoch) return;
     profile = hourOfWeekProfile(bars.filter(k => k.t + 3_600_000 <= Date.now()));
     tick();
   }).catch(() => {});
+}
+
+async function refreshMarkets() {
+  try {
+    const next = await loadMarketCatalog();
+    if (!catalog || next.generated_ms >= catalog.generated_ms) {
+      catalog = next;
+      top.setMarkets(next);
+      if (requestedCoin && !isGraderCoin(requestedCoin) && store.get().epoch === 1) setCoin(requestedCoin);
+    }
+  } catch {
+    // Keep the last published universe during a temporary outage. BTC and ETH are available at startup.
+  }
+  setTimeout(() => void refreshMarkets(), MARKET_REFRESH_MS);
 }
 
 /** The demo's book as a ladder snapshot: the synthetic column's cells (USD) binned onto the $10 / $0.5 ladder grid. */
@@ -295,7 +322,7 @@ async function refreshRemote() {
   const levelsChanged = remote.levels?.generated_ms !== previous?.levels?.generated_ms;
   if (gradesChanged) lab.setLive(remote.scorecard);
   if (levelsChanged) {
-    worker?.postMessage({ kind: 'levels', levels: remote.levels?.coins[store.get().coin].levels ?? [] } satisfies WorkerIn);
+    worker?.postMessage({ kind: 'levels', levels: remote.levels?.coins[store.get().coin]?.levels ?? [] } satisfies WorkerIn);
   }
   if (gradesChanged || levelsChanged) gradeLevels();
   tick();
@@ -305,6 +332,7 @@ async function refreshRemote() {
 if (!demoMode) {
   wireWorker();
   void refreshRemote();
+  void refreshMarkets();
 }
 setCoin(store.get().coin);
 setInterval(tick, 1000);

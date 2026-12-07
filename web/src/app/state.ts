@@ -48,7 +48,7 @@ export interface AppState {
 }
 
 /** Same floors as print hits. */
-export const ABSORB_NOTE_USD = { BTC: 100_000, ETH: 50_000 } as const;
+const absorbNoteUsd = (coin: Coin) => coin === 'BTC' ? 100_000 : 50_000;
 export const CAPS = { sweeps: 200, absorbs: 200, hits: 200, tapePrints: 400, bigPrints: 120, tapeNotes: 200 } as const;
 
 const perCoin = (): Partial<AppState> => ({
@@ -98,7 +98,7 @@ export function createStore(coin: Coin = 'BTC') {
     },
     /**
      * Upserts by (venue, side, px, t): a re-emit replaces the earlier item and updates its tape entry in place.
-     * A cohort becomes a tape note only once its cumulative takerUsd reaches ABSORB_NOTE_USD (R29); `absorbs` keeps all.
+     * A cohort becomes a tape note once its cumulative taker USD reaches the displayed print floor.
      */
     pushAbsorbs(items: Absorb[]) {
       if (!items.length) return;
@@ -113,7 +113,7 @@ export function createStore(coin: Coin = 'BTC') {
         const pending = fresh.findIndex(n => n.kind === 'absorb' && cohort(n) === cohort(item));
         if (spot >= 0) tape[spot] = note;
         else if (pending >= 0) fresh[pending] = note;
-        else if (item.takerUsd >= ABSORB_NOTE_USD[state.coin]) fresh.push(note);
+        else if (item.takerUsd >= absorbNoteUsd(state.coin)) fresh.push(note);
       }
       set({ absorbs: newest(absorbs, CAPS.absorbs), tapeNotes: addNotes(fresh, tape) });
     },
@@ -122,7 +122,7 @@ export function createStore(coin: Coin = 'BTC') {
       const added = items.map((t): TapePrint => ({ ...t, kind: 'print' }));
       // The newest 400 of any size, plus the newest 120 at or above the chip size even when older than that.
       const all = [...added, ...state.tapePrints].sort((a, b) => b.t - a.t);
-      const floor = CHIP_USD[state.coin];
+      const floor = CHIP_USD(state.coin);
       const keep = new Set(all.slice(0, CAPS.tapePrints));
       let big = all.slice(0, CAPS.tapePrints).filter(p => p.usd >= floor).length;
       for (let i = CAPS.tapePrints; i < all.length && big < CAPS.bigPrints; i++) {

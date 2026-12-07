@@ -99,7 +99,7 @@ function bandEl(b: BandView, extra: { pinned?: { price: string; dist: string }; 
   return d;
 }
 
-export interface LadderOpts { coin: 'BTC' | 'ETH'; refTitle: string }
+export interface LadderOpts { coin: string; refTitle: string }
 
 /** Draws the rows into `body` (replaces its children). */
 export function drawLadder(body: HTMLElement, rows: LadderRow[], o: LadderOpts): void {
@@ -163,7 +163,10 @@ export function mountBookLadder(root: HTMLElement, store: Store) {
     const { coin, ladder, gradedLevels, lastPx, ladderVenue, reference } = store.get();
     const bin = binFor(coin);
     const who = ladderVenue === 'all' ? 'All venues' : VENUES.find(v => v.id === ladderVenue)?.label ?? ladderVenue;
-    sub.textContent = `${who}, $${bin} rows`;
+    sub.textContent = `${who}, $${Number(bin.toPrecision(6))} rows`;
+    for (const option of select.options) {
+      option.disabled = store.get().statuses.some(status => status.id === option.value && status.state === 'unlisted');
+    }
     select.value = ladderVenue;
     // A snapshot of another venue or coin (in flight during a switch) is not drawn.
     if (ladder && ladder.coin === coin && ladder.venue !== ladderVenue) {

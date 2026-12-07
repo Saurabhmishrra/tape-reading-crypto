@@ -9,7 +9,8 @@ export const SWEEP_WINDOW_MS = 100;
 export const SWEEP_GRACE_MS = 500;
 const MAX_AGE_MS = 5000;
 const FUTURE_FRAME_MS = 2000;
-export const SWEEP_USD = { BTC: { multi: 250_000, single: 1_000_000 }, ETH: { multi: 100_000, single: 400_000 } };
+const SWEEP_USD = { BTC: { multi: 250_000, single: 1_000_000 }, ETH: { multi: 100_000, single: 400_000 },
+  other: { multi: 50_000, single: 200_000 } };
 
 type Side = Trade['side'];
 interface Totals { first: number; extreme: number; usd: number; count: number }
@@ -80,7 +81,7 @@ export class SweepDetector {
     const venues = venueOrder.filter(v => totals.has(v));
     let usd = 0, prints = 0;
     for (const { usd: volume, count } of totals.values()) { usd += volume; prints += count; }
-    const { multi, single } = SWEEP_USD[this.coin];
+    const { multi, single } = SWEEP_USD[this.coin === 'BTC' || this.coin === 'ETH' ? this.coin : 'other'];
     if (usd < single && (venues.length < 2 || usd < multi)) return null;
     const usdOnly = venues.every(id => usdVenues.has(id));
     let best: Totals | undefined, move = -1;

@@ -2,7 +2,7 @@ import type { Coin, LevelType, VenueId, VenueKind, VenueQuote } from './types';
 
 export const COINS: Coin[] = ['BTC', 'ETH'];
 /** The tape's size chip per coin: prints at or above this are the ones worth keeping longer. */
-export const CHIP_USD: Record<Coin, number> = { BTC: 25_000, ETH: 10_000 };
+export const CHIP_USD = (coin: Coin) => coin === 'BTC' ? 25_000 : 10_000;
 
 // Strip lane order: perps first, then spot. Deribit perp, Kraken and Bitfinex join in Task 24.
 export const VENUES: { id: VenueId; label: string; kind: VenueKind; quote: VenueQuote }[] = [

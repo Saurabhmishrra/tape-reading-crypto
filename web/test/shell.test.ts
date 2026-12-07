@@ -228,8 +228,10 @@ describe('top bar', () => {
   it('switches coin through the toggle', () => {
     const picked: string[] = [];
     const top = mountTopbar(createStore('BTC'), { onCoin: c => picked.push(c) });
-    top.el.querySelector<HTMLButtonElement>('[data-coin=ETH]')!.click();
+    const select = top.el.querySelector<HTMLSelectElement>('select[aria-label=Market]')!;
+    select.value = 'ETH';
+    select.dispatchEvent(new Event('change'));
     expect(picked).toEqual(['ETH']);
-    expect(top.el.querySelector('[data-coin=ETH]')!.getAttribute('aria-pressed')).toBe('true');
+    expect(select.value).toBe('ETH');
   });
 });

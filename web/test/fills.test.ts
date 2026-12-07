@@ -123,7 +123,7 @@ describe('top bar sound controls', () => {
     localStorage.setItem('trc.sound', JSON.stringify({ thr: 250_000, vol: 0.2 }));
     const sound = { setEnabled: vi.fn(), setThreshold: vi.fn(), setVolume: vi.fn() };
     const top = mountTopbar(createStore('BTC'), { sound });
-    expect(top.el.querySelector<HTMLSelectElement>('select')!.value).toBe('250000');
+    expect(top.el.querySelector<HTMLSelectElement>('.sound select')!.value).toBe('250000');
     expect(top.el.querySelector<HTMLButtonElement>('.sound-btn')!.getAttribute('aria-pressed')).toBe('false');
     expect(sound.setEnabled).not.toHaveBeenCalled();
     localStorage.clear();

@@ -2,6 +2,7 @@ import type { Candle, GridColumn, Level, Liq, Trade } from '../../types';
 import type { Grade } from '../../grade/gradeFor';
 import type { Hit } from '../../app/hits';
 import { fmtUsd } from '../../util/format';
+import { fullPrice, priceDigits } from '../../app/ladderModel';
 import { autoWindow, heatColor } from './heat';
 import { pruneBefore, stripGeometry } from './strip';
 import { HIT_FADE_MS, hitMark, levelName, levelStyle } from './levels';
@@ -725,7 +726,7 @@ export class MapRenderer {
     for (let q = Math.ceil(v.p0 / ps) * ps; q < v.p1; q += ps) {
       const y = this.yOf(q);
       if (y < 8 || y > p.h - 8) continue;
-      g.fillText(q.toLocaleString('en-US', { maximumFractionDigits: 0 }), p.w + 10, y);
+      g.fillText(q.toLocaleString('en-US', { maximumFractionDigits: q >= 100 ? 0 : priceDigits(q) }), p.w + 10, y);
     }
     // last price tag
     const last = this.lastPrice || this.candles.at(-1)?.c;
@@ -734,7 +735,7 @@ export class MapRenderer {
       if (y > 0 && y < p.h) {
         g.fillStyle = PALETTE.text; g.fillRect(p.w + 2, y - 10, AXIS_W - 4, 20);
         g.fillStyle = PALETTE.ink; g.font = `500 11px ${FONT_NUM}`;
-        g.fillText(last.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }), p.w + 8, y + 0.5);
+        g.fillText(fullPrice(last), p.w + 8, y + 0.5);
       }
     }
   }
@@ -760,7 +761,7 @@ export class MapRenderer {
     g.font = `500 11px ${FONT_NUM}`; g.textBaseline = 'middle';
     g.fillStyle = PALETTE.text; g.fillRect(p.w + 2, m.y - 10, AXIS_W - 4, 20);
     g.fillStyle = PALETTE.ink; g.textAlign = 'left';
-    g.fillText(price.toLocaleString('en-US', { maximumFractionDigits: 1 }), p.w + 8, m.y + 0.5);
+    g.fillText(fullPrice(price), p.w + 8, m.y + 0.5);
     g.fillStyle = PALETTE.text; g.fillRect(m.x - 30, p.h - 20, 60, 20);
     g.fillStyle = PALETTE.ink; g.textAlign = 'center';
     g.fillText(istHm(t), m.x, p.h - 9.5);
@@ -777,7 +778,7 @@ export class MapRenderer {
     }
     const lv = this.layers.levels ? this.nearestLevel(m.y) : null;
     const rows: Array<[string, string, string]> = [
-      ['Price', price.toLocaleString('en-US', { maximumFractionDigits: 1 }), PALETTE.text],
+      ['Price', fullPrice(price), PALETTE.text],
       ['Resting', heat, PALETTE.text],
     ];
     if (lv) rows.push([levelName(lv), '', PALETTE.text]);

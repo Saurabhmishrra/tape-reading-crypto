@@ -1,6 +1,7 @@
 // Adapted from tape_reader/wallreg.py
 import type { Coin, Trade, VenueId } from '../types';
 import type { BookSide, VenueBook } from '../book/venueBook';
+import { binFor } from '../book/grid';
 
 export interface Wall {
   id: string;
@@ -16,8 +17,8 @@ export interface WallEvent { wallId: string; kind: 'pulled' | 'filled'; t: numbe
 interface Tracked extends Wall { qualifyingAt: number; peakAt: number; traded: number; resolved: boolean }
 
 const WINDOW = 120_000;
-const SIZES = { BTC: 25, ETH: 2 };
-const MIN_USD = { BTC: 15e6, ETH: 10e6 };
+const wallSize = (coin: Coin) => coin === 'BTC' ? 25 : coin === 'ETH' ? 2 : 3 * binFor(coin);
+const minimum = (coin: Coin) => coin === 'BTC' ? 15e6 : coin === 'ETH' ? 10e6 : 250_000;
 
 export class WallRegistry {
   private tracked = new Map<string, Tracked>();
@@ -36,7 +37,7 @@ export class WallRegistry {
       this.clear(venue);
       return;
     }
-    const size = SIZES[this.coin], floor = MIN_USD[this.coin];
+    const size = wallSize(this.coin), floor = minimum(this.coin);
     const buckets = new Map<string, { usd: number; bin: number; side: BookSide }>();
     for (const side of ['bid', 'ask'] as const) {
       const levels = book.levels(side);
@@ -97,12 +98,12 @@ export class WallRegistry {
   }
 
   walls(): Wall[] {
-    return [...this.tracked.values()].filter(wall => !wall.resolved && wall.usd >= MIN_USD[this.coin]);
+    return [...this.tracked.values()].filter(wall => !wall.resolved && wall.usd >= minimum(this.coin));
   }
 
   onTrade(t: Trade) {
     if (t.coin !== this.coin) return;
-    const id = this.key(t.venue, t.side === 'sell' ? 'bid' : 'ask', Math.floor(t.px / SIZES[this.coin]));
+    const id = this.key(t.venue, t.side === 'sell' ? 'bid' : 'ask', Math.floor(t.px / wallSize(this.coin)));
     const w = this.tracked.get(id);
     if (w && t.t >= w.peakAt) w.traded += t.usd;
   }

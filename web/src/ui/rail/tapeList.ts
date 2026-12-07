@@ -97,7 +97,7 @@ export class TapeList {
   private labelChips() {
     const coin = this.store.get().coin;
     this.chips.all.textContent = 'All';
-    if (this.mode === 'trades') this.chips.size.textContent = `${fmtUsd(CHIP_USD[coin])}+`;
+    if (this.mode === 'trades') this.chips.size.textContent = `${fmtUsd(CHIP_USD(coin))}+`;
     else this.chips.sweeps.textContent = 'Sweeps';
     for (const f of this.filters()) this.chips[f].setAttribute('aria-pressed', String(f === this.filter));
   }
@@ -116,7 +116,7 @@ export class TapeList {
       const notes = this.filter === 'sweeps' ? tapeNotes.filter(n => n.kind === 'sweep') : tapeNotes;
       return [...notes].sort((a, b) => b.t - a.t).slice(0, TAPE_ROWS);
     }
-    const floor = CHIP_USD[coin];
+    const floor = CHIP_USD(coin);
     const prints = this.filter === 'all' ? tapePrints : tapePrints.filter(p => p.usd >= floor);
     return [...prints].sort((a, b) => b.t - a.t).slice(0, TAPE_ROWS);
   }
@@ -163,7 +163,7 @@ export class TapeList {
 
   private fillPrint(row: HTMLElement, p: TapePrint) {
     const coin = this.store.get().coin;
-    row.className = `trow ${p.side}${p.usd >= BIG_USD[coin] ? ' big' : ''}`;
+    row.className = `trow ${p.side}${p.usd >= BIG_USD(coin) ? ' big' : ''}`;
     const alpha = Math.min(0.42, Math.max(0.06, 0.08 + 0.2 * Math.log10(p.usd / 25_000)));
     row.style.setProperty('--a', alpha.toFixed(3));
     const cells: [string, string][] = [['tm num', istClock(p.t)], ['vn', shortVenue(p.venue)],
