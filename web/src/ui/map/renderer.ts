@@ -579,8 +579,11 @@ export class MapRenderer {
       if (t.t < t0 || t.t > t1) continue;
       const x = this.xOf(t.t), y = this.yOf(t.px);
       if (y < -20 || y > p.h + 20) continue;
-      g.globalAlpha = 0.75; g.strokeStyle = t.side === 'buy' ? PALETTE.buy : PALETTE.sell;
-      g.beginPath(); g.arc(x, y, Math.min(12, 2 + Math.sqrt(t.usd) / 320), 0, Math.PI * 2); g.stroke();
+      const r = Math.min(12, 2 + Math.sqrt(t.usd) / 320);
+      g.globalAlpha = 1; g.fillStyle = PALETTE.ink;
+      g.beginPath(); g.arc(x, y, r + 1.5, 0, Math.PI * 2); g.fill();
+      g.globalAlpha = 0.9; g.fillStyle = t.side === 'buy' ? PALETTE.buy : PALETTE.sell;
+      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
     }
     g.globalAlpha = 1;
     const liqs = this.layers.liquidations ? this.liqs : [];

@@ -15,12 +15,12 @@ describe('heatColor', () => {
   it('is ink #0A0B0D at lo, then walks the bid ramp stops', () => {
     expect(heatColor(1e4, 1e4, 1e7, 'bid')).toEqual([0x0a, 0x0b, 0x0d, 255]);
     const at = (t: number) => heatColor(1e4 * (1e3 ** t), 1e4, 1e7, 'bid');
-    expect(at(0.25)).toEqual([0x07, 0x26, 0x1a, 255]);
-    expect(at(0.55)).toEqual([0x0b, 0x5e, 0x3b, 255]);
-    expect(at(0.82)).toEqual([0x1f, 0xcb, 0x7a, 255]);
+    expect(at(0.45)).toEqual([0x07, 0x26, 0x1a, 255]);
+    expect(at(0.75)).toEqual([0x0b, 0x5e, 0x3b, 255]);
+    expect(at(0.93)).toEqual([0x1f, 0xcb, 0x7a, 255]);
   });
   it('bids are green-dominant and asks red-dominant at high intensity', () => {
-    const at = 1e4 * (1e3 ** 0.82);
+    const at = 1e4 * (1e3 ** 0.93);
     const [br, bg, bb] = heatColor(at, 1e4, 1e7, 'bid');
     const [ar, ag, ab] = heatColor(at, 1e4, 1e7, 'ask');
     expect(bg).toBeGreaterThan(br);

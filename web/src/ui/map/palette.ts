@@ -21,7 +21,7 @@ export const PALETTE = {
   /** Resting asks: ink, deep red, red, bright red, near white. */
   askRamp: ['#0A0B0D', '#2B0B11', '#7A1626', '#F2475B', '#FFE3E7'],
   /** Where each ramp colour sits on the 0..1 log scale of resting size. */
-  rampStops: [0, 0.25, 0.55, 0.82, 1],
+  rampStops: [0, 0.45, 0.75, 0.93, 1],
 } as const;
 export const FONT_NUM = "'JetBrains Mono', ui-monospace, monospace";
 export const FONT_UI = "'Space Grotesk', system-ui, sans-serif";
