@@ -43,6 +43,9 @@ const priceStep = (range: number, rows: number) => {
  * Canvas 2D liquidity map. Columns are painted once into an offscreen strip (one pixel per column, one per
  * price bin) and blitted each frame; the main canvas only redraws when something changed.
  */
+/** Longest run of skipped columns treated as a late tick (matches ColumnScheduler's 5 s gap); longer is a real gap. */
+const MAX_FILL_HOLE = 5;
+
 export class MapRenderer {
   private ctx: CanvasRenderingContext2D;
   private dpr = 1;
@@ -173,12 +176,19 @@ export class MapRenderer {
       this.trim(drop);
       idx = Math.round((c.t - this.colT0) / this.colMs);
     }
-    this.cols[idx] = c;
+    // A late tick leaves skipped seconds with no column (books kept running; only sampling was late).
+    // Fill a short hole (<= MAX_FILL_HOLE columns) with this column so the map shows no stripe.
+    // Only when idx is past the newest index: out-of-order / duplicate columns never fill.
+    const newest = this.cols.length - 1;
+    const fillFrom = newest >= 0 && idx > newest + 1 && idx - newest - 1 <= MAX_FILL_HOLE ? newest + 1 : idx;
+    // The fills hold a reference to the same column object: columns are immutable once pushed
+    // (nothing mutates bids/asks/t), so sharing is safe and costs no memory. isFill() tells them apart.
+    for (let i = fillFrom; i <= idx; i++) this.cols[i] = c;
     const top = c.p0 + c.bids.length * c.bin;
     if (c.p0 < this.stripTop - this.stripRows * this.bin || top > this.stripTop) {
       this.rebuildStrip(c); // price walked off the strip: recentre it
     } else {
-      this.paintColumn(idx, c);
+      for (let i = fillFrom; i <= idx; i++) this.paintColumn(i, c);
     }
     if (idx - this.winAt >= 60 && this.refreshWindow()) this.rebuildStrip();
     if (!this.viewSet) this.initView(c);
@@ -288,7 +298,7 @@ export class MapRenderer {
     const stride = Math.max(1, Math.floor(this.cols.length / 120));
     for (let i = 0; i < this.cols.length; i += stride) {
       const c = this.cols[i];
-      if (c) arrs.push(c.bids, c.asks);
+      if (c && !this.isFill(i)) arrs.push(c.bids, c.asks);
     }
     const w = autoWindow(arrs);
     const moved = Math.abs(Math.log(w.hi / this.win.hi)) > 0.15 || Math.abs(Math.log(w.lo / this.win.lo)) > 0.15;
@@ -316,8 +326,15 @@ export class MapRenderer {
     this.rebuildStrip();
   }
 
+  /** True when slot i holds a column cut for a different slot (a hole fill), not a real sample. Derived from
+   *  the column's own time, so it stays right after trim() re-bases colT0. */
+  private isFill(i: number): boolean {
+    const c = this.cols[i];
+    return !!c && Math.round((c.t - this.colT0) / this.colMs) !== i;
+  }
+
   private lastColumn(): GridColumn | undefined {
-    for (let i = this.cols.length - 1; i >= 0; i--) if (this.cols[i]) return this.cols[i];
+    for (let i = this.cols.length - 1; i >= 0; i--) if (this.cols[i] && !this.isFill(i)) return this.cols[i];
     return undefined;
   }
 
@@ -714,7 +731,7 @@ export class MapRenderer {
 
     // tooltip: price, resting USD at the cell, nearest level
     const ci = Math.round((t - this.colT0) / this.colMs);
-    const col = this.cols[ci];
+    const col = this.isFill(ci) ? undefined : this.cols[ci];
     let heat = '—';
     if (col) {
       const bi = Math.floor((price - col.p0) / col.bin);
