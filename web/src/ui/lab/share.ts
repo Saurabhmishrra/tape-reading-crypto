@@ -40,7 +40,7 @@ async function exportCard(rows: ForestRow[], meta: CardMeta, source: ForestRow['
   const g = cv.getContext('2d')!;
   g.fillStyle = PALETTE.ink; g.fillRect(0, 0, CARD_W, CARD_H);
   const ramp = g.createLinearGradient(0, 0, CARD_W, 0);
-  PALETTE.bidRamp.forEach((c, i) => ramp.addColorStop(i / 4, c));
+  ramp.addColorStop(0, PALETTE.rule2); ramp.addColorStop(1, PALETTE.text);
   g.fillStyle = ramp; g.fillRect(0, 0, CARD_W, 6);
   g.textBaseline = 'alphabetic';
   g.fillStyle = PALETTE.text; g.font = `700 34px ${FONT_UI}`; g.fillText('Tape reading-Crypto', 48, 72);

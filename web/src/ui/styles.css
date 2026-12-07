@@ -35,7 +35,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .pace .lbl { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .pace-val { font-size: 15px; font-weight: 500; min-width: 44px; }
 .meter { position: relative; width: 118px; height: 6px; background: var(--rule); border-radius: 3px; flex: none; }
-.meter b { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: linear-gradient(90deg, #0B5E3B, #1FCB7A); }
+.meter b { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: linear-gradient(90deg, var(--rule-2), var(--muted)); }
 .meter s { position: absolute; left: 50%; top: -4px; width: 1px; height: 14px; background: var(--muted); }
 .pace-cap { color: var(--faint); font-size: 12px; white-space: nowrap; }
 .clock { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; white-space: nowrap; }
@@ -47,7 +47,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .grader[data-state='stale'] i { background: var(--breaks); }
 
 .sound { display: flex; align-items: center; gap: 10px; flex: none; }
-.sound-btn { display: flex; align-items: center; justify-content: center; width: 30px; height: 28px; border: 1px solid var(--rule-2); border-radius: 3px; color: var(--muted); }
+.sound-btn { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 9px; height: 28px; font-size: 12px; white-space: nowrap; border: 1px solid var(--rule-2); border-radius: 3px; color: var(--muted); }
 .sound-btn:hover { color: var(--text); border-color: var(--muted); }
 .sound-btn[aria-pressed='true'] { color: var(--text); background: var(--deck-2); border-color: var(--muted); }
 .sound-btn[aria-pressed='false'] .waves { display: none; }

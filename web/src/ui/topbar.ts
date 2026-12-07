@@ -7,7 +7,7 @@ import { THRESHOLDS, loadPrefs, savePrefs } from '../sound/fills';
 import { fmtUsd } from '../util/format';
 
 /** What the top bar needs from the fill sound player. */
-export interface SoundControl { setEnabled(on: boolean): void; setThreshold(usd: number): void; setVolume(v: number): void }
+export interface SoundControl { setEnabled(on: boolean): boolean | void; setThreshold(usd: number): void; setVolume(v: number): void }
 
 export interface TopbarHandle {
   el: HTMLElement;
@@ -58,7 +58,7 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
     const box = document.createElement('div');
     box.className = 'sound';
     box.innerHTML = `
-      <button type="button" class="sound-btn" aria-pressed="false" aria-label="Sound off" title="Sound off"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h3l4-3v10l-4-3H2z" fill="currentColor"/><path class="waves" d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
+      <button type="button" class="sound-btn" aria-pressed="false" aria-label="Sound" title="Sound off"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h3l4-3v10l-4-3H2z" fill="currentColor"/><path class="waves" d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg><span class="sound-txt">Sound off</span></button>
       <label class="sound-thr"><span>Fills over</span><select aria-label="Fills over"></select></label>
       <input class="sound-vol" type="range" min="0" max="1" step="0.05" aria-label="Volume">`;
     const btn = box.querySelector<HTMLButtonElement>('.sound-btn')!;
@@ -75,11 +75,12 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
     sound.setVolume(prefs.vol);
     let on = false;
     btn.addEventListener('click', () => {
-      on = !on;
+      const result = sound.setEnabled(!on);
+      on = result === undefined ? !on : result;
       btn.setAttribute('aria-pressed', String(on));
       const text = on ? 'Sound on' : 'Sound off';
-      btn.setAttribute('aria-label', text); btn.title = text;
-      sound.setEnabled(on);
+      btn.title = text;
+      btn.querySelector('.sound-txt')!.textContent = text;
     });
     sel.addEventListener('change', () => {
       sound.setThreshold(Number(sel.value));

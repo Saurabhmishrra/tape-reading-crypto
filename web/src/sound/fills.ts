@@ -73,19 +73,21 @@ export class FillSound {
   constructor(private readonly factory: AudioFactory = defaultFactory, private readonly now: () => number = Date.now) {}
 
   /** Call only from a click: it is the one place an AudioContext is created or resumed. */
-  setEnabled(on: boolean): void {
+  setEnabled(on: boolean): boolean {
     this.on = on;
-    if (!on) return;
+    if (!on) return false;
     try {
+      if (this.ac && this.ac.state === 'closed') { this.ac = null; this.master = null; }
       if (!this.ac) {
         this.ac = this.factory();
-        if (!this.ac) { this.on = false; return; }
+        if (!this.ac) { this.on = false; return false; }
         this.master = this.ac.createGain();
         this.master.gain.value = this.vol;
         this.master.connect(this.ac.destination);
       }
-      if (this.ac.state === 'suspended') void this.ac.resume();
-    } catch { this.on = false; }
+      if (this.ac.state !== 'running') void this.ac.resume();
+    } catch { this.on = false; this.ac = null; this.master = null; }
+    return this.on;
   }
   setThreshold(usd: number): void { this.thr = usd; }
   setVolume(v: number): void {
@@ -106,6 +108,7 @@ export class FillSound {
     g.gain.exponentialRampToValueAtTime(gain, t + 0.004);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(g); g.connect(this.master);
+    o.onended = () => g.disconnect();
     o.start(t); o.stop(t + dur + 0.03);
   }
 
@@ -127,7 +130,7 @@ export class FillSound {
     if (!this.ready()) return;
     const now = this.now();
     for (const s of items) {
-      if (now - s.t > STALE_MS) continue;
+      if (now - s.t > STALE_MS || !this.gate.allow(s.usd, this.thr, now)) continue;
       try {
         SWEEP_NOTES[s.side].forEach((f, i) => this.blip(f, SWEEP_NOTE_DUR, SWEEP_GAIN, 'triangle', i * SWEEP_STEP, 0.98));
       } catch { /* ignore */ }
