@@ -28,11 +28,11 @@ const MID = 45_003; // bin index 40 (price 45,000); the 23 rows are 44,890 to 45
 const ROWS = 23; // geometry tests use a fixed 23-row window; the app default is LADDER_ROWS
 
 describe('ladderView', () => {
-  it('defaults to LADDER_ROWS (19) rows with the mid bin in the middle', () => {
-    expect(LADDER_ROWS).toBe(19);
+  it('defaults to LADDER_ROWS (15) rows with the mid bin in the middle', () => {
+    expect(LADDER_ROWS).toBe(15);
     const rows = ladderView(snap(), [], MID, new Map());
-    expect(rows).toHaveLength(19);
-    expect(rows.findIndex(r => r.kind === 'row' && r.mid)).toBe(9);
+    expect(rows).toHaveLength(15);
+    expect(rows.findIndex(r => r.kind === 'row' && r.mid)).toBe(7);
   });
   it('draws 23 rows centred on the mid bin, highest price first', () => {
     const rows = ladderView(snap(), [], MID, new Map(), ROWS);

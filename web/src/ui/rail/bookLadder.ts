@@ -42,7 +42,7 @@ export function tradedMap(s: LadderSnapshot): Map<number, [number, number]> {
  * inline by the levels that fall inside it. The nearest level above and below the window are pinned at the ends.
  */
 /** Price rows in the book ladder (odd, so the mid bin sits in the middle). */
-export const LADDER_ROWS = 19;
+export const LADDER_ROWS = 15;
 
 export function ladderView(s: LadderSnapshot | null, levels: readonly GradedLevel[], mid: number,
   traded: Map<number, [number, number]>, rows = LADDER_ROWS): LadderRow[] {

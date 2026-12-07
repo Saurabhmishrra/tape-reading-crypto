@@ -146,7 +146,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .graveyard li .num { color: var(--random); white-space: nowrap; }
 
 /* Rail: book and levels, the tape (mockup .rail) */
-.rail { grid-column: 2; grid-row: 2 / 4; display: grid; grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); background: var(--deck); min-height: 0; min-width: 0; border-left: 1px solid var(--rule); }
+.rail { grid-column: 2; grid-row: 2 / 4; display: grid; grid-template-rows: auto minmax(0, 2fr) minmax(96px, 1fr); background: var(--deck); min-height: 0; min-width: 0; border-left: 1px solid var(--rule); }
 .panel-h { display: flex; align-items: center; gap: 10px; padding: 10px 14px 8px; }
 .panel-h h2 { font-size: 13px; font-weight: 500; }
 .panel-h .sub { color: var(--faint); font-size: 11px; margin-left: auto; }
