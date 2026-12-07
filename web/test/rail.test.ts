@@ -164,28 +164,37 @@ describe('estimated orders in the bars', () => {
     const cell = cellAt(draw(withOrders({ 39: bo([], 80_000) }, {})), 44_990, 'bid');
     expect(cell.querySelectorAll('.bar i')).toHaveLength(1);
     expect(cell.querySelector('.bar i.rest')).not.toBeNull();
-    expect(cell.title).toBe('');
+    expect(cell.dataset.tip).toBeUndefined();
   });
-  it('titles a bar cell with its biggest order and venue', () => {
+  it('tags a bar cell with its biggest order and venue', () => {
     const bi = VENUES.findIndex(v => v.id === 'binance_perp');
     const s = withOrders({ 39: bo([[2_100_000, bi]]) }, { 41: bo([[900_000, -1]]) });
     const body = draw(s);
-    expect(cellAt(body, 44_990, 'bid').title).toBe('Biggest order $2.1M on Binance perp');
-    expect(cellAt(body, 45_010, 'ask').title).toBe('Biggest order $900K');
+    expect(cellAt(body, 44_990, 'bid').dataset.tip).toBe('Biggest order $2.1M on Binance perp');
+    expect(cellAt(body, 45_010, 'ask').dataset.tip).toBe('Biggest order $900K');
+    expect(body.querySelector('.cell[title]')).toBeNull();
   });
   it('draws one plain sliver and no title without orders', () => {
     const body = draw(snap());
     const cell = cellAt(body, 44_990, 'bid');
     expect(cell.querySelectorAll('.bar i')).toHaveLength(1);
-    expect(cell.title).toBe('');
+    expect(cell.dataset.tip).toBeUndefined();
     expect(body.querySelector('.bar i.top')).toBeNull();
   });
-  it('draws a plain sliver for a bin outside the orders window or with a null entry', () => {
+  it('draws a plain sliver for a null entry inside the orders window', () => {
     const s = withOrders({ 39: bo([[2_100_000, 0]]) }, {});
     const body = draw(s);
     expect(cellAt(body, 44_980, 'bid').querySelectorAll('.bar i')).toHaveLength(1);
-    expect(cellAt(body, 44_980, 'bid').title).toBe('');
-    expect(cellAt(body, 44_900, 'bid').querySelectorAll('.bar i')).toHaveLength(1);
+    expect(cellAt(body, 44_980, 'bid').dataset.tip).toBeUndefined();
+  });
+  it('draws a plain sliver for a drawn bin below the orders window', () => {
+    // The window starts at bin 30 (44,900); the 23-row view reaches bin 29 (44,890), which has bars but no detail.
+    const body = draw(withOrders({ 30: bo([[2_100_000, 0]]) }, {}));
+    expect(cellAt(body, 44_900, 'bid').dataset.tip).toBe('Biggest order $2.1M on Binance perp'); // venue index 0
+    const below = cellAt(body, 44_890, 'bid');
+    expect(below.querySelector('em')).not.toBeNull();
+    expect(below.querySelectorAll('.bar i')).toHaveLength(1);
+    expect(below.dataset.tip).toBeUndefined();
   });
 });
 
@@ -203,6 +212,54 @@ describe('book and levels panel', () => {
     sel.value = 'okx_perp';
     sel.dispatchEvent(new Event('change'));
     expect(store.get().ladderVenue).toBe('okx_perp');
+  });
+});
+
+describe('ladder tooltip', () => {
+  const bo = (top: [number, number][], rest = 0): BinOrders => ({ top, rest });
+  const withBig = (usd: number): LadderSnapshot => {
+    const lo = 30, n = 21;
+    const bids = Array.from({ length: n }, (_, i) => (lo + i === 39 ? bo([[usd, 0]]) : null));
+    return snap({ orders: { lo, bids, asks: Array.from({ length: n }, () => null) } });
+  };
+  const setup = () => {
+    const store = createStore('BTC');
+    const root = document.createElement('section');
+    document.body.append(root);
+    store.set({ lastPx: MID, ladder: withBig(2_100_000) });
+    const view = mountBookLadder(root, store);
+    const cell = () => root.querySelector<HTMLElement>('.lrow[data-px="44990"] .cell.bid')!;
+    const tip = root.querySelector<HTMLElement>('.ltip')!;
+    return { store, root, view, cell, tip };
+  };
+  it('shows on hover with the biggest order, follows a re-render, and hides on leave', () => {
+    const { store, root, view, cell, tip } = setup();
+    expect(tip.hidden).toBe(true);
+    expect(root.querySelector('.cell[title]')).toBeNull();
+    cell().dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(tip.hidden).toBe(false);
+    expect(tip.textContent).toMatch(/^Biggest order \$2\.1M/);
+    store.set({ ladder: withBig(3_400_000) });
+    view.render();
+    expect(tip.hidden).toBe(false);
+    expect(tip.textContent).toMatch(/^Biggest order \$3\.4M/);
+    store.set({ ladder: snap() });
+    view.render();
+    expect(tip.hidden).toBe(true);
+    store.set({ ladder: withBig(3_400_000) });
+    view.render();
+    expect(tip.hidden).toBe(false); // the pointer is still there, so detail coming back shows it again
+    view.destroy();
+  });
+  it('hides and forgets on mouseleave', () => {
+    const { store, root, view, cell, tip } = setup();
+    cell().dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    root.querySelector('.lbody')!.dispatchEvent(new MouseEvent('mouseleave'));
+    expect(tip.hidden).toBe(true);
+    store.set({ ladder: withBig(3_400_000) });
+    view.render();
+    expect(tip.hidden).toBe(true);
+    view.destroy();
   });
 });
 

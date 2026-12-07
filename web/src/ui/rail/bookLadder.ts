@@ -150,6 +150,7 @@ export function drawLadder(body: HTMLElement, rows: LadderRow[], o: LadderOpts):
       continue;
     }
     const row = el('div', `lrow${r.mid ? ' mid' : ''}`);
+    row.dataset.px = String(r.price);
     for (const side of ['bid', 'ask'] as const) {
       const cell = el('div', `cell ${side}`);
       const usd = side === 'bid' ? r.bid : r.ask;
@@ -163,7 +164,7 @@ export function drawLadder(body: HTMLElement, rows: LadderRow[], o: LadderOpts):
         const big = orders?.top[0];
         if (big) {
           const venue = VENUES[big[1]]?.label;
-          cell.title = `Biggest order ${fmtUsd(big[0])}${venue ? ` on ${venue}` : ''}`;
+          cell.dataset.tip = `Biggest order ${fmtUsd(big[0])}${venue ? ` on ${venue}` : ''}`;
         }
       }
       if (side === 'bid') row.append(cell, el('div', 'p num', fmtPx(o.coin, r.price)));
@@ -189,17 +190,40 @@ export function mountBookLadder(root: HTMLElement, store: Store) {
   root.innerHTML = `<div class="panel-h"><h2>Book and levels</h2><span class="est">Orders estimated</span><span class="sub"></span>
     <select aria-label="Order book venue"></select></div>
     <div class="lhead"><span>Bids</span><span>Price</span><span>Asks</span><span>Traded</span></div>
-    <div class="lbody"></div>`;
+    <div class="lbody"></div><div class="ltip" hidden></div>`;
   const sub = root.querySelector<HTMLElement>('.sub')!;
   root.querySelector<HTMLElement>('.est')!.title = ORDERS_NOTE;
   const select = root.querySelector('select')!;
   const body = root.querySelector<HTMLElement>('.lbody')!;
+  const tip = root.querySelector<HTMLElement>('.ltip')!;
   for (const [value, label] of [['all', 'All venues'], ...VENUES.map(v => [v.id, v.label])] as [string, string][]) {
     const o = document.createElement('option');
     o.value = value; o.textContent = label;
     select.append(o);
   }
   select.addEventListener('change', () => store.set({ ladderVenue: select.value as VenueId | 'all' }));
+
+  // Each redraw replaces every cell, so a native title could be torn down before it shows: one tooltip, kept by
+  // (row price, side) and re-pointed at the new cell after every render.
+  let hover: { px: string; side: 'bid' | 'ask' } | null = null;
+  const hideTip = () => { hover = null; tip.hidden = true; };
+  function showTip() {
+    const cell = hover && body.querySelector<HTMLElement>(`.lrow[data-px="${hover.px}"] .cell.${hover.side}[data-tip]`);
+    if (!cell) { tip.hidden = true; return; }
+    tip.textContent = cell.dataset.tip ?? '';
+    const r = cell.getBoundingClientRect();
+    tip.style.left = `${Math.round(r.left)}px`;
+    tip.style.top = `${Math.round(r.bottom + 2)}px`;
+    tip.hidden = false;
+  }
+  body.addEventListener('mouseover', (e) => {
+    const cell = (e.target as Element | null)?.closest?.<HTMLElement>('.cell[data-tip]');
+    const row = cell?.closest<HTMLElement>('.lrow');
+    if (!cell || !row) { hideTip(); return; }
+    hover = { px: row.dataset.px ?? '', side: cell.classList.contains('ask') ? 'ask' : 'bid' };
+    showTip();
+  });
+  body.addEventListener('mouseleave', hideTip);
 
   let last = 0, timer: ReturnType<typeof setTimeout> | undefined, dirty = false;
   let staleTimer: ReturnType<typeof setTimeout> | undefined, timedOut = false;
@@ -219,7 +243,7 @@ export function mountBookLadder(root: HTMLElement, store: Store) {
     // A snapshot of another venue or coin (in flight during a switch) is not drawn.
     if (ladder && ladder.coin === coin && ladder.venue !== ladderVenue) {
       // Keep the last rows while the new venue's first snapshot is in flight; after STALE_MS say it is missing.
-      if (timedOut) body.replaceChildren(el('p', 'rail-wait', `Waiting for ${who}'s book`));
+      if (timedOut) { body.replaceChildren(el('p', 'rail-wait', `Waiting for ${who}'s book`)); showTip(); }
       return;
     }
     // A ladder the worker stopped refreshing (its venue went down) is as good as none.
@@ -227,12 +251,14 @@ export function mountBookLadder(root: HTMLElement, store: Store) {
     const rows = ladderView(snap, gradedLevels, lastPx, snap ? tradedMap(snap) : new Map());
     if (!rows.length) {
       body.replaceChildren(el('p', 'rail-wait', ladderVenue === 'all' ? 'Waiting for the book' : `Waiting for ${who}'s book`));
+      showTip();
       return;
     }
     const w = reference?.window;
     const refTitle = w ? `Graded on the reference sample, ${fmtDay(w.from_ms)} to ${fmtDay(w.to_ms)}`
       : 'Graded on the reference sample';
     drawLadder(body, rows, { coin, refTitle });
+    showTip();
   }
   function schedule() {
     dirty = true;

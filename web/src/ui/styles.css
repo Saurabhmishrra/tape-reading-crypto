@@ -192,6 +192,8 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .chips button { font-size: 11px; padding: 2px 8px; border: 1px solid var(--rule-2); border-radius: 10px; color: var(--muted); }
 .chips button[aria-pressed='true'] { color: var(--text); border-color: var(--muted); }
 .ladder { border-bottom: 1px solid var(--rule-2); max-height: 62vh; overflow-y: auto; scrollbar-width: thin; }
+.ltip { position: fixed; z-index: 5; background: #1B1F25; border: 1px solid var(--rule-2); border-radius: 3px; padding: 5px 8px; font-size: 11px; color: var(--text); white-space: nowrap; box-shadow: 0 4px 14px rgb(0 0 0 / .45); pointer-events: none; }
+.ltip[hidden] { display: none; }
 .rail-wait { padding: 8px 14px; color: var(--muted); font-size: 12px; }
 .lhead, .lrow { display: grid; grid-template-columns: 1fr 74px 1fr 58px; align-items: center; column-gap: 6px; padding: 0 14px; }
 .lhead { font-size: 11px; color: var(--faint); padding-bottom: 4px; }
