@@ -5,6 +5,8 @@ import { noteFor } from './notes';
 
 export type TapeMode = 'trades' | 'events';
 export type TapeFilter = 'all' | 'size' | 'sweeps';
+const ICON_EXPAND = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6V2h4M12 8v4H8M2 2l4 4M12 12L8 8"/></svg>';
+const ICON_COLLAPSE = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v4H2M8 12V8h4M6 6L2 2M8 8l4 4"/></svg>';
 const EMPTY_EVENTS = 'Sweeps, level hits and refills show here.';
 export const TAPE_ROWS = 120;
 const REFRESH_MS = 200;
@@ -31,6 +33,9 @@ export class TapeList {
   private readonly onVis = () => { if (!this.hidden() && this.dirty) this.flush(); };
 
   private readonly empty: HTMLElement;
+  private expandBtn: HTMLButtonElement | undefined;
+  private expanded = false;
+  private readonly onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') this.setExpanded(false); };
 
   constructor(root: HTMLElement, private readonly store: Store, private readonly mode: TapeMode = 'trades') {
     this.filter = this.defaultFilter();
@@ -50,10 +55,38 @@ export class TapeList {
       group.append(b);
       this.chips[f] = b;
     }
+    if (mode === 'trades') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tape-expand';
+      btn.addEventListener('click', () => this.setExpanded(!this.expanded));
+      root.querySelector('.panel-h')!.append(btn);
+      this.expandBtn = btn;
+      this.drawExpand();
+    }
     this.labelChips();
     this.offs.push(this.store.on('tapePrints', () => this.schedule()), this.store.on('tapeNotes', () => this.schedule()),
       this.store.on('coin', () => { this.filter = this.defaultFilter(); this.labelChips(); this.flush(); }));
     document.addEventListener('visibilitychange', this.onVis);
+  }
+
+  private drawExpand() {
+    const btn = this.expandBtn!;
+    const label = this.expanded ? 'Show book and events' : 'Expand the tape';
+    btn.setAttribute('aria-pressed', String(this.expanded));
+    btn.setAttribute('aria-label', label);
+    btn.title = label;
+    btn.innerHTML = this.expanded ? ICON_COLLAPSE : ICON_EXPAND;
+  }
+
+  /** Lets the tape fill the whole rail (the book and events hide), or brings the normal rail back. */
+  setExpanded(on: boolean) {
+    if (!this.expandBtn || on === this.expanded) return;
+    this.expanded = on;
+    this.expandBtn.closest('.rail')?.classList.toggle('tape-max', on);
+    this.drawExpand();
+    if (on) document.addEventListener('keydown', this.onKey);
+    else document.removeEventListener('keydown', this.onKey);
   }
 
   private filters(): TapeFilter[] { return this.mode === 'trades' ? ['all', 'size'] : ['all', 'sweeps']; }
@@ -154,6 +187,7 @@ export class TapeList {
   destroy() {
     for (const o of this.offs) o();
     document.removeEventListener('visibilitychange', this.onVis);
+    document.removeEventListener('keydown', this.onKey);
     clearTimeout(this.timer);
   }
 }

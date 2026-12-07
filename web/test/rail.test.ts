@@ -167,6 +167,52 @@ const mount = (coin: 'BTC' | 'ETH' = 'BTC', mode: 'trades' | 'events' = 'trades'
 };
 const sweepNote = (t: number) => ({ t, side: 'sell' as const, usd: 2e6, venues: ['binance_perp' as const, 'okx_perp' as const], pxFrom: 1, pxTo: 0, prints: 4 });
 
+describe('tape expand button', () => {
+  const mountInRail = () => {
+    const m = mount();
+    const rail = document.createElement('aside');
+    rail.className = 'rail';
+    rail.append(m.root);
+    const btn = () => m.root.querySelector<HTMLButtonElement>('.tape-expand')!;
+    return { ...m, rail, btn };
+  };
+  const esc = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  it('trades mode has the button, collapsed by default; events mode has none', () => {
+    const { btn } = mountInRail();
+    expect(btn().getAttribute('aria-pressed')).toBe('false');
+    expect(btn().getAttribute('aria-label')).toBe('Expand the tape');
+    expect(btn().title).toBe('Expand the tape');
+    expect(mount('BTC', 'events').root.querySelector('.tape-expand')).toBeNull();
+  });
+  it('toggles tape-max on the rail and the labels', () => {
+    const { rail, btn } = mountInRail();
+    btn().click();
+    expect(rail.classList.contains('tape-max')).toBe(true);
+    expect(btn().getAttribute('aria-pressed')).toBe('true');
+    expect(btn().getAttribute('aria-label')).toBe('Show book and events');
+    btn().click();
+    expect(rail.classList.contains('tape-max')).toBe(false);
+    expect(btn().getAttribute('aria-pressed')).toBe('false');
+    expect(btn().getAttribute('aria-label')).toBe('Expand the tape');
+  });
+  it('Escape collapses while expanded and does nothing while collapsed', () => {
+    const { rail, btn } = mountInRail();
+    expect(() => esc()).not.toThrow();
+    expect(rail.classList.contains('tape-max')).toBe(false);
+    btn().click();
+    esc();
+    expect(rail.classList.contains('tape-max')).toBe(false);
+    expect(btn().getAttribute('aria-pressed')).toBe('false');
+  });
+  it('a coin switch keeps the expanded state', () => {
+    const { store, rail, btn } = mountInRail();
+    btn().click();
+    store.setCoin('ETH');
+    expect(rail.classList.contains('tape-max')).toBe(true);
+    expect(btn().getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
 describe('TapeList', () => {
   it('renders a print that arrived with the feed kind as a four-cell print row, without throwing', () => {
     const { store, list, rows } = mount();

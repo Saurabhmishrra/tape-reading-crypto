@@ -185,6 +185,11 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .band.pinned { background: none; opacity: .85; }
 .ref { font-size: 10px; color: var(--muted); border: 1px solid var(--rule-2); border-radius: 2px; padding: 0 4px; margin-left: 6px; }
 
+.tape-expand { display: flex; align-items: center; justify-content: center; width: 24px; height: 22px; border: 1px solid var(--rule-2); border-radius: 3px; color: var(--muted); flex: none; }
+.tape-expand:hover { color: var(--text); border-color: var(--muted); }
+.tape-expand[aria-pressed='true'] { color: var(--text); background: var(--deck-2); border-color: var(--muted); }
+.rail.tape-max { grid-template-rows: minmax(0, 1fr); }
+.rail.tape-max .ladder, .rail.tape-max .events { display: none; }
 .tape { display: flex; flex-direction: column; min-height: 0; }
 .events { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--rule-2); }
 .tempty { padding: 8px 14px; color: var(--faint); font-size: 12px; }
@@ -333,6 +338,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   .strip-title { right: 14px; }
   .rail { display: block; border-left: 0; border-top: 1px solid var(--rule); }
   .ladder { display: none; }
+  .tape-expand { display: none; }
   .tape { height: 300px; }
   .events { height: 260px; }
   .phone-panels { display: block; background: var(--deck-2); border-top: 1px solid var(--rule-2); }
