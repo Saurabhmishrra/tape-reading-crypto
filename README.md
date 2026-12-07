@@ -4,7 +4,7 @@ A BTC/ETH liquidity map that checks whether its plotted levels hold more or less
 
 ## What the page shows
 
-One screen, layout A. A top bar shows the coin switch, how many of the 12 venues are live, the pace of the tape against the usual rate for this hour, the IST clock and how old the grader files are. The map is a live liquidity heatmap with candles, large trades, liquidations and the graded levels drawn as lines. Under it, a tape strip shows prints on the same clock, either by venue or perp against spot. The right rail holds a book ladder with the levels placed in it, and the annotated tape. A drawer at the bottom opens the Lab, Flow, Study, Replay, Venues and Notes panels. Under 900 px wide the page becomes one column: the Lab summary and the nearest levels first, then the map, a two-lane strip, the tape, and a Panels menu in place of the drawer.
+One screen, layout A. A top bar shows the coin switch, how many of the 12 venues are live, the pace of the tape against the usual rate for this hour, the IST clock and how old the grader files are. The map is a live liquidity heatmap with candles, large trades, liquidations and the graded levels drawn as lines. Under it, a tape strip shows prints on the same clock, either by venue or perp against spot. The right rail holds a book ladder with the levels placed in it, and the annotated tape. A drawer at the bottom opens the Lab, Flow, Study, Replay, Venues and Notes panels. Under 900 px wide the page becomes one column: the map, a two-lane strip, the tape, and a Panels menu in place of the drawer.
 
 ## The 12 venues
 

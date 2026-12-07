@@ -88,12 +88,9 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .drawer-tabs { display: flex; gap: 4px; }
 .drawer .tab { padding: 10px 10px 9px; color: var(--muted); font-size: 13px; border-bottom: 2px solid transparent; }
 .drawer .tab[aria-selected='true'] { color: var(--text); border-color: var(--text); }
-.drawer-summary { margin-left: auto; color: var(--muted); font-size: 12px; padding-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.drawer-summary b { color: var(--text); font-weight: 500; }
-.drawer-toggle, .drawer-open { font-size: 12px; border: 1px solid var(--rule-2); border-radius: 3px; padding: 4px 10px; white-space: nowrap; flex: none; }
-.drawer-toggle:hover, .drawer-open:hover { color: var(--text); border-color: var(--muted); }
-.drawer-open { color: var(--text); border-color: var(--rule-2); }
-.drawer-open[hidden] { display: none; }
+.drawer-toggle { margin-left: auto; font-size: 12px; border: 1px solid var(--rule-2); border-radius: 3px; padding: 4px 10px; white-space: nowrap; flex: none; }
+.drawer-toggle:hover { color: var(--text); border-color: var(--muted); }
+.drawer-toggle[hidden] { display: none; }
 .drawer-body {
   position: absolute; left: 0; right: 0; bottom: 100%; height: var(--drawer-h, 38vh); max-height: 64vh;
   display: flex; flex-direction: column; background: var(--deck-2); border-top: 1px solid var(--rule-2);
@@ -285,8 +282,6 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 
 /* Phone block: nearest levels and the Panels select exist only under 900 px */
 .nearest, .phone-panels { display: none; }
-.nearest-summary { color: var(--muted); font-size: 12.5px; margin: 0 0 8px; }
-.nearest-summary b { color: var(--text); font-weight: 500; }
 .nearest-wait { color: var(--muted); font-size: 12px; }
 .nearest-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 10px; align-items: baseline; padding: 4px 0 4px 8px; border-left: 3px solid var(--random); font-size: 12px; }
 .nearest-row .name { font-weight: 500; }

@@ -51,7 +51,7 @@ describe('nearest levels', () => {
     expect(rows[0]!.querySelector('.grade')!.textContent).toBe('held about as often as random');
     expect(rows[1]!.querySelector('.grade')!.textContent).toBe('held 8 pts more often than random');
     expect(rows[2]!.querySelector('.name')!.textContent).toBe('Round');
-    expect(el.querySelector('.nearest-summary')!.textContent).toContain('No level type has enough data yet.');
+    expect(el.querySelector('.nearest-summary')).toBeNull();
     expect(rows[0]!.textContent).not.toContain('·');
   });
   it('redraws when price or levels change, and says it is waiting when there is nothing', () => {
@@ -72,7 +72,7 @@ describe('nearest levels', () => {
 describe('phone panels select', () => {
   function setup() {
     const store = createStore('BTC');
-    const drawer = mountDrawer(store);
+    const drawer = mountDrawer();
     const shown: string[] = [];
     const phone = mountPhone({ drawer, onShow: id => shown.push(id) });
     document.body.append(drawer.el, phone.el);

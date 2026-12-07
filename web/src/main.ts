@@ -38,7 +38,7 @@ const demoMode = params.get('demo') === '1';
 const store = createStore(params.get('coin') === 'ETH' ? 'ETH' : 'BTC');
 const fills = new FillSound();
 const top = mountTopbar(store, { onCoin: setCoin, demo: demoMode, sound: fills });
-const drawer = mountDrawer(store);
+const drawer = mountDrawer();
 const lab = mountLab(drawer.panel('lab'), setCoin);
 const venues = mountVenues(drawer.panel('venues'), store);
 const research = mountResearch(drawer.panel('flow'), drawer.panel('replay'), drawer.panel('study'), demoMode,

@@ -1,6 +1,5 @@
 import type { Store } from '../app/state';
 import { fmtPx } from './rail/format';
-import { labSummaryParts } from './labSummary';
 import { gradeWords, levelName, levelState } from './map/levels';
 import type { GradedLevel } from './map/renderer';
 import { PHONE_QUERY } from './phone';
@@ -25,18 +24,16 @@ function span(cls: string, text: string): HTMLSpanElement {
 }
 
 /**
- * The phone's top block: the Lab sentence, then the nearest levels (3 above, price, 3 below). The rows read top-down
+ * Nearest levels (3 above, price, 3 below). The rows read top-down
  * by price, so the nearest above sits just over the price line. Each row is separate spans, never a joined string.
  */
 export function mountNearest(store: Store): HTMLElement {
   const el = document.createElement('section');
   el.className = 'nearest';
-  el.setAttribute('aria-label', 'Lab summary and nearest levels');
-  const summary = document.createElement('p');
-  summary.className = 'nearest-summary';
+  el.setAttribute('aria-label', 'Nearest levels');
   const list = document.createElement('div');
   list.className = 'nearest-list';
-  el.append(summary, list);
+  el.append(list);
 
   function row(level: GradedLevel, price: number): HTMLElement {
     const r = document.createElement('div');
@@ -52,11 +49,7 @@ export function mountNearest(store: Store): HTMLElement {
   }
 
   function draw() {
-    const { remote, reference, coin, lastPx, gradedLevels } = store.get();
-    const { before, strong, after } = labSummaryParts(remote?.scorecard ?? null, reference, coin);
-    const bold = document.createElement('b');
-    bold.textContent = strong;
-    summary.replaceChildren(before, ...(strong ? [bold] : []), after);
+    const { coin, lastPx, gradedLevels } = store.get();
     const { above, below } = nearestLevels(gradedLevels, lastPx);
     if (!above.length && !below.length) {
       list.replaceChildren(span('nearest-wait', 'Waiting for graded levels'));
@@ -73,7 +66,7 @@ export function mountNearest(store: Store): HTMLElement {
   const visible = () => !document.hidden && (query ? query.matches : true);
   let stale = false;
   const update = () => { if (visible()) { stale = false; draw(); } else stale = true; };
-  for (const key of ['remote', 'reference', 'coin', 'lastPx', 'gradedLevels'] as const) store.on(key, update);
+  for (const key of ['coin', 'lastPx', 'gradedLevels'] as const) store.on(key, update);
   query?.addEventListener('change', () => { if (stale || visible()) update(); });
   document.addEventListener('visibilitychange', () => { if (stale) update(); });
   draw();

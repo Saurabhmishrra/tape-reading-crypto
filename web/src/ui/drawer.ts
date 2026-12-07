@@ -1,6 +1,4 @@
 import { DRAWER_DEFAULT_FRAC } from '../config';
-import type { Store } from '../app/state';
-import { labSummaryParts } from './labSummary';
 
 const TABS = [
   { id: 'lab', label: 'Lab' },
@@ -13,8 +11,8 @@ const TABS = [
 
 export type DrawerTab = typeof TABS[number]['id'];
 
-/** The drawer bar: six tabs, the one-line Lab summary and an Open the Lab button. The panel rises above the bar. */
-export function mountDrawer(store: Store) {
+/** Research panels rise above the tab bar. */
+export function mountDrawer() {
   const el = document.createElement('section');
   el.className = 'drawer';
   el.setAttribute('aria-label', 'Research');
@@ -27,30 +25,22 @@ export function mountDrawer(store: Store) {
     </div>
     <div class="drawer-bar">
       <div class="drawer-tabs" role="tablist" aria-label="Research views"></div>
-      <span class="drawer-summary" aria-live="polite"></span>
-      <button type="button" class="drawer-open" hidden>Open the Lab</button>
-      <button type="button" class="drawer-toggle" aria-expanded="false" aria-controls="research-content">Open the Lab</button>
+      <button type="button" class="drawer-toggle" aria-controls="research-content" hidden>Close panel</button>
     </div>`;
   const tabs = el.querySelector<HTMLElement>('.drawer-tabs')!;
   const body = el.querySelector<HTMLElement>('.drawer-body')!;
   const panelsEl = el.querySelector<HTMLElement>('.drawer-panels')!;
   const toggle = el.querySelector<HTMLButtonElement>('.drawer-toggle')!;
   const grip = el.querySelector<HTMLElement>('.drawer-grip')!;
-  const openLab = el.querySelector<HTMLButtonElement>('.drawer-open')!;
-  const summary = el.querySelector<HTMLElement>('.drawer-summary')!;
   const buttons = new Map<DrawerTab, HTMLButtonElement>();
   const panels = new Map<DrawerTab, HTMLElement>();
   let active: DrawerTab = 'lab';
   let open = false;
-  let lastSummary = '';
 
   function update() {
     el.dataset.open = String(open);
     body.hidden = !open;
-    const name = TABS.find(t => t.id === active)!.label;
-    toggle.textContent = open ? 'Close' : active === 'lab' ? 'Open the Lab' : `Reopen ${name}`;
-    openLab.hidden = open || active === 'lab';
-    toggle.setAttribute('aria-expanded', String(open));
+    toggle.hidden = !open;
     for (const [id, button] of buttons) {
       button.setAttribute('aria-selected', String(open && active === id));
       button.tabIndex = id === active ? 0 : -1;
@@ -63,17 +53,6 @@ export function mountDrawer(store: Store) {
     active = id;
     open = true;
     update();
-  }
-
-  function drawSummary() {
-    const { remote, reference, coin } = store.get();
-    const { before, strong, after } = labSummaryParts(remote?.scorecard ?? null, reference, coin);
-    const key = `${before}|${strong}|${after}`;
-    if (key === lastSummary) return;
-    lastSummary = key;
-    const bold = document.createElement('b');
-    bold.textContent = strong;
-    summary.replaceChildren(before, ...(strong ? [bold] : []), after);
   }
 
   for (const { id, label } of TABS) {
@@ -106,15 +85,16 @@ export function mountDrawer(store: Store) {
     panelsEl.append(panel);
   }
 
-  toggle.addEventListener('click', () => {
-    if (open) { open = false; update(); } else select(active);
-  });
-  openLab.addEventListener('click', () => select('lab'));
-  body.addEventListener('keydown', event => {
-    if (event.key !== 'Escape') return;
+  function close() {
     open = false;
     update();
-    toggle.focus();
+    buttons.get(active)!.focus();
+  }
+
+  toggle.addEventListener('click', close);
+  body.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    close();
   });
 
   function setHeight(px: number) {
@@ -137,8 +117,6 @@ export function mountDrawer(store: Store) {
     setHeight(body.getBoundingClientRect().height + (event.key === 'ArrowUp' ? 24 : -24));
   });
 
-  for (const key of ['remote', 'reference', 'coin'] as const) store.on(key, drawSummary);
   update();
-  drawSummary();
   return { el, panel(id: DrawerTab) { return panels.get(id)!; }, select, refresh: update };
 }
