@@ -41,8 +41,11 @@ export function tradedMap(s: LadderSnapshot): Map<number, [number, number]> {
  * The ladder's rows: `rows` bins centred on the bin holding `mid`, top (highest price) first, each followed
  * inline by the levels that fall inside it. The nearest level above and below the window are pinned at the ends.
  */
+/** Price rows in the book ladder (odd, so the mid bin sits in the middle). */
+export const LADDER_ROWS = 19;
+
 export function ladderView(s: LadderSnapshot | null, levels: readonly GradedLevel[], mid: number,
-  traded: Map<number, [number, number]>, rows = 23): LadderRow[] {
+  traded: Map<number, [number, number]>, rows = LADDER_ROWS): LadderRow[] {
   // An empty ladder is the worker saying the chosen venue has no live book.
   if (!s || !s.bids.length || !(mid > 0) || !(s.bin > 0)) return [];
   const c = Math.floor((mid - s.p0) / s.bin);

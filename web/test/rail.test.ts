@@ -7,7 +7,7 @@ import type { Hit } from '../src/app/hits';
 import { detectHits } from '../src/app/hits';
 import type { Level, Trade } from '../src/types';
 import type { GradedLevel } from '../src/ui/map/renderer';
-import { drawLadder, ladderView, mountBookLadder, tradedMap } from '../src/ui/rail/bookLadder';
+import { drawLadder, LADDER_ROWS, ladderView, mountBookLadder, tradedMap } from '../src/ui/rail/bookLadder';
 import type { LadderSnapshot } from '../src/ui/rail/bookLadder';
 import { noteFor } from '../src/ui/rail/notes';
 import { TAPE_ROWS, TapeList } from '../src/ui/rail/tapeList';
@@ -25,10 +25,17 @@ const snap = (o: Partial<LadderSnapshot> = {}): LadderSnapshot => {
     tradedBuy: new Array(81).fill(0), tradedSell: new Array(81).fill(0), ...o } as LadderSnapshot;
 };
 const MID = 45_003; // bin index 40 (price 45,000); the 23 rows are 44,890 to 45,110
+const ROWS = 23; // geometry tests use a fixed 23-row window; the app default is LADDER_ROWS
 
 describe('ladderView', () => {
-  it('draws 23 rows centred on the mid bin, highest price first', () => {
+  it('defaults to LADDER_ROWS (19) rows with the mid bin in the middle', () => {
+    expect(LADDER_ROWS).toBe(19);
     const rows = ladderView(snap(), [], MID, new Map());
+    expect(rows).toHaveLength(19);
+    expect(rows.findIndex(r => r.kind === 'row' && r.mid)).toBe(9);
+  });
+  it('draws 23 rows centred on the mid bin, highest price first', () => {
+    const rows = ladderView(snap(), [], MID, new Map(), ROWS);
     expect(rows).toHaveLength(23);
     const prices = rows.map(r => r.kind === 'row' ? r.price : NaN);
     expect(prices[0]).toBe(45_110);
@@ -36,7 +43,7 @@ describe('ladderView', () => {
     expect(rows.findIndex(r => r.kind === 'row' && r.mid)).toBe(11);
   });
   it('gives bids at or below mid and asks at or above it, sqrt-scaled to the largest visible row', () => {
-    const rows = ladderView(snap(), [], MID, new Map()).filter(r => r.kind === 'row') as Extract<ReturnType<typeof ladderView>[number], { kind: 'row' }>[];
+    const rows = ladderView(snap(), [], MID, new Map(), ROWS).filter(r => r.kind === 'row') as Extract<ReturnType<typeof ladderView>[number], { kind: 'row' }>[];
     expect(rows[0]!.bid).toBe(0);
     expect(rows[0]!.ask).toBe(50_000);
     expect(rows[22]!.ask).toBe(0);
@@ -46,14 +53,14 @@ describe('ladderView', () => {
     expect(rows[0]!.askPct).toBeCloseTo(100 * Math.sqrt(50_000 / 140_000), 5);
   });
   it('puts a band in the row that holds the level', () => {
-    const rows = ladderView(snap(), [lv('a', 45_053)], MID, new Map());
+    const rows = ladderView(snap(), [lv('a', 45_053)], MID, new Map(), ROWS);
     const at = rows.find(r => r.kind === 'row' && r.price === 45_050);
     expect(at && at.kind === 'row' && at.bands.map(b => b.id)).toEqual(['a']);
     expect(rows.flatMap(r => r.kind === 'row' ? r.bands : [])).toHaveLength(1);
   });
   it('pins the nearest level above and below with a signed % distance', () => {
     const levels = [lv('far-up', 45_900), lv('near-up', 45_300), lv('near-dn', 44_500), lv('far-dn', 44_000)];
-    const rows = ladderView(snap(), levels, MID, new Map());
+    const rows = ladderView(snap(), levels, MID, new Map(), ROWS);
     const first = rows[0]!, last = rows[rows.length - 1]!;
     expect(first.kind === 'pinned' && first.band.id).toBe('near-up');
     expect(first.kind === 'pinned' && first.distPct).toBeCloseTo((45_300 / MID - 1) * 100, 6);
@@ -63,16 +70,16 @@ describe('ladderView', () => {
   });
   it('reads traded USD per bin and caps the bar at 28 px', () => {
     const s = snap({ tradedBuy: Object.assign(new Array(81).fill(0), { 40: 9_000_000, 41: 90_000 }) });
-    const rows = ladderView(s, [], MID, tradedMap(s)).filter(r => r.kind === 'row') as { buy: number; buyPx: number; price: number }[];
+    const rows = ladderView(s, [], MID, tradedMap(s), ROWS).filter(r => r.kind === 'row') as { buy: number; buyPx: number; price: number }[];
     expect(rows.find(r => r.price === 45_000)!.buyPx).toBe(28);
     expect(rows.find(r => r.price === 45_010)!.buyPx).toBeCloseTo(Math.sqrt(90_000) / 30, 6);
   });
   it('is empty without a snapshot or a price', () => {
-    expect(ladderView(null, [], MID, new Map())).toEqual([]);
+    expect(ladderView(null, [], MID, new Map(), ROWS)).toEqual([]);
     expect(ladderView(snap(), [], 0, new Map())).toEqual([]);
   });
   it('draws bands with the grade line, the ref marker and its sample window', () => {
-    const rows = ladderView(snap(), [lv('a', 45_053), lv('up', 45_300, { state: 'collecting', d: null, n: 7, source: 'live' })], MID, new Map());
+    const rows = ladderView(snap(), [lv('a', 45_053), lv('up', 45_300, { state: 'collecting', d: null, n: 7, source: 'live' })], MID, new Map(), ROWS);
     const body = document.createElement('div');
     drawLadder(body, rows, { coin: 'BTC', refTitle: 'Graded on the reference sample, 6 Dec 2025 to 6 Dec 2026' });
     const bands = [...body.querySelectorAll('.band')];
@@ -331,7 +338,7 @@ describe('ladder resets', () => {
     const panel = mountBookLadder(root, store);
     store.set({ lastPx: MID, ladder: snap() });
     panel.render();
-    expect(root.querySelectorAll('.lrow').length).toBe(23);
+    expect(root.querySelectorAll('.lrow').length).toBe(LADDER_ROWS);
     store.setCoin('ETH');
     expect(root.querySelector('.rail-wait')!.textContent).toBe('Waiting for the book');
     expect(root.querySelector('.sub')!.textContent).toBe('All venues, $0.5 rows');
@@ -345,17 +352,17 @@ describe('ladder resets', () => {
       mountBookLadder(root, store);
       store.set({ lastPx: MID, ladder: snap() });
       vi.advanceTimersByTime(500);
-      expect(root.querySelectorAll('.lrow')).toHaveLength(23);
+      expect(root.querySelectorAll('.lrow')).toHaveLength(LADDER_ROWS);
       store.set({ ladderVenue: 'okx_perp' });
       vi.advanceTimersByTime(1000);
-      expect(root.querySelectorAll('.lrow')).toHaveLength(23);
+      expect(root.querySelectorAll('.lrow')).toHaveLength(LADDER_ROWS);
       vi.advanceTimersByTime(2100);
       expect(root.querySelectorAll('.lrow')).toHaveLength(0);
       expect(root.querySelector('.rail-wait')!.textContent).toBe('Waiting for OKX perp\'s book');
       expect(root.querySelector('.sub')!.textContent).toBe('OKX perp, $10 rows');
       store.set({ ladder: snap({ venue: 'okx_perp' }) });
       vi.advanceTimersByTime(500);
-      expect(root.querySelectorAll('.lrow')).toHaveLength(23);
+      expect(root.querySelectorAll('.lrow')).toHaveLength(LADDER_ROWS);
     } finally { vi.useRealTimers(); }
   });
   it('A2: an empty ladder, or one older than 3 s, says the book is missing', () => {
@@ -367,7 +374,7 @@ describe('ladder resets', () => {
       store.set({ lastPx: MID, ladderVenue: 'okx_perp' });
       store.set({ ladder: snap({ venue: 'okx_perp', t: Date.now() }) });
       vi.advanceTimersByTime(500);
-      expect(root.querySelectorAll('.lrow')).toHaveLength(23);
+      expect(root.querySelectorAll('.lrow')).toHaveLength(LADDER_ROWS);
       // The worker's empty ladder for a venue with no live book.
       store.set({ ladder: snap({ venue: 'okx_perp', t: Date.now(), p0: 0, bids: [], asks: [], tradedBuy: [], tradedSell: [] }) });
       vi.advanceTimersByTime(500);
@@ -376,7 +383,7 @@ describe('ladder resets', () => {
       // Rows come back, then no ladder message at all for 3 s: stale on the page's own clock.
       store.set({ ladder: snap({ venue: 'okx_perp', t: Date.now() }) });
       vi.advanceTimersByTime(500);
-      expect(root.querySelectorAll('.lrow')).toHaveLength(23);
+      expect(root.querySelectorAll('.lrow')).toHaveLength(LADDER_ROWS);
       vi.advanceTimersByTime(3600);
       expect(root.querySelectorAll('.lrow')).toHaveLength(0);
       expect(root.querySelector('.rail-wait')!.textContent).toBe('Waiting for OKX perp\'s book');
