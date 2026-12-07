@@ -774,7 +774,7 @@ export class Market {
     const totals = this.volumes.totals(Date.now());
     const volume = [...totals.values()].reduce((sum, usd) => sum + usd, 0);
     const rows = VENUES.map(({ id }) => {
-      const book = this.live(id, Date.now()) ? this.books.get(id)! : new VenueBook(id);
+      const book = this.live(id, Date.now()) ? this.books.get(id)! : new VenueBook(id, { guess: false });
       return fromVolume(book, totals.get(book.venue) ?? 0, volume);
     });
     this.send({ kind: 'quality', coin: this.coin, rows });
