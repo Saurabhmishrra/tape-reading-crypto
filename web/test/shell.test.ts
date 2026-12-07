@@ -4,6 +4,7 @@ import { VENUES } from '../src/config';
 import { createStore } from '../src/app/state';
 import { mountDrawer } from '../src/ui/drawer';
 import { mountFooter } from '../src/ui/footer';
+import { mountMusic } from '../src/ui/music';
 import { mountTopbar } from '../src/ui/topbar';
 
 describe('footer', () => {
@@ -11,6 +12,27 @@ describe('footer', () => {
     const el = mountFooter();
     expect(el.textContent).toContain('Market data, not trade advice.');
     expect(el.textContent).toContain('Designed and specified by @Saurabhmishrra · built with Claude.');
+  });
+});
+
+describe('techno player', () => {
+  it('loads the playlist only on request and removes the player when closed', () => {
+    const { toggle, panel } = mountMusic();
+    expect(panel.hidden).toBe(true);
+    expect(panel.querySelector('iframe')).toBeNull();
+
+    toggle.click();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(panel.hidden).toBe(false);
+    const player = new URL(panel.querySelector('iframe')!.src);
+    expect(player.hostname).toBe('w.soundcloud.com');
+    expect(player.searchParams.get('url')).toContain('/playlists/8751394');
+    expect(player.searchParams.get('auto_play')).toBe('false');
+
+    toggle.click();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(panel.hidden).toBe(true);
+    expect(panel.querySelector('iframe')).toBeNull();
   });
 });
 

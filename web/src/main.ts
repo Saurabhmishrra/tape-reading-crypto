@@ -16,6 +16,7 @@ import { hourOfWeekProfile, utcHourOfWeek } from './session/clock';
 import type { Coin, GridColumn, Level, Scorecard, VenueId } from './types';
 import { mountDrawer } from './ui/drawer';
 import { mountFooter } from './ui/footer';
+import { mountMusic } from './ui/music';
 import { mountChartControls } from './ui/map/controls';
 import { mountLab } from './ui/lab/lab';
 import { MapRenderer } from './ui/map/renderer';
@@ -68,7 +69,8 @@ eventsCell.setAttribute('aria-label', 'Events');
 rail.append(ladderCell, tapeCell, eventsCell);
 const bottomBar = document.createElement('div');
 bottomBar.className = 'bottom-bar';
-bottomBar.append(drawer.el, mountFooter());
+const music = mountMusic();
+bottomBar.append(drawer.el, music.toggle, music.panel, mountFooter());
 app.append(top.el, nearest, mapCell, stripCell, rail, phone.el, bottomBar);
 
 const canvas = mapCell.querySelector<HTMLCanvasElement>('canvas')!;

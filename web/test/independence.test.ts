@@ -13,6 +13,8 @@ const ALLOWED = new Set([
 const URL_RE = /(?:https?|wss?):\/\/([A-Za-z0-9.-]+)/gi;
 const BANNED = ['liquidity' + 'mapper', 'hyper' + 'tracker'];
 const root = join(__dirname, '..');
+const musicSource = join(root, 'src', 'ui', 'music.ts');
+const musicHosts = new Set(['soundcloud.com', 'w.soundcloud.com', 'api.soundcloud.com']);
 
 function walk(p: string): string[] {
   if (statSync(p).isFile()) return [p];
@@ -26,7 +28,8 @@ describe('independence', () => {
     const bad: string[] = [];
     for (const f of files) {
       for (const m of readFileSync(f, 'utf8').matchAll(URL_RE)) {
-        if (!ALLOWED.has(m[1]!.toLowerCase())) bad.push(`${f}: ${m[1]}`);
+        const host = m[1]!.toLowerCase();
+        if (!ALLOWED.has(host) && !(f === musicSource && musicHosts.has(host))) bad.push(`${f}: ${host}`);
       }
     }
     expect(bad).toEqual([]);
