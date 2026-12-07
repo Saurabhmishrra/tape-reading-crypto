@@ -13,7 +13,7 @@ import type { BinOrders } from '../../engine/ladder';
 export type LadderSnapshot = Msg<'ladder'>;
 const MINUS = '−';
 /** Shown on hover over "Orders estimated". */
-export const ORDERS_NOTE = "Each exchange's orders are guessed from changes in its book, then pooled. Checked for an hour against real orders on Bitfinex and Bitstamp (8 Dec 2026): it found each side's biggest order about 98% of the time; splitting rows by exact price alone found it about 93%. Binance doesn't publish its orders, so its guess can't be checked. Busy books are guessed less well. Hyperliquid counts each price as one order.";
+export const ORDERS_NOTE = "Each exchange's orders are guessed from changes in its book, then pooled. Checked for an hour against real orders on Bitfinex and Bitstamp (8 Dec 2026): it found each side's biggest order about 98% of the time; splitting rows by exact price alone found it about 94%. Binance doesn't publish its orders, so its guess can't be checked. Busy books are guessed less well. Hyperliquid counts each price as one order.";
 /** An order narrower than this share (percent of the cell) merges into the rest sliver. */
 const MIN_SLIVER_PCT = 2;
 const HALF = 40;
