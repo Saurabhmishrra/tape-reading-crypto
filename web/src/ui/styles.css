@@ -114,13 +114,22 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .music, .music-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .music-toggle {
   display: grid; justify-items: start; align-content: center; flex: none;
-  min-height: 29px; padding: 2px 9px; border: 1px solid #7254b5; border-radius: 4px;
-  color: #fff3fd; background: linear-gradient(112deg, #303874, #592e64);
-  font-size: 12px; font-weight: 700; line-height: 1.05; text-align: left;
+  min-height: 30px; padding: 3px 10px; gap: 2px; color: #dcd5e9;
+  font-size: 12px; font-weight: 500; line-height: 1; text-align: left;
 }
-.music-action { color: #e3bef0; font-size: 8px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
-.music-toggle:hover, .music-toggle[aria-pressed='true'] {
-  border-color: #c483d8; background: linear-gradient(112deg, #433fa2, #873b7c);
+.music-action {
+  display: flex; align-items: center; gap: 4px; color: #c2adf7;
+  font-size: 8px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+}
+.music-action::before {
+  content: ''; width: 5px; height: 6px; background: #83d9ff;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.music-toggle:hover, .music-toggle[aria-pressed='true'] { color: var(--text); }
+.music-toggle[aria-pressed='true'] .music-action { color: #efaed0; }
+.music-toggle[aria-pressed='true'] .music-action::before {
+  background: linear-gradient(90deg, #efaed0 40%, transparent 40% 60%, #efaed0 60%);
+  clip-path: none;
 }
 .music-controls[hidden] { display: none; }
 .music-controls select {
