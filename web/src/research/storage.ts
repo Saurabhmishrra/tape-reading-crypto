@@ -128,6 +128,7 @@ export class MarketRecorder {
     if (!this.health.recording || this.health.state !== 'ready') return;
     if (this.queue.length >= 30_000) {
       this.health.state = 'overflow';
+      this.health.recording = false; // stopped for good: nothing more is written, and the UI can say why
       return;
     }
     const at = Math.max(event.at, this.lastAt);

@@ -44,7 +44,7 @@ describe('Record button', () => {
     ui.update(flow({ state: 'overflow', recording: true, retainedMs: 5 * 60_000 }));
     for (const p of [replay, study]) {
       expect(button(p).disabled).toBe(true);
-      expect(note(p).textContent).toContain('dropped');
+      expect(note(p).textContent).toContain('storage limit');
       expect(note(p).textContent).not.toContain('Recording keeps');
     }
   });
@@ -55,7 +55,7 @@ describe('Record button', () => {
     expect(note(replay).textContent).toContain('could not save');
   });
   it('retentionCopy names the state', () => {
-    expect(retentionCopy(true, 600_000, 'overflow')).toContain('dropped');
+    expect(retentionCopy(true, 600_000, 'overflow')).toContain('storage limit');
     expect(retentionCopy(false, 0, 'storage error')).toContain('could not save');
     expect(retentionCopy(true, 600_000)).toBe('Recording keeps the last 10 minutes on this device.');
   });

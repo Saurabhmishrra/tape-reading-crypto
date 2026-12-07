@@ -225,3 +225,18 @@ describe('recording on request', () => {
     expect(market.recording).toBe(false);
   });
 });
+
+describe('capture overflow', () => {
+  it('stops recording for good when the queue fills, and writes nothing more', () => {
+    const recorder = new MarketRecorder('BTC');
+    recorder.setRecording(true);
+    for (let i = 0; i < 33_000; i++) recorder.record({ at: now + i, kind: 'trade', trade: { ...trade, id: String(i) } });
+    expect(recorder.health.state).toBe('overflow');
+    expect(recorder.health.recording).toBe(false);
+    const events = recorder.health.events;
+    recorder.record({ at: now + 99_999, kind: 'trade', trade: { ...trade, id: 'late' } });
+    recorder.setRecording(true);
+    expect(recorder.health.recording).toBe(false);
+    expect(recorder.health.events).toBe(events);
+  });
+});

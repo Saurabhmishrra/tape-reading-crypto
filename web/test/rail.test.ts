@@ -136,6 +136,7 @@ describe('noteFor', () => {
     const base = { kind: 'sweep' as const, t: 1, side: 'buy' as const, usd: 1_200_000, venues: ['binance_perp' as const], prints: 3 };
     expect(noteFor({ ...base, pxFrom: 2000, pxTo: 2000.456 }, 'ETH')).toEqual({ cls: 'sweep-b', bold: 'Buy sweep on Binance perp',
       rest: ', $1.2M in under 100 ms. Moved price up about 0.46 dollars.' });
+    expect(noteFor({ ...base, pxFrom: 100_000, pxTo: 100_000.3 }, 'BTC').rest).toBe(', $1.2M in under 100 ms.');
     expect(noteFor({ ...base, pxFrom: 2000, pxTo: 2000 }, 'ETH').rest).toBe(', $1.2M in under 100 ms.');
   });
   it('words absorb notes on both sides, without the Study clause', () => {

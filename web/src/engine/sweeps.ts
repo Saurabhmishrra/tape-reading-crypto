@@ -52,8 +52,19 @@ export class SweepDetector {
     const usd = prints.reduce((s, p) => s + p.usd, 0), venues = new Set(prints.map(p => p.venue));
     const { multi, single } = SWEEP_USD[this.coin];
     if (!(venues.size >= 2 && usd >= multi || usd >= single)) return null;
-    const pxs = prints.map(p => p.px);
+    // The move is read on one venue: venues quote a few dollars apart, and that offset is not movement.
+    // Each venue walks from its first print to its extreme in the sweep direction; the largest walk wins, and
+    // ties (including a zero move) go to the first non-USD venue in lane order.
+    const rank = new Map(VENUES.map((v, i) => [v.id, (v.quote === 'USD' ? VENUES.length : 0) + i]));
+    let best: { rank: number; from: number; to: number } | null = null, bestMove = -1;
+    for (const id of venues) {
+      const own = prints.filter(p => p.venue === id);
+      const from = own[0]!.px;
+      const to = side === 'buy' ? Math.max(...own.map(p => p.px)) : Math.min(...own.map(p => p.px));
+      const move = Math.abs(to - from), r = rank.get(id) ?? 2 * VENUES.length;
+      if (move > bestMove || (move === bestMove && r < best!.rank)) { best = { rank: r, from, to }; bestMove = move; }
+    }
     return { t: prints[0]!.t, side, usd, venues: VENUES.map(v => v.id).filter(id => venues.has(id)),
-      pxFrom: prints[0]!.px, pxTo: side === 'buy' ? Math.max(...pxs) : Math.min(...pxs), prints: prints.length };
+      pxFrom: best!.from, pxTo: best!.to, prints: prints.length };
   }
 }

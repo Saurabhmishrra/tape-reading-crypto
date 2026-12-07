@@ -64,7 +64,7 @@ type CaptureState = 'ready' | 'unavailable' | 'overflow' | 'storage error';
 
 /** Why recording cannot go on, in a sentence; null while capture is healthy. */
 function stoppedCopy(state: CaptureState): string | null {
-  if (state === 'overflow') return 'Recording cannot keep up: the capture buffer is full and new events are being dropped. Reload the page to record again.';
+  if (state === 'overflow') return 'Recording stopped: this device\'s storage limit for recordings was reached.';
   if (state === 'storage error') return 'This device could not save the capture, so recording is off.';
   if (state === 'unavailable') return 'Recording is not available in this browser.';
   return null;
