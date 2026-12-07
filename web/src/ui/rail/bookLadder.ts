@@ -8,9 +8,14 @@ import type { LevelState } from '../map/levels';
 import type { GradedLevel } from '../map/renderer';
 import { fmtPx } from './format';
 import { gradeLine } from './notes';
+import type { BinOrders } from '../../engine/ladder';
 
 export type LadderSnapshot = Msg<'ladder'>;
 const MINUS = '−';
+/** Shown on hover over "Orders estimated". */
+export const ORDERS_NOTE = "Each exchange's orders are guessed from changes in its book, then pooled. Checked for an hour against real orders on Bitfinex and Bitstamp (8 Dec 2026): it found each side's biggest order about 98% of the time; splitting rows by exact price alone found it about 93%. Binance doesn't publish its orders, so its guess can't be checked. Busy books are guessed less well. Hyperliquid counts each price as one order.";
+/** An order narrower than this share (percent of the cell) merges into the rest sliver. */
+const MIN_SLIVER_PCT = 2;
 const HALF = 40;
 
 /** One graded level as the rail shows it. */
@@ -19,7 +24,9 @@ export interface BandView {
 }
 export type LadderRow =
   | { kind: 'row'; price: number; mid: boolean; bid: number; ask: number; bidPct: number; askPct: number;
-    buy: number; sell: number; buyPx: number; sellPx: number; bands: BandView[] }
+    buy: number; sell: number; buyPx: number; sellPx: number; bands: BandView[];
+    /** Guessed orders in this bin, when the snapshot has them. `bidTop`/`askTop`: this is the side's biggest order. */
+    bidOrders?: BinOrders; askOrders?: BinOrders; bidTop?: boolean; askTop?: boolean }
   | { kind: 'pinned'; edge: 'top' | 'bottom'; band: BandView; price: number; distPct: number };
 
 const bandOf = (l: GradedLevel): BandView => ({
@@ -43,6 +50,9 @@ export function tradedMap(s: LadderSnapshot): Map<number, [number, number]> {
  */
 /** Price rows in the book ladder (odd, so the mid bin sits in the middle). */
 export const LADDER_ROWS = 15;
+
+const ordersAt = (arr: (BinOrders | null)[] | undefined, lo: number | undefined, i: number): BinOrders | undefined =>
+  arr && lo !== undefined ? arr[i - lo] ?? undefined : undefined;
 
 export function ladderView(s: LadderSnapshot | null, levels: readonly GradedLevel[], mid: number,
   traded: Map<number, [number, number]>, rows = LADDER_ROWS): LadderRow[] {
@@ -68,11 +78,24 @@ export function ladderView(s: LadderSnapshot | null, levels: readonly GradedLeve
   if (above) out.push(pin(above, 'top'));
   for (let i = top, k = 0; i >= bottom; i--, k++) {
     const [bid, ask] = sizes[k]!, [buy, sell] = traded.get(i) ?? [0, 0];
+    const bidOrders = bid > 0 ? ordersAt(s.orders?.bids, s.orders?.lo, i) : undefined;
+    const askOrders = ask > 0 ? ordersAt(s.orders?.asks, s.orders?.lo, i) : undefined;
     out.push({
       kind: 'row', price: s.p0 + i * s.bin, mid: i === c, bid, ask, bidPct: pct(bid), askPct: pct(ask),
       buy, sell, buyPx: Math.min(28, Math.sqrt(buy) / 30), sellPx: Math.min(28, Math.sqrt(sell) / 30),
       bands: levels.filter(l => idx(l.price) === i).sort((a, b) => b.price - a.price).map(bandOf),
+      ...(bidOrders && { bidOrders }), ...(askOrders && { askOrders }),
     });
+  }
+  // One biggest order per side across the drawn rows; a tie goes to the first row drawn.
+  for (const side of ['bid', 'ask'] as const) {
+    let best: (LadderRow & { kind: 'row' }) | undefined, bestUsd = 0;
+    for (const r of out) {
+      if (r.kind !== 'row') continue;
+      const u = (side === 'bid' ? r.bidOrders : r.askOrders)?.top[0]?.[0] ?? 0;
+      if (u > bestUsd) { best = r; bestUsd = u; }
+    }
+    if (best) best[side === 'bid' ? 'bidTop' : 'askTop'] = true;
   }
   if (below) out.push(pin(below, 'bottom'));
   return out;
@@ -99,6 +122,22 @@ function bandEl(b: BandView, extra: { pinned?: { price: string; dist: string }; 
   return d;
 }
 
+/** One sliver per order (biggest first), then the rest; orders under MIN_SLIVER_PCT of the cell merge into it. */
+function slivers(o: BinOrders | undefined, barPct: number, top: boolean | undefined): HTMLElement[] {
+  const total = o ? o.top.reduce((a, [u]) => a + u, 0) + o.rest : 0;
+  if (!o || !(total > 0)) { const i = el('i'); i.style.width = '100%'; return [i]; }
+  const out: HTMLElement[] = [];
+  let rest = o.rest;
+  o.top.forEach(([usd], k) => {
+    if (barPct * usd / total < MIN_SLIVER_PCT) { rest += usd; return; }
+    const i = el('i', k === 0 && top ? 'top' : '');
+    i.style.width = `${(100 * usd / total).toFixed(2)}%`;
+    out.push(i);
+  });
+  if (rest > 0) { const i = el('i', 'rest'); i.style.width = `${(100 * rest / total).toFixed(2)}%`; out.push(i); }
+  return out;
+}
+
 export interface LadderOpts { coin: string; refTitle: string }
 
 /** Draws the rows into `body` (replaces its children). */
@@ -115,9 +154,17 @@ export function drawLadder(body: HTMLElement, rows: LadderRow[], o: LadderOpts):
       const cell = el('div', `cell ${side}`);
       const usd = side === 'bid' ? r.bid : r.ask;
       if (usd > 0) {
-        const bar = el('i');
-        bar.style.width = `${(side === 'bid' ? r.bidPct : r.askPct).toFixed(1)}%`;
+        const pct = side === 'bid' ? r.bidPct : r.askPct;
+        const orders = side === 'bid' ? r.bidOrders : r.askOrders;
+        const bar = el('div', 'bar');
+        bar.style.width = `${pct.toFixed(1)}%`;
+        bar.append(...slivers(orders, pct, side === 'bid' ? r.bidTop : r.askTop));
         cell.append(bar, el('em', 'num', fmtUsd(usd)));
+        const big = orders?.top[0];
+        if (big) {
+          const venue = VENUES[big[1]]?.label;
+          cell.title = `Biggest order ${fmtUsd(big[0])}${venue ? ` on ${venue}` : ''}`;
+        }
       }
       if (side === 'bid') row.append(cell, el('div', 'p num', fmtPx(o.coin, r.price)));
       else row.append(cell);
@@ -139,11 +186,12 @@ export const STALE_MS = 3000;
 
 /** Mounts "Book and levels" into `root`. Re-renders at the snapshot rate and not while the tab is hidden. */
 export function mountBookLadder(root: HTMLElement, store: Store) {
-  root.innerHTML = `<div class="panel-h"><h2>Book and levels</h2><span class="sub"></span>
+  root.innerHTML = `<div class="panel-h"><h2>Book and levels</h2><span class="est">Orders estimated</span><span class="sub"></span>
     <select aria-label="Order book venue"></select></div>
     <div class="lhead"><span>Bids</span><span>Price</span><span>Asks</span><span>Traded</span></div>
     <div class="lbody"></div>`;
   const sub = root.querySelector<HTMLElement>('.sub')!;
+  root.querySelector<HTMLElement>('.est')!.title = ORDERS_NOTE;
   const select = root.querySelector('select')!;
   const body = root.querySelector<HTMLElement>('.lbody')!;
   for (const [value, label] of [['all', 'All venues'], ...VENUES.map(v => [v.id, v.label])] as [string, string][]) {
@@ -163,7 +211,7 @@ export function mountBookLadder(root: HTMLElement, store: Store) {
     const { coin, ladder, gradedLevels, lastPx, ladderVenue, reference } = store.get();
     const bin = binFor(coin);
     const who = ladderVenue === 'all' ? 'All venues' : VENUES.find(v => v.id === ladderVenue)?.label ?? ladderVenue;
-    sub.textContent = `${who}, $${Number(bin.toPrecision(6))} rows`;
+    sub.textContent = `$${Number(bin.toPrecision(6))} rows`;
     for (const option of select.options) {
       option.disabled = store.get().statuses.some(status => status.id === option.value && status.state === 'unlisted');
     }

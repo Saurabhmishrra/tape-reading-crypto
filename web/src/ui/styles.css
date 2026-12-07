@@ -185,6 +185,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .rail { grid-column: 2; grid-row: 2 / 4; display: grid; grid-template-rows: auto minmax(0, 2fr) minmax(96px, 1fr); background: var(--deck); min-height: 0; min-width: 0; border-left: 1px solid var(--rule); }
 .panel-h { display: flex; align-items: center; gap: 10px; padding: 10px 14px 8px; }
 .panel-h h2 { font-size: 13px; font-weight: 500; }
+.panel-h .est { font-size: 11px; color: var(--muted); border-bottom: 1px dotted var(--faint); cursor: help; white-space: nowrap; }
 .panel-h .sub { color: var(--faint); font-size: 11px; margin-left: auto; }
 .panel-h select { background: var(--ink); color: var(--muted); border: 1px solid var(--rule-2); border-radius: 3px; font: inherit; font-size: 11px; padding: 2px 4px; max-width: 120px; }
 .chips { display: flex; gap: 4px; margin-left: auto; }
@@ -200,10 +201,17 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .lrow .p { text-align: center; color: var(--muted); }
 .lrow.mid .p { color: var(--text); background: var(--rule-2); border-radius: 2px; }
 .cell { position: relative; height: 11px; }
-.cell i { position: absolute; top: 0; bottom: 0; border-radius: 1px; }
-.cell.bid i { right: 0; background: rgba(31, 203, 122, .42); }
-.cell.ask i { left: 0; background: rgba(242, 71, 91, .42); }
-.cell em { position: absolute; top: -2px; font-style: normal; color: var(--muted); font-size: 10px; }
+.cell .bar { position: absolute; top: 0; bottom: 0; display: flex; gap: 1px; }
+.cell.bid .bar { right: 0; flex-direction: row-reverse; }
+.cell.ask .bar { left: 0; }
+.cell .bar i { display: block; height: 100%; border-radius: 1px; flex: 0 1 auto; min-width: 0; }
+.cell.bid .bar i { background: rgba(31, 203, 122, .42); }
+.cell.ask .bar i { background: rgba(242, 71, 91, .42); }
+.cell.bid .bar i.top { background: rgba(31, 203, 122, .95); }
+.cell.ask .bar i.top { background: rgba(242, 71, 91, .95); }
+.cell.bid .bar i.rest { background: rgba(31, 203, 122, .2); }
+.cell.ask .bar i.rest { background: rgba(242, 71, 91, .2); }
+.cell em { position: absolute; top: -2px; font-style: normal; color: var(--muted); font-size: 10px; text-shadow: 0 0 3px var(--deck), 0 0 2px var(--deck); }
 .cell.bid em { left: 0; }
 .cell.ask em { right: 0; }
 .traded { display: flex; justify-content: flex-end; gap: 1px; height: 7px; }

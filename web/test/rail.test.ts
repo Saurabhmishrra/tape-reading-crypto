@@ -7,8 +7,10 @@ import type { Hit } from '../src/app/hits';
 import { detectHits } from '../src/app/hits';
 import type { Level, Trade } from '../src/types';
 import type { GradedLevel } from '../src/ui/map/renderer';
-import { drawLadder, LADDER_ROWS, ladderView, mountBookLadder, tradedMap } from '../src/ui/rail/bookLadder';
+import { drawLadder, LADDER_ROWS, ladderView, mountBookLadder, ORDERS_NOTE, tradedMap } from '../src/ui/rail/bookLadder';
 import type { LadderSnapshot } from '../src/ui/rail/bookLadder';
+import type { BinOrders, LadderOrders } from '../src/engine/ladder';
+import { VENUES } from '../src/config';
 import { noteFor } from '../src/ui/rail/notes';
 import { TAPE_ROWS, TapeList } from '../src/ui/rail/tapeList';
 
@@ -96,12 +98,94 @@ describe('ladderView', () => {
   });
 });
 
+describe('estimated orders in the bars', () => {
+  // bins 36..44 (prices 44,960..45,040); bid side is bins <= 40, ask side bins >= 40.
+  const bo = (top: [number, number][], rest = 0): BinOrders => ({ top, rest });
+  const withOrders = (bids: Record<number, BinOrders>, asks: Record<number, BinOrders>): LadderSnapshot => {
+    const lo = 30, n = 21;
+    const o: LadderOrders = { lo, bids: Array.from({ length: n }, (_, i) => bids[lo + i] ?? null),
+      asks: Array.from({ length: n }, (_, i) => asks[lo + i] ?? null) };
+    return snap({ orders: o });
+  };
+  const draw = (s: LadderSnapshot) => {
+    const body = document.createElement('div');
+    drawLadder(body, ladderView(s, [], MID, new Map(), ROWS), { coin: 'BTC', refTitle: '' });
+    return body;
+  };
+  const cellAt = (body: HTMLElement, price: number, side: 'bid' | 'ask') => {
+    const rows = [...body.querySelectorAll('.lrow')];
+    const r = rows[(45_110 - price) / 10]!;
+    return r.querySelector(`.cell.${side}`) as HTMLElement;
+  };
+  const widths = (cell: HTMLElement) => [...cell.querySelectorAll('.bar i')].map(e => parseFloat((e as HTMLElement).style.width));
+
+  it('draws one sliver per order, biggest first, widths descending', () => {
+    const s = withOrders({ 38: bo([[1_000_000, 0], [600_000, 1], [400_000, 2]]) }, {});
+    const cell = cellAt(draw(s), 44_980, 'bid');
+    const slivers = [...cell.querySelectorAll('.bar i')];
+    expect(slivers).toHaveLength(3);
+    const w = widths(cell);
+    expect(w[0]!).toBeGreaterThan(w[1]!);
+    expect(w[1]!).toBeGreaterThan(w[2]!);
+    expect(w.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 0);
+  });
+  it('gives exactly one bid and one ask sliver the top class, the largest orders', () => {
+    const s = withOrders(
+      { 38: bo([[1_000_000, 0]]), 39: bo([[3_000_000, 0], [100_000, 1]]) },
+      { 41: bo([[500_000, 0]]), 43: bo([[800_000, 0]]) });
+    const body = draw(s);
+    expect(body.querySelectorAll('.cell.bid .bar i.top')).toHaveLength(1);
+    expect(body.querySelectorAll('.cell.ask .bar i.top')).toHaveLength(1);
+    expect(cellAt(body, 44_990, 'bid').querySelector('.bar i.top')).not.toBeNull();
+    expect(cellAt(body, 45_030, 'ask').querySelector('.bar i.top')).not.toBeNull();
+    expect(cellAt(body, 44_980, 'bid').querySelector('.bar i.top')).toBeNull();
+  });
+  it('breaks ties toward the top row', () => {
+    const s = withOrders({ 38: bo([[1_000_000, 0]]), 39: bo([[1_000_000, 0]]) }, {});
+    const body = draw(s);
+    expect(cellAt(body, 44_990, 'bid').querySelector('.bar i.top')).not.toBeNull();
+    expect(cellAt(body, 44_980, 'bid').querySelector('.bar i.top')).toBeNull();
+  });
+  it('merges a tiny order into the rest sliver', () => {
+    const s = withOrders({ 39: bo([[1_000_000, 0], [1_000, 1]], 5_000) }, {});
+    const cell = cellAt(draw(s), 44_990, 'bid');
+    const slivers = [...cell.querySelectorAll('.bar i')];
+    expect(slivers).toHaveLength(2);
+    expect(slivers[1]!.classList.contains('rest')).toBe(true);
+    expect(widths(cell)[1]!).toBeCloseTo(100 * 6_000 / 1_006_000, 1);
+  });
+  it('titles a bar cell with its biggest order and venue', () => {
+    const bi = VENUES.findIndex(v => v.id === 'binance_perp');
+    const s = withOrders({ 39: bo([[2_100_000, bi]]) }, { 41: bo([[900_000, -1]]) });
+    const body = draw(s);
+    expect(cellAt(body, 44_990, 'bid').title).toBe('Biggest order $2.1M on Binance perp');
+    expect(cellAt(body, 45_010, 'ask').title).toBe('Biggest order $900K');
+  });
+  it('draws one plain sliver and no title without orders', () => {
+    const body = draw(snap());
+    const cell = cellAt(body, 44_990, 'bid');
+    expect(cell.querySelectorAll('.bar i')).toHaveLength(1);
+    expect(cell.title).toBe('');
+    expect(body.querySelector('.bar i.top')).toBeNull();
+  });
+  it('draws a plain sliver for a bin outside the orders window or with a null entry', () => {
+    const s = withOrders({ 39: bo([[2_100_000, 0]]) }, {});
+    const body = draw(s);
+    expect(cellAt(body, 44_980, 'bid').querySelectorAll('.bar i')).toHaveLength(1);
+    expect(cellAt(body, 44_980, 'bid').title).toBe('');
+    expect(cellAt(body, 44_900, 'bid').querySelectorAll('.bar i')).toHaveLength(1);
+  });
+});
+
 describe('book and levels panel', () => {
   it('shows the sub label, and the venue select sets ladderVenue', () => {
     const store = createStore('BTC');
     const root = document.createElement('section');
     mountBookLadder(root, store);
-    expect(root.querySelector('.sub')!.textContent).toBe('All venues, $10 rows');
+    expect(root.querySelector('.sub')!.textContent).toBe('$10 rows');
+    const est = root.querySelector('.est')!;
+    expect(est.textContent).toBe('Orders estimated');
+    expect(est.getAttribute('title')).toBe(ORDERS_NOTE);
     const sel = root.querySelector('select')!;
     expect(sel.options).toHaveLength(13);
     sel.value = 'okx_perp';
@@ -420,7 +504,7 @@ describe('ladder resets', () => {
     expect(root.querySelectorAll('.lrow').length).toBe(LADDER_ROWS);
     store.setCoin('ETH');
     expect(root.querySelector('.rail-wait')!.textContent).toBe('Waiting for the book');
-    expect(root.querySelector('.sub')!.textContent).toBe('All venues, $0.5 rows');
+    expect(root.querySelector('.sub')!.textContent).toBe('$0.5 rows');
     expect(root.querySelectorAll('.lrow')).toHaveLength(0);
   });
   it('drops the old venue\'s rows when the new venue has no book after 3 s', () => {
@@ -438,7 +522,7 @@ describe('ladder resets', () => {
       vi.advanceTimersByTime(2100);
       expect(root.querySelectorAll('.lrow')).toHaveLength(0);
       expect(root.querySelector('.rail-wait')!.textContent).toBe('Waiting for OKX perp\'s book');
-      expect(root.querySelector('.sub')!.textContent).toBe('OKX perp, $10 rows');
+      expect(root.querySelector('.sub')!.textContent).toBe('$10 rows');
       store.set({ ladder: snap({ venue: 'okx_perp' }) });
       vi.advanceTimersByTime(500);
       expect(root.querySelectorAll('.lrow')).toHaveLength(LADDER_ROWS);
