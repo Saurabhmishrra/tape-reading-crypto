@@ -16,7 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 from grader.contract import COINS, LEVEL_TYPES, bucket_label
-from grader.stats import BUCKETED, scorecard
+from grader.stats import BUCKETED, DAY_MS, scorecard
 
 SPLIT_TYPES = ("stop_cluster", "forced_flow", "tp_cluster")
 WEEK_MS = 7 * 24 * 3600 * 1000
@@ -81,6 +81,13 @@ def to_rows(raw):
     return out, dropped, src
 
 
+def data_window(rows, now_ms):
+    """The span the reference rows really cover. The scorecard's own window is its 365-day lookback, which is
+    longer than the data, so the page would claim a year it does not have."""
+    first = min(r["open_ms"] for r in rows)
+    return {"from_ms": first, "to_ms": now_ms, "days": round((now_ms - first) / DAY_MS, 1)}
+
+
 def rates_table(rows):
     """Markdown: real episodes per week per (coin, type, scope) over the span of the data."""
     reals = [r for r in rows if not r["placebo"]]
@@ -103,6 +110,7 @@ def main(argv=None):
     rows, dropped, src = to_rows(load(a.db))
     now = max(r["open_ms"] for r in rows)
     sc = scorecard(rows, now, window_days=365, source="tape_reader")
+    sc["window"] = data_window(rows, now)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(sc, separators=(",", ":")) + "\n")
     print("dropped:", dict(dropped), "| bucket from:", dict(src), "| rows:", len(sc["rows"]))
