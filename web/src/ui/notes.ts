@@ -1,4 +1,5 @@
 import type { Scorecard } from '../types';
+import { VENUES } from '../config';
 import { fmtPts } from '../util/format';
 import { TYPE_NAME } from './map/levels';
 
@@ -35,10 +36,21 @@ function headlineTable(ref: Scorecard | null, offline: boolean): string {
   return `<table class="notes-table"><thead><tr><th>Level</th><th>Held, real vs random</th><th>Difference</th><th>n</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
+function venueList(): string {
+  const item = (v: typeof VENUES[number]) => `<li><span class="vn"></span>${v.quote === 'USD' ? ' <span class="venue-quote">USD</span>' : ''}</li>`;
+  return `<ul class="notes-venues">${VENUES.map(item).join('')}</ul>`;
+}
+
 /** Static copy; the reference table is filled from reference.json. */
 export function renderNotes(panel: HTMLElement, ref: Scorecard | null, offline = false): void {
   panel.classList.add('notes');
   panel.innerHTML = `
+    <section>
+      <h3>The 12 venues</h3>
+      <p>The map and the strip read public books and trades from six perpetual venues and six spot venues, in this order.</p>
+      ${venueList()}
+      <p>USD venues are drawn at their own prices, a few bps off the USDT books. They are marked USD here and in the Venues panel.</p>
+    </section>
     <section>
       <h3>Reference sample</h3>
       <p>Before this page had any data of its own, the same grading was run on tape_reader's episodes from 24 Nov to 6 Dec 2026. It is one regime: the 3–5 Dec crash. Read the numbers below as what happened in that window, not as a law.</p>
@@ -58,7 +70,8 @@ export function renderNotes(panel: HTMLElement, ref: Scorecard | null, offline =
         <li>The difference in held rate (real minus placebo) gets a 95% interval from a 6-hour block bootstrap, which resamples whole 6-hour windows so neighbouring episodes are not counted as independent.</li>
         <li>The oldest 70% of six-hour blocks are the discovery set and the newest 30% are held out. A result is exploratory when the discovery interval excludes 0.</li>
         <li>A grade needs n ≥ 20 pairs. With fewer, the page says "not enough data" and shows no number.</li>
-        <li>An exploratory result is confirmed when at least 5 held-out blocks pass a one-sided t-test on their mean differences in the same direction, after a Holm correction across the exploratory rows only. Until a live row is confirmed, the map uses the historical reference grade, which keeps its original rule.</li>
+        <li>A result is confirmed when at least 5 held-out blocks pass a one-sided t-test on their mean differences, all in the same direction, after a Holm correction across the exploratory rows only. An exploratory result is a lead, not proof. Until a live row is confirmed, the map uses the historical reference grade, which keeps its original rule.</li>
       </ul>
-    </section>`;
+    </section>`;  const labels = panel.querySelectorAll<HTMLElement>('.notes-venues .vn');
+  VENUES.forEach((v, i) => { labels[i]!.textContent = v.label; });
 }

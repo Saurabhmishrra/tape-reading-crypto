@@ -26,7 +26,10 @@ const shortLabel = (s: string) => s.replace('Hyperliquid', 'HL');
  * `map:view` event, so pan, zoom and range changes move both together.
  */
 export class TapeStrip {
+  /** The mode on screen. On the phone it can differ from `user`, the choice that is saved. */
   mode: StripMode;
+  private user: StripMode;
+  private forced: StripMode | null = null;
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly buf = new LaneBuffer();
   private view: MapViewDetail | null = null;
@@ -38,7 +41,7 @@ export class TapeStrip {
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly store: Store, private readonly storage: Storage = localStorage) {
     this.ctx = canvas.getContext('2d');
-    this.mode = loadStripMode(storage);
+    this.mode = this.user = loadStripMode(storage);
     const onView = (e: Event) => { this.view = (e as CustomEvent<MapViewDetail>).detail; this.schedule(); };
     window.addEventListener('map:view', onView);
     this.offs.push(() => window.removeEventListener('map:view', onView));
@@ -57,9 +60,22 @@ export class TapeStrip {
   onMode(fn: (mode: StripMode) => void): void { this.listeners.add(fn); }
 
   setMode(mode: StripMode): void {
+    if (mode === this.user) return;
+    this.user = mode;
+    saveStripMode(mode, this.storage);
+    if (this.forced) return; // shown again when the force ends
+    this.show(mode);
+  }
+
+  /** Shows `mode` without saving it (the phone's two lanes); null returns to the user's last choice. */
+  forceMode(mode: StripMode | null): void {
+    this.forced = mode;
+    this.show(mode ?? this.user);
+  }
+
+  private show(mode: StripMode): void {
     if (mode === this.mode) return;
     this.mode = mode;
-    saveStripMode(mode, this.storage);
     for (const fn of this.listeners) fn(mode);
     this.schedule();
   }

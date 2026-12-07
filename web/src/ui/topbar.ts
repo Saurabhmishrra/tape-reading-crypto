@@ -86,7 +86,7 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
       const dot = dots.querySelector<HTMLElement>(`[data-venue="${v.id}"]`)!;
       dot.dataset.state = state;
       const title = `${v.label}: ${STATE_WORD[state]}, ${v.quote} prices`;
-      if (dot.title !== title) dot.title = title;
+      if (dot.title !== title) { dot.title = title; dot.setAttribute('aria-label', title); }
     }
     count.textContent = opts.demo ? 'Simulated market' : `${live} of ${VENUES.length} venues live`;
     dots.hidden = !!opts.demo;
@@ -95,8 +95,9 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
   function drawPace() {
     const { pace: p, referenceVenue } = store.get();
     const ratio = p?.ratio ?? null;
-    pace.title = `Taker notional per minute on ${referenceVenue ? label[referenceVenue] : 'the reference venue'} over the last 5 minutes, `
+    const tip = `Taker notional per minute on ${referenceVenue ? label[referenceVenue] : 'the reference venue'} over the last 5 minutes, `
       + 'against the usual rate for this hour of the week.';
+    if (pace.title !== tip) pace.title = tip;
     if (ratio === null || !(ratio > 0)) {
       paceVal.textContent = '–';
       paceBar.style.width = '0%';

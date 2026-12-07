@@ -22,7 +22,9 @@ import { MapRenderer } from './ui/map/renderer';
 import { mountBookLadder } from './ui/rail/bookLadder';
 import { TapeList } from './ui/rail/tapeList';
 import { mountResearch } from './ui/research';
+import { mountNearest } from './ui/nearest';
 import { renderNotes } from './ui/notes';
+import { mountPhone } from './ui/phone';
 import { mountTapeStrip } from './ui/strip/tapeStrip';
 import { mountTopbar } from './ui/topbar';
 import { mountVenues } from './ui/venues';
@@ -35,10 +37,13 @@ const store = createStore(params.get('coin') === 'ETH' ? 'ETH' : 'BTC');
 const top = mountTopbar(store, { onCoin: setCoin, demo: demoMode });
 const drawer = mountDrawer(store);
 const lab = mountLab(drawer.panel('lab'), setCoin);
-const venues = mountVenues(drawer.panel('venues'));
+const venues = mountVenues(drawer.panel('venues'), store);
 const research = mountResearch(drawer.panel('flow'), drawer.panel('replay'), drawer.panel('study'), demoMode,
   on => worker?.postMessage({ kind: 'record', on } satisfies WorkerIn));
 drawer.el.addEventListener('research:change', event => research.show((event as CustomEvent<string>).detail));
+// Under 900 px the drawer gives way to the nearest-levels block and the Panels select (the strip is forced to two lanes).
+const nearest = mountNearest(store);
+const phone = mountPhone({ drawer, onShow: id => research.show(id), onPhone: on => strip.forceMode(on ? 'market' : null) });
 // Layout A grid cells.
 const mapCell = document.createElement('section');
 mapCell.className = 'map map-live';
@@ -55,12 +60,13 @@ const tapeCell = document.createElement('section');
 tapeCell.className = 'tape';
 tapeCell.setAttribute('aria-label', 'The tape');
 rail.append(ladderCell, tapeCell);
-app.append(top.el, mapCell, stripCell, rail, drawer.el, mountFooter());
+app.append(top.el, nearest, mapCell, stripCell, rail, phone.el, drawer.el, mountFooter());
 
 const canvas = mapCell.querySelector<HTMLCanvasElement>('canvas')!;
 canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simulated orders and trades'
   : 'Live liquidity heatmap with candles, large trades, graded levels, and level hits');
 const strip = mountTapeStrip(stripCell, store);
+phone.init();
 mountBookLadder(ladderCell, store);
 new TapeList(tapeCell, store);
 const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');

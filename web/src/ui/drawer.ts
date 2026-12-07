@@ -140,5 +140,5 @@ export function mountDrawer(store: Store) {
   for (const key of ['remote', 'reference', 'coin'] as const) store.on(key, drawSummary);
   update();
   drawSummary();
-  return { el, panel(id: DrawerTab) { return panels.get(id)!; }, select };
+  return { el, panel(id: DrawerTab) { return panels.get(id)!; }, select, refresh: update };
 }

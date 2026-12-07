@@ -60,7 +60,19 @@ function download(content: string, name: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
-export function retentionCopy(recording: boolean, retainedMs: number) {
+type CaptureState = 'ready' | 'unavailable' | 'overflow' | 'storage error';
+
+/** Why recording cannot go on, in a sentence; null while capture is healthy. */
+function stoppedCopy(state: CaptureState): string | null {
+  if (state === 'overflow') return 'Recording cannot keep up: the capture buffer is full and new events are being dropped. Reload the page to record again.';
+  if (state === 'storage error') return 'This device could not save the capture, so recording is off.';
+  if (state === 'unavailable') return 'Recording is not available in this browser.';
+  return null;
+}
+
+export function retentionCopy(recording: boolean, retainedMs: number, state: CaptureState = 'ready') {
+  const stopped = stoppedCopy(state);
+  if (stopped) return stopped;
   const minutes = Math.floor(retainedMs / 60_000);
   const unit = minutes === 1 ? 'minute' : 'minutes';
   if (recording) return minutes < 1 ? 'Recording. Less than a minute kept so far.'
@@ -167,11 +179,11 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
 
   function drawRecording() {
     const h = latest?.capture;
-    const text = retentionCopy(h?.recording ?? false, h?.retainedMs ?? 0);
+    const text = retentionCopy(h?.recording ?? false, h?.retainedMs ?? 0, h?.state);
     for (const el of retention) el.textContent = text;
     for (const button of recordButtons) {
       button.textContent = h?.recording ? 'Stop' : 'Record';
-      button.disabled = demo || !h || h.state === 'unavailable';
+      button.disabled = demo || !h || h.state !== 'ready';
     }
   }
 
@@ -262,7 +274,7 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
       cursor.max = String(events.at(-1)!.at);
       cursor.min = String(Math.min(Math.max(start, events[0]!.at), Number(cursor.max)));
       cursor.value = cursor.min;
-      replayNote.textContent = `${number.format(events.length)} recorded updates${limited ? ' · window limited to 16 MiB' : ''}. `;
+      replayNote.textContent = `${number.format(events.length)} recorded updates${limited ? ' · window limited to 16 MiB' : ''}.`;
       cursor.disabled = play.disabled = step.disabled = exportEvents.disabled = false;
       drawReplay();
     } catch {
@@ -345,7 +357,7 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
       `book-${coin}-${venue}-${at}.json`, 'application/json');
   });
   for (const button of recordButtons) {
-    button.addEventListener('click', () => setRecording(button.textContent === 'Record'));
+    button.addEventListener('click', () => setRecording(!latest?.capture.recording));
   }
   evaluate.addEventListener('click', () => void assess());
   exportStudy.addEventListener('click', () => {

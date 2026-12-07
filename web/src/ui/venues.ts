@@ -1,19 +1,19 @@
 import { VENUES } from '../config';
 import type { VenueQuality } from '../quality/metrics';
 import type { VenueId } from '../types';
+import type { Store } from '../app/state';
 import { fmtUsd } from '../util/format';
 
-const names = new Map(VENUES.map(({ id, label }) => [id, label]));
-const quotes = new Map(VENUES.map(({ id, quote }) => [id, quote]));
 const metrics = ['b10', 'a10', 'b50', 'a50', 'b100', 'a100'] as const;
-const headings = ['Venue', 'Spread', 'Bid 10', 'Ask 10', 'Bid 50', 'Ask 50', 'Bid 100', 'Ask 100',
+const headings = ['Venue', 'Quote', 'Spread', 'Bid 10', 'Ask 10', 'Bid 50', 'Ask 50', 'Bid 100', 'Ask 100',
   '$1M buy', '$1M sell', 'Volume', '50 bps depth'];
 
-export function mountVenues(panel: HTMLElement) {
+export function mountVenues(panel: HTMLElement, store?: Store) {
   panel.replaceChildren();
   const table = document.createElement('table');
   table.className = 'venue-quality';
-  table.createCaption().textContent = 'Depth bands and costs in bps. Volume share uses the last hour observed in this tab.';
+  table.createCaption().textContent = 'Depth bands and costs in bps. Volume share uses the last hour observed in this tab. '
+    + 'USD venues are drawn at their own prices, a few bps off the USDT books.';
   const head = table.createTHead().insertRow();
   for (const heading of headings) {
     const th = document.createElement('th');
@@ -22,7 +22,24 @@ export function mountVenues(panel: HTMLElement) {
     head.append(th);
   }
   const body = table.createTBody();
-  panel.append(table);
+  const scroll = document.createElement('div');
+  scroll.className = 'venue-scroll';
+  scroll.append(table);
+  const coverage = document.createElement('p');
+  coverage.className = 'venue-coverage';
+  coverage.hidden = true;
+  panel.append(scroll, coverage);
+  /** The share of Hyperliquid open interest the map's levels cover; hidden when the grader file has none. */
+  function drawCoverage() {
+    if (!store) return;
+    const { remote, coin } = store.get();
+    const share = remote?.levels?.coins[coin]?.coverage?.share;
+    coverage.hidden = typeof share !== 'number' || !Number.isFinite(share);
+    coverage.textContent = coverage.hidden ? '' : `Map covers ${Math.round(share! * 100)}% of Hyperliquid ${coin} open interest`;
+  }
+  store?.on('remote', drawCoverage);
+  store?.on('coin', drawCoverage);
+  drawCoverage();
   const history = new Map<VenueId, number[]>();
   const bps = (value: number | null) => value === null ? '—' : value.toFixed(2);
   function spark(samples: number[]) {
@@ -35,7 +52,7 @@ export function mountVenues(panel: HTMLElement) {
     if (!ctx || samples.length < 2) return canvas;
     const max = Math.max(...samples, 1);
     ctx.lineWidth = 2;
-    ctx.strokeStyle = '#9FF2C8';
+    ctx.strokeStyle = '#8FE3C8';
     ctx.beginPath();
     samples.forEach((value, i) => {
       const x = (canvas.width - 4) * i / (samples.length - 1) + 2;
@@ -46,21 +63,23 @@ export function mountVenues(panel: HTMLElement) {
     ctx.stroke();
     return canvas;
   }
-  return {
-    reset() { history.clear(); body.replaceChildren(); },
+  const handle: { reset(): void; setRows(rows: VenueQuality[]): void } = {
+    reset() { history.clear(); handle.setRows([]); },
+    /** One row per venue in lane order; a venue with no sample yet shows dashes. */
     setRows(rows: VenueQuality[]) {
       body.replaceChildren();
-      for (const q of rows) {
+      const byVenue = new Map(rows.map(q => [q.venue, q]));
+      for (const { id, label, quote } of VENUES) {
+        const q = byVenue.get(id);
         const row = body.insertRow();
-        const name = row.insertCell();
-        const quote = quotes.get(q.venue);
-        name.append(names.get(q.venue) ?? q.venue);
-        if (quote) {
-          const tag = document.createElement('span');
-          tag.className = 'venue-quote';
-          tag.textContent = quote;
-          tag.title = `Quoted in ${quote}, drawn at its own prices`;
-          name.append(' ', tag);
+        row.insertCell().textContent = label;
+        const quoteCell = row.insertCell();
+        quoteCell.className = quote === 'USD' ? 'quote usd' : 'quote';
+        quoteCell.textContent = quote;
+        if (quote === 'USD') quoteCell.title = 'Quoted in USD, drawn at its own prices';
+        if (!q) {
+          for (let i = 0; i < headings.length - 2; i++) row.insertCell().textContent = '—';
+          continue;
         }
         row.insertCell().textContent = bps(q.spreadBps);
         for (const key of metrics) {
@@ -74,12 +93,14 @@ export function mountVenues(panel: HTMLElement) {
         row.insertCell().textContent = bps(q.cost1mBuyBps);
         row.insertCell().textContent = bps(q.cost1mSellBps);
         row.insertCell().textContent = q.volShare1h ? `${(q.volShare1h * 100).toFixed(1)}%` : '—';
-        const samples = history.get(q.venue) ?? [];
+        const samples = history.get(id) ?? [];
         if (q.spreadBps !== null) samples.push(q.depth.a50 + q.depth.b50);
         if (samples.length > 120) samples.shift();
-        history.set(q.venue, samples);
+        history.set(id, samples);
         row.insertCell().append(spark(samples));
       }
     },
   };
+  handle.setRows([]);
+  return handle;
 }
