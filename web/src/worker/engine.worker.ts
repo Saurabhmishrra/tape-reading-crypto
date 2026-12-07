@@ -71,7 +71,7 @@ worker.onmessage = ({ data }: MessageEvent<WorkerIn>) => {
 
 export class Market {
   private books = new Map(VENUES.map(v => [v.id, new VenueBook(v.id)]));
-  private roundedBook = new VenueBook('hyperliquid_perp');
+  private roundedBook = new VenueBook('hyperliquid_perp', { guess: false });
   private roundedClock: BookClock | undefined;
   private clocks = new Map<VenueId, BookClock>();
   private timedOut = new Set<VenueId>();

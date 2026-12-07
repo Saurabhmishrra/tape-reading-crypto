@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { GUESS_CAP, OrderGuess } from '../src/book/orderGuess';
+import { VenueBook } from '../src/book/venueBook';
+import type { BookMsg } from '../src/feeds/types';
+import type { VenueId } from '../src/types';
 
 function guess(px: number, ...totals: number[]): OrderGuess {
   const g = new OrderGuess();
@@ -122,5 +125,98 @@ describe('OrderGuess (port of updateQueue)', () => {
     const g = new OrderGuess();
     g.set('bid', 100, 1.5);
     expect(g.orders('bid', 100)).toEqual([1.5]);
+  });
+});
+
+describe('VenueBook guess', () => {
+  const msg = (venue: VenueId, o: Partial<BookMsg>): BookMsg => ({ kind: 'delta', venue, coin: 'BTC', t: 1,
+    bids: [[99, 1]], asks: [[101, 1]], ...o });
+  const bybit = (o: Partial<BookMsg>) => msg('bybit_perp', o);
+  const synced = (venue: VenueId = 'bybit_perp') => {
+    const book = new VenueBook(venue);
+    expect(book.apply(msg(venue, { kind: 'snapshot', seq: 1 }))).toBe('ok');
+    return book;
+  };
+
+  it('a snapshot then deltas give the expected queues', () => {
+    const book = synced();
+    expect(book.orders('bid', 99)).toEqual([1]);
+    book.apply(bybit({ seq: 2, bids: [[99, 3]], asks: [] }));
+    expect(book.orders('bid', 99)).toEqual([1, 2]);
+    book.apply(bybit({ seq: 3, bids: [[99, 2.5]], asks: [[101, 0]] }));
+    expect(book.orders('bid', 99)).toEqual([1, 1.5]);
+    expect(book.orders('ask', 101)).toEqual([]);
+    expect(book.orders('bid', 98)).toEqual([]);
+  });
+
+  it('a second snapshot resets to one order per price', () => {
+    const book = synced();
+    book.apply(bybit({ seq: 2, bids: [[99, 3]], asks: [] }));
+    book.apply(bybit({ kind: 'snapshot', seq: 5, bids: [[99, 3]] }));
+    expect(book.orders('bid', 99)).toEqual([3]);
+  });
+
+  it('a sequence gap leaves no orders', () => {
+    const spot = synced('bybit_spot');
+    expect(spot.apply(msg('bybit_spot', { seq: 5, bids: [[99, 3]] }))).toBe('gap');
+    expect(spot.orders('bid', 99)).toEqual([]);
+  });
+
+  it('an ignored delta does not reach the guess', () => {
+    const book = synced();
+    expect(book.apply(bybit({ seq: 1, bids: [[99, 9]] }))).toBe('ignored');
+    expect(book.orders('bid', 99)).toEqual([1]);
+  });
+
+  it('a crossed book clears the guess', () => {
+    const book = synced();
+    expect(book.apply(bybit({ seq: 2, bids: [[102, 1]], asks: [] }))).toBe('gap');
+    expect(book.orders('bid', 99)).toEqual([]);
+  });
+
+  it('Kraken keeps at most 1,000 bid prices in the guess', () => {
+    const book = new VenueBook('kraken_spot');
+    const bids = Array.from({ length: 1005 }, (_, i) => [1000 - i, 1] as [number, number]);
+    expect(book.apply(msg('kraken_spot', { kind: 'snapshot', bids, asks: [[2000, 1]] }))).toBe('ok');
+    expect((book as any).guess.size('bid')).toBe(1000);
+    book.apply(msg('kraken_spot', { bids: [[1100, 1], [1101, 1]], asks: [] }));
+    expect((book as any).guess.size('bid')).toBe(1000);
+    expect(book.orders('bid', 1101)).toEqual([1]);
+    expect(book.orders('bid', 1)).toEqual([]);
+  });
+
+  it('Hyperliquid: two snapshots in a row give one order per price', () => {
+    const book = new VenueBook('hyperliquid_perp');
+    book.apply(msg('hyperliquid_perp', { kind: 'snapshot', bids: [[99, 1], [98, 2]] }));
+    book.apply(msg('hyperliquid_perp', { bids: [[99, 4]], asks: [] }));
+    book.apply(msg('hyperliquid_perp', { kind: 'snapshot', bids: [[99, 4], [98, 2]] }));
+    expect(book.orders('bid', 99)).toEqual([4]);
+    expect(book.orders('bid', 98)).toEqual([2]);
+  });
+
+  it('a book built with guess off returns one order', () => {
+    const book = new VenueBook('bybit_perp', { guess: false });
+    book.apply(msg('bybit_perp', { kind: 'snapshot', seq: 1 }));
+    book.apply(bybit({ seq: 2, bids: [[99, 3]], asks: [] }));
+    expect(book.orders('bid', 99)).toEqual([3]);
+    expect(book.orders('bid', 98)).toEqual([]);
+  });
+
+  it('an OKX extension price is one order', () => {
+    const book = synced('okx_perp');
+    book.extend(msg('okx_perp', { kind: 'snapshot', bids: [[90, 7]], asks: [[110, 8]] }));
+    expect(book.levels('bid').map(l => l[0])).toEqual([99, 90]);
+    expect(book.orders('bid', 90)).toEqual([7]);
+    expect(book.orders('ask', 110)).toEqual([8]);
+    expect(book.orders('bid', 91)).toEqual([]);
+  });
+
+  it('restore gives one order per level', () => {
+    const book = synced();
+    book.apply(bybit({ seq: 2, bids: [[99, 3]], asks: [] }));
+    const copy = new VenueBook('bybit_perp');
+    copy.restore(book.snapshot());
+    expect(copy.orders('bid', 99)).toEqual([3]);
+    expect(copy.orders('ask', 101)).toEqual([1]);
   });
 });

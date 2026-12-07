@@ -2,6 +2,7 @@ import type { VenueId } from '../types';
 import type { BookMsg, Order } from '../feeds/types';
 import { crc32 } from './checksum';
 import { continuity, UNSEQUENCED } from './sync';
+import { OrderGuess } from './orderGuess';
 
 /**
  * Venues whose stream sends the best N levels and never deletes one that slides past the edge: the client keeps
@@ -42,7 +43,12 @@ export class VenueBook {
   t = 0;
   precision?: BookMsg['precision'];
 
-  constructor(readonly venue: VenueId) {}
+  /** Guessed individual orders per price; null when the guess is switched off. */
+  private guess: OrderGuess | null;
+
+  constructor(readonly venue: VenueId, opts?: { guess?: boolean }) {
+    this.guess = opts?.guess === false ? null : new OrderGuess();
+  }
 
   get ready() {
     return !this.needsSnapshot && this.linked && this.levels('bid').length > 0 && this.levels('ask').length > 0;
@@ -74,6 +80,15 @@ export class VenueBook {
     this.assign(this.bids, m.bids, this.checksum?.bids, m.checksum?.bids);
     this.assign(this.asks, m.asks, this.checksum?.asks, m.checksum?.asks);
     this.trim();
+    if (this.guess) {
+      if (m.kind === 'snapshot') {
+        this.guess.load('bid', this.bids);
+        this.guess.load('ask', this.asks);
+      } else {
+        for (const [px] of m.bids) this.guess.set('bid', px, this.bids.get(px) ?? 0);
+        for (const [px] of m.asks) this.guess.set('ask', px, this.asks.get(px) ?? 0);
+      }
+    }
     this.lastSeq = m.seq;
     this.t = m.t || Date.now();
     this.cached = {};
@@ -103,6 +118,7 @@ export class VenueBook {
     this.primary = {};
     this.extension = null;
     this.checksum = undefined;
+    this.guess?.reset();
     this.lastSeq = undefined;
     this.covBid = null;
     this.covAsk = null;
@@ -123,6 +139,8 @@ export class VenueBook {
     this.clear();
     this.assign(this.bids, state.bids);
     this.assign(this.asks, state.asks);
+    this.guess?.load('bid', this.bids);
+    this.guess?.load('ask', this.asks);
     this.t = state.t;
     this.precision = state.precision;
     this.lastSeq = state.lastSeq;
@@ -154,6 +172,20 @@ export class VenueBook {
     }
     this.cached[side] = top;
     return top;
+  }
+
+  /**
+   * Guessed order sizes (coin units, queue order) at a price the book holds. A price only the OKX extension
+   * supplies, or any price while the guess is off, is one order. A price the book does not hold gives [].
+   */
+  orders(side: BookSide, px: number): readonly number[] {
+    if (!this.linked || this.needsSnapshot) return [];
+    const bid = side === 'bid';
+    const size = (bid ? this.bids : this.asks).get(px);
+    if (size !== undefined) return this.guess?.orders(side, px) ?? [size];
+    const tail = this.extension && (bid ? this.extension.bids : this.extension.asks);
+    const extra = tail?.find(([p, s]) => p === px && s > 0);
+    return extra ? [extra[1]] : [];
   }
 
   bestBid() { return this.levels('bid')[0]?.[0] ?? null; }
@@ -214,6 +246,7 @@ export class VenueBook {
         for (const px of side.keys()) out = Number.isNaN(out) ? px : worst(out, px);
         side.delete(out);
         digits?.delete(out);
+        this.guess?.drop(side === this.bids ? 'bid' : 'ask', out);
       }
     }
   }

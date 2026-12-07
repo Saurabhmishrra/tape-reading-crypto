@@ -5,7 +5,7 @@ import type { CaptureEvent } from './types';
 
 export class CaptureReplay {
   private books = new Map<VenueId, VenueBook>();
-  private rounded = new VenueBook('hyperliquid_perp');
+  private rounded = new VenueBook('hyperliquid_perp', { guess: false });
   private roundedClock: BookClock | undefined;
   private clocks = new Map<VenueId, BookClock>();
   private prints = new Map<VenueId, Trade[]>();
