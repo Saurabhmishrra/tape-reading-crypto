@@ -26,5 +26,5 @@ export const LEVEL_TYPES: LevelType[] = [
 
 export const MIN_PAIRS = 20;
 export const STALE_AFTER_MIN = 15;
-export const DATA_BASE = 'https://raw.githubusercontent.com/Saurabhmishrra/tape-reading-crypto/data';
+export const DATA_BASE = 'https://raw.githubusercontent.com/Saurabhmishrra/tape-reading-crypto/refs/heads/data';
 export const DRAWER_DEFAULT_FRAC = 0.38;

@@ -30,9 +30,12 @@ describe('techno player', () => {
     const picker = el.querySelector('select')!;
     const play = vi.spyOn(audio, 'play').mockResolvedValue();
     expect(audio.hasAttribute('src')).toBe(false);
+    expect(toggle.querySelector('.music-action')?.textContent).toBe('Play');
     expect(fetchFeed).not.toHaveBeenCalled();
 
     toggle.click();
+    audio.dispatchEvent(new Event('play'));
+    expect(toggle.querySelector('.music-action')?.textContent).toBe('Pause');
     expect(audio.src).toBe(first);
     expect(play).toHaveBeenCalledTimes(1);
     expect(el.querySelector('iframe')).toBeNull();
@@ -44,6 +47,7 @@ describe('techno player', () => {
     expect(play).toHaveBeenCalledTimes(2);
     audio.dispatchEvent(new Event('pause'));
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    expect(toggle.querySelector('.music-action')?.textContent).toBe('Play');
   });
 });
 

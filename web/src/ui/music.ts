@@ -25,7 +25,9 @@ export function mountMusic(fetchFn: typeof fetch = fetch): HTMLElement {
   const el = document.createElement('div');
   el.className = 'music';
   el.innerHTML = `
-    <button type="button" class="music-toggle" aria-pressed="false" title="Play techno">Techno</button>
+    <button type="button" class="music-toggle" aria-label="Techno" aria-pressed="false" title="Play techno">
+      <span class="music-action" aria-hidden="true">Play</span><span>Techno</span>
+    </button>
     <div class="music-controls" hidden>
       <select aria-label="Drumcode Radio Live playlist"></select>
       <button type="button" class="music-next" aria-label="Next techno set" title="Next techno set">›</button>
@@ -35,6 +37,7 @@ export function mountMusic(fetchFn: typeof fetch = fetch): HTMLElement {
     <audio preload="none"></audio>`;
 
   const toggle = el.querySelector<HTMLButtonElement>('.music-toggle')!;
+  const action = toggle.querySelector<HTMLElement>('.music-action')!;
   const controls = el.querySelector<HTMLElement>('.music-controls')!;
   const selector = el.querySelector<HTMLSelectElement>('select')!;
   const audio = el.querySelector<HTMLAudioElement>('audio')!;
@@ -87,10 +90,12 @@ export function mountMusic(fetchFn: typeof fetch = fetch): HTMLElement {
   audio.addEventListener('play', () => {
     toggle.setAttribute('aria-pressed', 'true');
     toggle.title = 'Pause techno';
+    action.textContent = 'Pause';
   });
   audio.addEventListener('pause', () => {
     toggle.setAttribute('aria-pressed', 'false');
     toggle.title = 'Play techno';
+    action.textContent = 'Play';
   });
   audio.addEventListener('ended', next);
   audio.addEventListener('error', () => { error.textContent = 'Audio unavailable'; });

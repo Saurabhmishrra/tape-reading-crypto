@@ -96,8 +96,8 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .drawer { min-width: 0; }
 .drawer-bar { display: flex; align-items: center; gap: 10px; }
 .drawer-tabs { display: flex; gap: 2px; }
-.drawer .tab, .music-toggle { padding: 7px 9px 6px; color: var(--muted); font-size: 12px; border-bottom: 2px solid transparent; }
-.drawer .tab[aria-selected='true'], .music-toggle[aria-pressed='true'] { color: var(--text); border-color: var(--text); }
+.drawer .tab { padding: 7px 9px 6px; color: var(--muted); font-size: 12px; border-bottom: 2px solid transparent; }
+.drawer .tab[aria-selected='true'] { color: var(--text); border-color: var(--text); }
 .drawer-toggle { font-size: 12px; border: 1px solid var(--rule-2); border-radius: 3px; padding: 4px 10px; white-space: nowrap; flex: none; }
 .drawer-toggle:hover { color: var(--text); border-color: var(--muted); }
 .drawer-toggle[hidden] { display: none; }
@@ -112,6 +112,16 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .drawer-panels { flex: 1 1 0; min-height: 0; overflow: auto; padding: 10px 16px 14px; }
 
 .music, .music-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.music-toggle {
+  display: grid; justify-items: start; align-content: center; flex: none;
+  min-height: 29px; padding: 2px 9px; border: 1px solid #7254b5; border-radius: 4px;
+  color: #fff3fd; background: linear-gradient(112deg, #303874, #592e64);
+  font-size: 12px; font-weight: 700; line-height: 1.05; text-align: left;
+}
+.music-action { color: #e3bef0; font-size: 8px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
+.music-toggle:hover, .music-toggle[aria-pressed='true'] {
+  border-color: #c483d8; background: linear-gradient(112deg, #433fa2, #873b7c);
+}
 .music-controls[hidden] { display: none; }
 .music-controls select {
   width: clamp(110px, 16vw, 210px); padding: 3px 4px; color: var(--muted); background: var(--ink);
@@ -119,7 +129,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 }
 .music-next, .music-credit { color: var(--muted); padding: 0 4px; text-decoration: none; }
 .music-next { font-size: 18px; line-height: 1; }
-.music-toggle:hover, .music-next:hover, .music-credit:hover { color: var(--text); }
+.music-next:hover, .music-credit:hover { color: var(--text); }
 .music-error { color: var(--sell-text); font-size: 11px; }
 .music-error:empty { display: none; }
 

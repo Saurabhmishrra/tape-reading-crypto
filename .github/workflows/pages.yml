@@ -29,7 +29,7 @@ jobs:
       - run: npm --prefix web test -- --run
       - run: npm --prefix web run build
         env:
-          VITE_DATA_BASE: https://raw.githubusercontent.com/${{ github.repository }}/data
+          VITE_DATA_BASE: https://raw.githubusercontent.com/${{ github.repository }}/refs/heads/data
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/dist
