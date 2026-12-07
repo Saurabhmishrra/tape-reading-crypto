@@ -280,11 +280,11 @@ export class MapRenderer {
       const o = row * 4;
       if (usd <= 0) {
         if (c.reach && (price < c.reach[0] || price - c.bin > c.reach[1])) {
-          d[o] = 73; d[o + 1] = 90; d[o + 2] = 99; d[o + 3] = 28;
+          d[o] = 90; d[o + 1] = 96; d[o + 2] = 104; d[o + 3] = 28;
         }
         continue;
       }
-      const col = heatColor(Math.max(usd, wl), this.win.lo, this.win.hi);
+      const col = heatColor(Math.max(usd, wl), this.win.lo, this.win.hi, bid >= ask ? 'bid' : 'ask');
       // below the window floor, fade out rather than hard-cut
       const a = usd >= this.win.lo ? 255 : Math.round(255 * Math.max(0, Math.min(1, (usd - wl) / (this.win.lo - wl))));
       d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = a;
@@ -535,7 +535,7 @@ export class MapRenderer {
   private drawGrid(g: CanvasRenderingContext2D, p: Plot): void {
     const v = this.view;
     g.lineWidth = 1;
-    g.strokeStyle = 'rgb(213 227 224 / 0.06)';
+    g.strokeStyle = 'rgb(232 234 237 / 0.06)';
     g.beginPath();
     const ps = priceStep(v.p1 - v.p0, p.h / 70);
     for (let q = Math.ceil(v.p0 / ps) * ps; q < v.p1; q += ps) {
@@ -558,15 +558,15 @@ export class MapRenderer {
     for (const c of this.candles) {
       if (c.t + cMs < this.view.t0 || c.t > this.view.t1) continue;
       const x = Math.round(this.xOf(c.t + cMs / 2)) + 0.5;
-      const col = c.c >= c.o ? PALETTE.holds : PALETTE.sell;
+      const col = c.c >= c.o ? PALETTE.buy : PALETTE.sell;
       // wick: a dark halo under a light line keeps it legible over bright cells
-      g.lineWidth = 3; g.strokeStyle = 'rgb(9 17 19 / 0.85)';
+      g.lineWidth = 3; g.strokeStyle = 'rgb(10 11 13 / 0.85)';
       g.beginPath(); g.moveTo(x, this.yOf(c.h)); g.lineTo(x, this.yOf(c.l)); g.stroke();
       g.lineWidth = 1; g.strokeStyle = col;
       g.beginPath(); g.moveTo(x, this.yOf(c.h)); g.lineTo(x, this.yOf(c.l)); g.stroke();
       // body: dark fill, outlined in the candle colour
       const y0 = this.yOf(Math.max(c.o, c.c)), bh = Math.max(2, Math.abs(this.yOf(c.o) - this.yOf(c.c)));
-      g.fillStyle = 'rgb(9 17 19 / 0.88)'; g.fillRect(x - bw / 2, y0, bw, bh);
+      g.fillStyle = 'rgb(10 11 13 / 0.88)'; g.fillRect(x - bw / 2, y0, bw, bh);
       g.lineWidth = 1.4; g.strokeStyle = col; g.strokeRect(x - bw / 2 + 0.5, y0 + 0.5, bw - 1, bh - 1);
     }
   }
@@ -590,7 +590,7 @@ export class MapRenderer {
       if (y < -20 || y > p.h + 20) continue;
       const r = Math.max(2.5, Math.min(7, 0.0045 * Math.sqrt(l.usd)));
       g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.closePath();
-      g.fillStyle = l.side === 'long' ? 'rgb(239 138 116 / 0.7)' : 'rgb(92 200 230 / 0.7)';
+      g.fillStyle = l.side === 'long' ? 'rgb(242 71 91 / 0.7)' : 'rgb(31 203 122 / 0.7)';
       g.fill();
       g.lineWidth = 1; g.strokeStyle = PALETTE.text; g.stroke();
     }
@@ -602,7 +602,7 @@ export class MapRenderer {
     if (!last) return;
     const y = this.yOf(last);
     if (y < 0 || y > p.h) return;
-    g.strokeStyle = 'rgb(213 227 224 / 0.55)'; g.lineWidth = 1; g.setLineDash([2, 3]);
+    g.strokeStyle = 'rgb(232 234 237 / 0.55)'; g.lineWidth = 1; g.setLineDash([2, 3]);
     g.beginPath(); g.moveTo(p.l, Math.round(y) + 0.5); g.lineTo(p.l + p.w, Math.round(y) + 0.5); g.stroke();
     g.setLineDash([]);
   }
@@ -670,7 +670,7 @@ export class MapRenderer {
         w = widths(parts);
       }
       let x = Math.max(p.l + 8, p.l + p.w - 10 - total());
-      g.fillStyle = 'rgb(9 17 19 / 0.86)'; g.fillRect(x - 6, y - 10, total() + 12, 20);
+      g.fillStyle = 'rgb(10 11 13 / 0.86)'; g.fillRect(x - 6, y - 10, total() + 12, 20);
       g.fillStyle = st.color; g.fillRect(x - 6, y - 10, 2, 20);
       parts.forEach((part, i) => {
         g.font = FONT[part.role];
@@ -718,7 +718,7 @@ export class MapRenderer {
   private drawCrosshair(g: CanvasRenderingContext2D, p: Plot): void {
     const m = this.mouse!;
     if (m.x < 0 || m.x > p.w || m.y < 0 || m.y > p.h) return;
-    g.strokeStyle = 'rgb(213 227 224 / 0.35)'; g.lineWidth = 1; g.setLineDash([3, 4]);
+    g.strokeStyle = 'rgb(232 234 237 / 0.35)'; g.lineWidth = 1; g.setLineDash([3, 4]);
     g.beginPath(); g.moveTo(Math.round(m.x) + 0.5, 0); g.lineTo(Math.round(m.x) + 0.5, p.h);
     g.moveTo(0, Math.round(m.y) + 0.5); g.lineTo(this.w, Math.round(m.y) + 0.5); g.stroke();
     g.setLineDash([]);
@@ -757,7 +757,7 @@ export class MapRenderer {
     let bx = m.x + 16, by = m.y + 16;
     if (bx + bw > p.w - 4) bx = m.x - 16 - bw;
     if (by + bh > p.h - 4) by = m.y - 16 - bh;
-    g.fillStyle = 'rgb(12 23 26 / 0.94)'; g.fillRect(bx, by, bw, bh);
+    g.fillStyle = 'rgb(17 19 23 / 0.94)'; g.fillRect(bx, by, bw, bh);
     g.strokeStyle = PALETTE.rule2; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
     g.textBaseline = 'middle';
     rows.forEach((r, i) => {

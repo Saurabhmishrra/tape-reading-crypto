@@ -11,26 +11,31 @@ const level = (grade: Grade, over: Partial<GradedLevel> = {}): GradedLevel => ({
 const roles = (l: GradedLevel) => levelTagParts(l).map(p => p.role);
 
 describe('levelStyle', () => {
-  it('random is thin and dashed [6,5]', () => {
+  it('random is grey and dotted [2,4]', () => {
     const s = levelStyle({ state: 'random', d: 0, n: 80, source: 'live' });
-    expect(s.dash).toEqual([6, 5]);
-    expect(s.alpha).toBe(0.7);
-    expect(s.width).toBe(1);
-    expect(s.color).toBe('#6E8388');
+    expect(s.dash).toEqual([2, 4]);
+    expect(s.alpha).toBe(0.8);
+    expect(s.width).toBe(1.5);
+    expect(s.color).toBe('#8B929A');
   });
-  it('breaks and holds are solid; breaks is heavier and brighter', () => {
+  it('breaks is amber dashed [8,5]; holds is bone solid', () => {
     const b = levelStyle({ state: 'breaks', d: -0.4, n: 212, source: 'live' });
     const h = levelStyle({ state: 'holds', d: 0.12, n: 50, source: 'ref' });
-    expect(b.dash).toEqual([]);
+    expect(b.dash).toEqual([8, 5]);
     expect(h.dash).toEqual([]);
-    expect(b.width).toBe(1.5);
+    expect(b.width).toBe(2);
     expect(b.alpha).toBe(0.95);
-    expect(b.color).toBe('#E8B04A');
-    expect(h.color).toBe('#8FE3C8');
+    expect(b.color).toBe('#F5B83D');
+    expect(h.width).toBe(1.5);
+    expect(h.alpha).toBe(0.85);
+    expect(h.color).toBe('#F2EDE4');
   });
-  it('collecting is dotted [2,4]; exploratory draws as random', () => {
-    expect(levelStyle({ state: 'collecting', d: null, n: 7, source: 'live' }).dash).toEqual([2, 4]);
-    expect(levelStyle({ state: 'exploratory', d: 0.2, n: 70, source: 'live' }).dash).toEqual([6, 5]);
+  it('collecting is faint and dotted [1,5]; exploratory draws as random', () => {
+    const c = levelStyle({ state: 'collecting', d: null, n: 7, source: 'live' });
+    expect(c.dash).toEqual([1, 5]);
+    expect(c.alpha).toBe(0.6);
+    expect(c.width).toBe(1);
+    expect(levelStyle({ state: 'exploratory', d: 0.2, n: 70, source: 'live' }).dash).toEqual([2, 4]);
   });
 });
 
@@ -98,7 +103,7 @@ describe('hit rings', () => {
     const m = hitMark(hit, [lv], hit.t + 12_500)!;
     expect(m.t).toBe(hit.t);
     expect(m.price).toBe(45780);
-    expect(m.color).toBe('#E8B04A');
+    expect(m.color).toBe('#F5B83D');
     expect(m.alpha).toBeCloseTo(0.65, 10);
     expect(m.radius).toBeCloseTo(5 + 6 * 0.5, 10);
   });
@@ -107,7 +112,7 @@ describe('hit rings', () => {
     const m = hitMark(hit, [lv], hit.t + 60_000)!;
     expect(m.alpha).toBeCloseTo(0.35, 10);
     expect(m.radius).toBe(5);
-    expect(m.color).toBe('#8FE3C8');
+    expect(m.color).toBe('#F2EDE4');
   });
   it('skips a hit whose level is gone', () => {
     const lv = level({ state: 'breaks', d: -0.3, n: 100, source: 'live' }, { id: 'other' });

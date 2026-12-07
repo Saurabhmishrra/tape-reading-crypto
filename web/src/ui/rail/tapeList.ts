@@ -113,6 +113,8 @@ export class TapeList {
   private fillPrint(row: HTMLElement, p: TapePrint) {
     const coin = this.store.get().coin;
     row.className = `trow ${p.side}${p.usd >= BIG_USD[coin] ? ' big' : ''}`;
+    const alpha = Math.min(0.42, Math.max(0.06, 0.08 + 0.2 * Math.log10(p.usd / 25_000)));
+    row.style.setProperty('--a', alpha.toFixed(3));
     const cells: [string, string][] = [['tm num', istClock(p.t)], ['vn', shortVenue(p.venue)],
       ['pr num', fmtPx(coin, p.px)], ['sz num', fmtUsd(p.usd)]];
     row.replaceChildren(...cells.map(([cls, text]) => {

@@ -53,7 +53,7 @@ export function mountVenues(panel: HTMLElement, store?: Store) {
     if (!ctx || samples.length < 2) return canvas;
     const max = Math.max(...samples, 1);
     ctx.lineWidth = 2;
-    ctx.strokeStyle = '#8FE3C8';
+    ctx.strokeStyle = '#E8EAED';
     ctx.beginPath();
     samples.forEach((value, i) => {
       const x = (canvas.width - 4) * i / (samples.length - 1) + 2;

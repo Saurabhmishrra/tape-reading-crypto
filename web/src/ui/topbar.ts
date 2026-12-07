@@ -33,7 +33,7 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
   el.className = 'topbar';
   el.innerHTML = `
     <div class="mark" aria-label="Tape reading-Crypto">
-      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="6" width="2" height="6" fill="#5CC8E6"/><rect x="5" y="2" width="2" height="9" fill="#5CC8E6"/><rect x="9" y="9" width="2" height="8" fill="#EF8A74"/><rect x="13" y="5" width="2" height="5" fill="#5CC8E6"/></svg>
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="6" width="2" height="6" fill="#1FCB7A"/><rect x="5" y="2" width="2" height="9" fill="#1FCB7A"/><rect x="9" y="9" width="2" height="8" fill="#F2475B"/><rect x="13" y="5" width="2" height="5" fill="#1FCB7A"/></svg>
       <span class="w">Tape reading<span>-Crypto</span></span>
     </div>
     <div class="seg coin-switch" role="group" aria-label="Coin"></div>

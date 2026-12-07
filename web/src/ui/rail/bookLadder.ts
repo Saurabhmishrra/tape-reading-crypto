@@ -120,8 +120,8 @@ export function drawLadder(body: HTMLElement, rows: LadderRow[], o: LadderOpts):
       else row.append(cell);
     }
     const t = el('div', 'traded');
-    const b = el('i'); b.style.width = `${r.buyPx.toFixed(1)}px`; b.style.background = 'rgba(92,200,230,.7)';
-    const s = el('i'); s.style.width = `${r.sellPx.toFixed(1)}px`; s.style.background = 'rgba(239,138,116,.7)';
+    const b = el('i'); b.style.width = `${r.buyPx.toFixed(1)}px`; b.style.background = 'rgba(31,203,122,.7)';
+    const s = el('i'); s.style.width = `${r.sellPx.toFixed(1)}px`; s.style.background = 'rgba(242,71,91,.7)';
     t.append(b, s);
     row.append(t);
     nodes.push(row);

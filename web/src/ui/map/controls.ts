@@ -17,7 +17,7 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
       <span class="src map-reference"></span>
     </div>
     <div class="map-status" data-tone="idle"><i></i><span></span></div>
-    <div class="legend">Resting orders <b></b><span class="num" data-legend-lo>$50K</span><span>to</span><span class="num" data-legend-hi>$6M</span></div>
+    <div class="legend">Resting bids <b class="bids"></b>Resting asks <b class="asks"></b><span class="num" data-legend-lo>$50K</span><span>to</span><span class="num" data-legend-hi>$6M</span></div>
     <div class="map-toolbar">
       <div class="seg" role="group" aria-label="Chart range">
         <button type="button" data-range="5">5m</button>

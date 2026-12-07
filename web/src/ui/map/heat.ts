@@ -4,7 +4,8 @@ export type RGBA = [number, number, number, number];
 const hex = (h: string): [number, number, number] => [
   parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16),
 ];
-const RAMP = PALETTE.ramp.map(hex);
+const BID_RAMP = PALETTE.bidRamp.map(hex);
+const ASK_RAMP = PALETTE.askRamp.map(hex);
 const STOPS = PALETTE.rampStops;
 
 const mix = (a: readonly number[], b: readonly number[], t: number): [number, number, number] => [
@@ -20,14 +21,15 @@ function logT(usd: number, lo: number, hi: number): number {
   return Math.min(1, Math.max(0, (Math.log(usd) - a) / (b - a)));
 }
 
-/** Log-scaled colour for a resting-order USD size along the ramp. `usd <= 0` is transparent. */
-export function heatColor(usd: number, lo: number, hi: number): RGBA {
+/** Log-scaled colour for a resting-order USD size along the bid (green) or ask (red) ramp. `usd <= 0` is transparent. */
+export function heatColor(usd: number, lo: number, hi: number, side: 'bid' | 'ask'): RGBA {
   if (!(usd > 0)) return [0, 0, 0, 0];
   const t = logT(usd, lo, hi);
   let i = 1;
   while (i < STOPS.length - 1 && t > STOPS[i]!) i++;
   const k = (t - STOPS[i - 1]!) / (STOPS[i]! - STOPS[i - 1]!);
-  const c = mix(RAMP[i - 1]!, RAMP[i]!, k);
+  const ramp = side === 'bid' ? BID_RAMP : ASK_RAMP;
+  const c = mix(ramp[i - 1]!, ramp[i]!, k);
   return [c[0], c[1], c[2], 255];
 }
 
