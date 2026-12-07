@@ -54,6 +54,27 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .sound-thr { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .sound-thr select { background: var(--ink); color: var(--text); border: 1px solid var(--rule-2); border-radius: 3px; font: inherit; font-size: 12px; padding: 2px 4px; }
 .sound-vol { width: 80px; accent-color: var(--text); }
+.coin-switch { flex: none; }
+/* Desktop top bar: only the pace hint gives way (with an ellipsis); everything else keeps its size. */
+@media (min-width: 900px) {
+  .topbar > * { flex-shrink: 0; }
+  .topbar > .pace { flex-shrink: 1; min-width: 0; }
+  .pace > * { flex-shrink: 0; }
+  .pace > .pace-cap { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+/* Narrower desktops: drop the extras before the top bar runs out of room. */
+@media (min-width: 900px) and (max-width: 1799px) {
+  .topbar { gap: 18px; }
+  .lamp-dots, .sound-txt { display: none; }
+  .meter { width: 84px; }
+}
+@media (min-width: 900px) and (max-width: 1399px) {
+  .pace-cap { display: none; }
+}
+@media (min-width: 900px) and (max-width: 1279px) {
+  .sound-thr span, .sound-vol, .clock-v { display: none; }
+  .meter { width: 72px; }
+}
 
 /* Map cell and the strip cell (Task 29 fills it) */
 .map { grid-column: 1; grid-row: 2; position: relative; min-width: 0; min-height: 0; background: var(--ink); border-right: 1px solid var(--rule); }
