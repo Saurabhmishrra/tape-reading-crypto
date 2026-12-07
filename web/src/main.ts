@@ -28,6 +28,7 @@ import { renderNotes } from './ui/notes';
 import { mountPhone } from './ui/phone';
 import { mountTapeStrip } from './ui/strip/tapeStrip';
 import { mountTopbar } from './ui/topbar';
+import { FillSound } from './sound/fills';
 import { mountVenues } from './ui/venues';
 import type { WorkerIn, WorkerOut } from './worker/protocol';
 
@@ -35,7 +36,8 @@ const app = document.getElementById('app')!;
 const params = new URLSearchParams(location.search);
 const demoMode = params.get('demo') === '1';
 const store = createStore(params.get('coin') === 'ETH' ? 'ETH' : 'BTC');
-const top = mountTopbar(store, { onCoin: setCoin, demo: demoMode });
+const fills = new FillSound();
+const top = mountTopbar(store, { onCoin: setCoin, demo: demoMode, sound: fills });
 const drawer = mountDrawer(store);
 const lab = mountLab(drawer.panel('lab'), setCoin);
 const venues = mountVenues(drawer.panel('venues'), store);
@@ -227,9 +229,10 @@ function wireWorker() {
         store.pushHits(detectHits(data.items, gradedLevels, coin, hits));
         break;
       }
-      case 'tape': store.pushTape(data.items); break;
+      case 'tape': store.pushTape(data.items); fills.onTrades(data.items); break;
       case 'sweeps': {
         store.pushSweeps(data.items);
+        fills.onSweeps(data.items);
         const { gradedLevels, hits } = store.get();
         store.pushHits(detectHits(data.items, gradedLevels, coin, hits));
         break;

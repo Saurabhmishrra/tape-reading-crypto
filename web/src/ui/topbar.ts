@@ -3,6 +3,11 @@ import { gradeUpdatedAt, offlineLabel } from '../data/remote';
 import { sessionLabel } from '../session/clock';
 import type { Store } from '../app/state';
 import type { Coin } from '../types';
+import { THRESHOLDS, loadPrefs, savePrefs } from '../sound/fills';
+import { fmtUsd } from '../util/format';
+
+/** What the top bar needs from the fill sound player. */
+export interface SoundControl { setEnabled(on: boolean): void; setThreshold(usd: number): void; setVolume(v: number): void }
 
 export interface TopbarHandle {
   el: HTMLElement;
@@ -28,7 +33,7 @@ export function istClock(now: number): string {
   return `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())} IST`;
 }
 
-export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; demo?: boolean } = {}): TopbarHandle {
+export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; demo?: boolean; sound?: SoundControl } = {}): TopbarHandle {
   const el = document.createElement('header');
   el.className = 'topbar';
   el.innerHTML = `
@@ -46,6 +51,46 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
     </div>
     <div class="clock"><span class="clock-t num">--:--:-- IST</span><span class="clock-v"></span></div>
     <div class="grader" data-state="offline"><i></i><span class="grader-text"></span></div>`;
+
+  if (opts.sound) {
+    const sound = opts.sound;
+    const prefs = loadPrefs();
+    const box = document.createElement('div');
+    box.className = 'sound';
+    box.innerHTML = `
+      <button type="button" class="sound-btn" aria-pressed="false" aria-label="Sound off" title="Sound off"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h3l4-3v10l-4-3H2z" fill="currentColor"/><path class="waves" d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></button>
+      <label class="sound-thr"><span>Fills over</span><select aria-label="Fills over"></select></label>
+      <input class="sound-vol" type="range" min="0" max="1" step="0.05" aria-label="Volume">`;
+    const btn = box.querySelector<HTMLButtonElement>('.sound-btn')!;
+    const sel = box.querySelector<HTMLSelectElement>('select')!;
+    const vol = box.querySelector<HTMLInputElement>('.sound-vol')!;
+    for (const t of THRESHOLDS) {
+      const o = document.createElement('option');
+      o.value = String(t); o.textContent = fmtUsd(t);
+      sel.append(o);
+    }
+    sel.value = String(prefs.thr);
+    vol.value = String(prefs.vol);
+    sound.setThreshold(prefs.thr);
+    sound.setVolume(prefs.vol);
+    let on = false;
+    btn.addEventListener('click', () => {
+      on = !on;
+      btn.setAttribute('aria-pressed', String(on));
+      const text = on ? 'Sound on' : 'Sound off';
+      btn.setAttribute('aria-label', text); btn.title = text;
+      sound.setEnabled(on);
+    });
+    sel.addEventListener('change', () => {
+      sound.setThreshold(Number(sel.value));
+      savePrefs({ thr: Number(sel.value), vol: Number(vol.value) });
+    });
+    vol.addEventListener('input', () => {
+      sound.setVolume(Number(vol.value));
+      savePrefs({ thr: Number(sel.value), vol: Number(vol.value) });
+    });
+    el.append(box);
+  }
 
   const sw = el.querySelector<HTMLElement>('.coin-switch')!;
   for (const c of COINS) {

@@ -46,6 +46,15 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .grader[data-state='live'] i { background: var(--buy); }
 .grader[data-state='stale'] i { background: var(--breaks); }
 
+.sound { display: flex; align-items: center; gap: 10px; flex: none; }
+.sound-btn { display: flex; align-items: center; justify-content: center; width: 30px; height: 28px; border: 1px solid var(--rule-2); border-radius: 3px; color: var(--muted); }
+.sound-btn:hover { color: var(--text); border-color: var(--muted); }
+.sound-btn[aria-pressed='true'] { color: var(--text); background: var(--deck-2); border-color: var(--muted); }
+.sound-btn[aria-pressed='false'] .waves { display: none; }
+.sound-thr { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.sound-thr select { background: var(--ink); color: var(--text); border: 1px solid var(--rule-2); border-radius: 3px; font: inherit; font-size: 12px; padding: 2px 4px; }
+.sound-vol { width: 80px; accent-color: var(--text); }
+
 /* Map cell and the strip cell (Task 29 fills it) */
 .map { grid-column: 1; grid-row: 2; position: relative; min-width: 0; min-height: 0; background: var(--ink); border-right: 1px solid var(--rule); }
 .map-live { overflow: hidden; }
@@ -287,6 +296,8 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   .pace { order: 4; flex: 1 1 100%; margin-left: 0; flex-wrap: wrap; gap: 4px 10px; }
   .clock-v { order: 5; flex: 1 1 auto; font-size: 11px; color: var(--muted); white-space: normal; }
   .grader { order: 6; }
+  .sound { order: 7; margin-left: auto; }
+  .sound-vol { display: none; }
   .nearest { display: block; padding: 10px 12px; border-bottom: 1px solid var(--rule); }
   .map { height: max(300px, 52vh); border-right: 0; }
   /* The toolbar sits under the HUD and status line, never over them. */
