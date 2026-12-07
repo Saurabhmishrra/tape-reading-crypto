@@ -35,6 +35,8 @@ export class VenueBook {
   private cached: Partial<Record<BookSide, Order[]>> = {};
   private primary: Partial<Record<BookSide, Order[]>> = {};
   private extension: BookMsg | null = null;
+  /** Extension size by price, built on first lookup; dropped when the extension changes. */
+  private extSizes: Partial<Record<BookSide, Map<number, number>>> = {};
   private lastSeq: number | undefined;
   private covBid: number | null = null;
   private covAsk: number | null = null;
@@ -108,6 +110,7 @@ export class VenueBook {
   extend(msg: BookMsg | null) {
     if (this.extension === msg) return;
     this.extension = msg;
+    this.extSizes = {};
     this.cached = {};
   }
 
@@ -117,6 +120,7 @@ export class VenueBook {
     this.cached = {};
     this.primary = {};
     this.extension = null;
+    this.extSizes = {};
     this.checksum = undefined;
     this.guess?.reset();
     this.lastSeq = undefined;
@@ -147,6 +151,7 @@ export class VenueBook {
     this.linked = state.linked;
     this.needsSnapshot = state.needsSnapshot;
     this.extension = state.extension;
+    this.extSizes = {};
     if (state.checksum) this.checksum = { bids: new Map(state.checksum.bids), asks: new Map(state.checksum.asks) };
     // Older captures have no coverage: fall back to the outermost level restored.
     this.covBid = state.coverage ? state.coverage.bid : edge(state.bids, Math.min);
@@ -183,9 +188,15 @@ export class VenueBook {
     const bid = side === 'bid';
     const size = (bid ? this.bids : this.asks).get(px);
     if (size !== undefined) return this.guess?.orders(side, px) ?? [size];
-    const tail = this.extension && (bid ? this.extension.bids : this.extension.asks);
-    const extra = tail?.find(([p, s]) => p === px && s > 0);
-    return extra ? [extra[1]] : [];
+    if (!this.extension) return [];
+    let sizes = this.extSizes[side];
+    if (!sizes) {
+      sizes = this.extSizes[side] = new Map();
+      // The first positive entry for a price wins, as the old linear scan did.
+      for (const [p, s] of bid ? this.extension.bids : this.extension.asks) if (s > 0 && !sizes.has(p)) sizes.set(p, s);
+    }
+    const extra = sizes.get(px);
+    return extra === undefined ? [] : [extra];
   }
 
   bestBid() { return this.levels('bid')[0]?.[0] ?? null; }

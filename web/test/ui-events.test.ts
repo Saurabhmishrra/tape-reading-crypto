@@ -267,6 +267,14 @@ describe('ladder', () => {
     const nearFar = Math.floor((99_855 - L.p0) / 10); // 15 bins below mid's bin: still detailed
     expect(nearFar).toBe(LADDER_HALF - ORDER_HALF);
   });
+  it('orders: an OKX supplement level inside the window is one order with the okx_perp index', () => {
+    const a = book('okx_perp', [[99_995, 1]], [[100_005, 1]]);
+    a.extend({ kind: 'snapshot', venue: 'okx_perp', coin: 'BTC', t: 1, seq: 1, bids: [[99_900, 7]], asks: [[100_150, 8]] } as never);
+    const L = ladderBins([a], 'BTC', 100_000), o = L.orders!;
+    const okx = VENUES.findIndex(v => v.id === 'okx_perp');
+    expect(o.bids[Math.floor((99_900 - L.p0) / 10) - o.lo]!.top).toEqual([[7 * 99_900, okx]]);
+    expect(o.asks[Math.floor((100_150 - L.p0) / 10) - o.lo]!.top).toEqual([[8 * 100_150, okx]]);
+  });
   it('orders: no books gives all-null arrays and does not throw', () => {
     const L = ladderBins([], 'BTC', 100_000);
     expect(L.orders!.bids.every(x => x === null)).toBe(true);
