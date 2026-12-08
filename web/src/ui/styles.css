@@ -12,11 +12,11 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
-/* The grid: map, strip and rail share it; the rail spans the map and strip rows. */
+/* The grid: map, panes and rail share it; the rail spans the map and strip rows. */
 #app {
   display: grid; height: 100vh; height: 100dvh;
   grid-template-columns: minmax(0, 1fr) 396px;
-  grid-template-rows: 50px minmax(0, 1fr) 240px auto;
+  grid-template-rows: 50px minmax(0, 1fr) clamp(240px, 32vh, 360px) auto;
 }
 
 /* Top bar */
@@ -80,11 +80,21 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   .meter { width: 72px; }
 }
 
-/* Map cell and the strip cell (Task 29 fills it) */
+/* Map cell (header above the plot) and the pane stack cell below it */
 .map { grid-column: 1; grid-row: 2; position: relative; min-width: 0; min-height: 0; background: var(--ink); border-right: 1px solid var(--rule); }
-.map-live { overflow: hidden; }
+.map-live { overflow: hidden; display: flex; flex-direction: column; }
+.map-plot { position: relative; flex: 1 1 0; min-height: 0; }
 .map-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.strip { grid-column: 1; grid-row: 3; position: relative; min-width: 0; min-height: 0; background: var(--deck); border-right: 1px solid var(--rule); border-top: 1px solid var(--rule-2); }
+.panes { grid-column: 1; grid-row: 3; position: relative; min-width: 0; min-height: 0; background: var(--deck); border-right: 1px solid var(--rule); border-top: 1px solid var(--rule-2); }
+.panes-stack { position: absolute; inset: 0; display: grid; grid-template-rows: repeat(var(--pane-count, 4), minmax(0, 1fr)) 22px; }
+.pane { position: relative; min-height: 0; border-bottom: 1px solid var(--rule); }
+.pane-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pane-title { position: absolute; left: 10px; top: 3px; font-size: 11px; color: var(--muted); pointer-events: none; white-space: nowrap; }
+.pane-title:empty { display: none; }
+.panes-axis { position: relative; min-height: 0; }
+.panes-axis-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.axis-legend-host { position: absolute; left: 8px; top: 0; bottom: 0; display: flex; align-items: center; }
+.axis-legend-host .legend { background: none; padding: 0; }
 
 /* The research panel opens over the full workspace from a single desktop footer row. */
 .bottom-bar {
@@ -262,32 +272,27 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   .trow.fresh { animation: fresh 600ms ease-out; }
 }
 @keyframes fresh { from { box-shadow: inset 0 0 0 999px rgb(232 234 237 / .12); } to { box-shadow: inset 0 0 0 999px rgb(232 234 237 / 0); } }
-/* Map overlays: HUD, status, legend and the quiet toolbar sit over the canvas (mockup .hud, .legend) */
-.map-overlay { position: absolute; inset: 0; pointer-events: none; }
-.map-head {
-  position: absolute; left: 14px; right: calc(var(--map-axis-size, 69px) + 12px); top: 10px;
-  display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px;
+/* Chart header: a 36 px bar in normal flow above the plot (mockup .hud, .legend) */
+.chart-header {
+  flex: none; height: 36px; display: flex; align-items: center; gap: 12px; padding: 0 12px 0 14px;
+  background: var(--ink); border-bottom: 1px solid var(--rule); overflow: hidden;
 }
-.map-market { display: grid; justify-items: start; gap: 5px; flex: 1 1 260px; min-width: 0; max-width: 100%; }
-.hud { display: flex; align-items: baseline; gap: 10px; min-width: 0; max-width: 100%; padding: 3px 8px; background: rgb(10 11 13 / .85); border-radius: 3px; }
-.hud .coin { font-weight: 700; font-size: 13px; white-space: nowrap; }
-.hud .px { flex: none; font-size: clamp(16px, 2.5vw, 22px); font-weight: 500; letter-spacing: -.02em; font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.hud .src { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
-.map-status { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); padding: 1px 8px; background: rgb(10 11 13 / .85); border-radius: 3px; }
+.map-market { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 1 1 auto; overflow: hidden; white-space: nowrap; }
+.map-market .coin { font-weight: 700; font-size: 13px; }
+.map-market .px { flex: none; font-size: 17px; font-weight: 500; letter-spacing: -.02em; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.map-market .src { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
+.map-status { display: flex; align-self: center; align-items: center; gap: 6px; flex: none; font-size: 11px; color: var(--muted); }
 .map-status i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
 .map-status[data-tone='ok'] i { background: var(--buy); }
 .map-status[data-tone='warn'] i { background: var(--breaks); }
-.legend {
-  position: absolute; left: 14px; bottom: 12px; max-width: calc(100% - var(--map-axis-size, 69px) - 26px);
-  display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px;
-  font-size: 11px; color: var(--muted); padding: 3px 8px; background: rgb(10 11 13 / .85); border-radius: 3px;
-}
+.legend { display: flex; flex: none; align-items: center; gap: 3px 10px; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .legend-group { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.legend b { width: clamp(18px, 9vw, 120px); height: 6px; border-radius: 1px; border: 1px solid var(--rule); }
+.legend b { width: clamp(18px, 6vw, 72px); height: 6px; border-radius: 1px; border: 1px solid var(--rule); }
 .legend b.bids { background: linear-gradient(90deg, #0A0B0D, #07261A 25%, #0B5E3B 55%, #1FCB7A 82%, #D9FFEA); }
 .legend b.asks { background: linear-gradient(90deg, #0A0B0D, #2B0B11 25%, #7A1626 55%, #F2475B 82%, #FFE3E7); }
-.map-toolbar { display: flex; max-width: 100%; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; pointer-events: auto; }
-.map-toolbar [hidden] { display: none; }
+.map-toolbar { display: flex; flex: none; gap: 8px; }
+.chart-header > [data-back-to-live] { flex: none; }
+.chart-header [hidden] { display: none; }
 .price-auto {
   position: absolute; right: 4px; bottom: 6px; width: calc(var(--map-axis-size, 69px) - 8px); padding: 2px 0;
   font-size: 11px; font-weight: 500; color: var(--text); background: var(--deck-2);
@@ -295,7 +300,6 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 }
 .price-auto[hidden] { display: none; }
 .price-auto:hover { background: var(--rule-2); }
-.map-toolbar .seg { background: rgb(10 11 13 / .85); }
 .map-toolbar .seg button { padding: 3px 9px; font-size: 11px; }
 .map-toolbar .seg button:hover { color: var(--text); }
 
@@ -352,14 +356,6 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .research-slider { display: flex; align-items: center; flex: 1 1 320px; gap: 9px; white-space: nowrap; }
 .research-slider input { flex: 1; min-width: 50px; accent-color: var(--text); }
 .research-slider output { font-family: var(--mono); min-width: 78px; }
-/* Tape strip (Task 29) */
-.strip-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.strip-title { position: absolute; left: 14px; right: 200px; top: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--muted); pointer-events: none; }
-.strip-title strong { color: var(--text); font-weight: 500; }
-.strip-switch { position: absolute; right: 8px; top: 5px; background: rgb(17 19 23 / .85); }
-.strip-switch button { padding: 3px 9px; font-size: 11px; }
-.strip-switch button:hover { color: var(--text); }
-
 /* Phone block: nearest levels and the Panels select exist only under 900 px */
 .nearest, .phone-panels { display: none; }
 .nearest-wait { color: var(--muted); font-size: 12px; }
@@ -397,11 +393,10 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   .sound { order: 7; margin-left: auto; }
   .sound-vol { display: none; }
   .map { height: max(300px, 52vh); border-right: 0; }
-  .map-head { display: grid; justify-content: stretch; left: 12px; right: 8px; }
-  .map-toolbar { margin-inline-start: 0; }
-  .strip { height: 200px; border-right: 0; }
-  .strip-switch { display: none; }
-  .strip-title { right: 14px; }
+  .chart-header { height: auto; min-height: 36px; flex-wrap: wrap; gap: 4px 12px; padding: 6px 12px; overflow: visible; }
+  .map-toolbar { flex-wrap: wrap; }
+  .legend { flex-wrap: wrap; }
+  .panes { height: 200px; border-right: 0; }
   .rail { display: block; border-left: 0; border-top: 1px solid var(--rule); }
   .ladder { display: none; }
   .tape-expand { display: none; }

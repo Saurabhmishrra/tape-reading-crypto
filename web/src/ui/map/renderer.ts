@@ -11,7 +11,7 @@ import { PHONE_QUERY } from '../phone';
 import { CLICK_PX, clampTime, liveWindow, type DataSpan } from './viewLimits';
 
 export interface View { t0: number; t1: number; p0: number; p1: number }
-export type ChartLayer = 'trades' | 'liquidations' | 'levels';
+export type ChartLayer = 'trades' | 'liquidations' | 'sweeps' | 'levels';
 type Plot = { l: number; t: number; w: number; h: number };
 type PriceTick = { price: number; label: string };
 export type GradedLevel = Level & { grade: Grade };
@@ -27,7 +27,7 @@ export interface MapHooks {
 }
 
 const MIN_AXIS_W = 69;
-const AXIS_H = 4; // a thin gutter: the tape strip below carries the time labels
+const AXIS_H = 4; // a thin gutter: the shared time axis below the panes carries the time labels
 const CANDLE_MS = 60_000;
 const NEARBY_LEVEL_DISTANCE = .008;
 const MIN_SPAN = CANDLE_MS;
@@ -73,7 +73,7 @@ export class MapRenderer {
   private timeWindow: number;
   private lastPrice = 0;
   private snapshotPrice = 0;
-  private layers: Record<ChartLayer, boolean> = { trades: true, liquidations: true, levels: true };
+  private layers: Record<ChartLayer, boolean> = { trades: true, liquidations: true, sweeps: true, levels: true };
 
   private cols: Array<GridColumn | undefined> = [];
   private colT0 = 0;

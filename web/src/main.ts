@@ -30,7 +30,7 @@ import { mountNearest } from './ui/nearest';
 import { demoLadder } from './dev/demoLadder';
 import { renderNotes } from './ui/notes';
 import { mountPhone } from './ui/phone';
-import { mountTapeStrip } from './ui/strip/tapeStrip';
+import { mountPaneStack } from './ui/panes/stack';
 import { mountTopbar } from './ui/topbar';
 import { FillSound } from './sound/fills';
 import { mountVenues } from './ui/venues';
@@ -49,16 +49,17 @@ const venues = mountVenues(drawer.panel('venues'), store);
 const research = mountResearch(drawer.panel('flow'), drawer.panel('replay'), drawer.panel('study'), demoMode,
   on => worker?.postMessage({ kind: 'record', on } satisfies WorkerIn));
 drawer.el.addEventListener('research:change', event => research.show((event as CustomEvent<string>).detail));
-// Under 900 px the drawer gives way to the nearest-levels block and the Panels select (the strip is forced to two lanes).
+// Under 900 px the drawer gives way to the nearest-levels block and the Panels select (the pane stack shows two panes).
 const nearest = mountNearest(store);
-const phone = mountPhone({ drawer, onShow: id => research.show(id), onPhone: on => strip.forceMode(on ? 'market' : null) });
+const phone = mountPhone({ drawer, onShow: id => research.show(id) });
 // Layout A grid cells.
 const mapCell = document.createElement('section');
 mapCell.className = 'map map-live';
 mapCell.setAttribute('aria-label', 'Liquidity map');
-mapCell.innerHTML = `<canvas class="map-canvas" role="img"></canvas>`;
-const stripCell = document.createElement('section');
-stripCell.className = 'strip';
+mapCell.innerHTML = `<div class="map-plot"><canvas class="map-canvas" role="img"></canvas></div>`;
+const panesCell = document.createElement('section');
+panesCell.className = 'panes';
+panesCell.setAttribute('aria-label', 'Flow panes');
 const rail = document.createElement('aside');
 rail.className = 'rail';
 const ladderCell = document.createElement('section');
@@ -74,24 +75,23 @@ rail.append(ladderCell, tapeCell, eventsCell);
 const bottomBar = document.createElement('div');
 bottomBar.className = 'bottom-bar';
 bottomBar.append(drawer.el, mountMusic(), mountFooter());
-app.append(top.el, nearest, mapCell, stripCell, rail, phone.el, bottomBar);
+app.append(top.el, nearest, mapCell, panesCell, rail, phone.el, bottomBar);
 
 const canvas = mapCell.querySelector<HTMLCanvasElement>('canvas')!;
 canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simulated orders and trades'
   : 'Live liquidity heatmap with candles, large trades, graded levels, and level hits');
-const strip = mountTapeStrip(stripCell, store);
+const panes = mountPaneStack(panesCell, 4);
 phone.init();
 mountBookLadder(ladderCell, store);
 new TapeList(tapeCell, store, 'trades');
 new TapeList(eventsCell, store, 'events');
 const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');
-const chart = mountChartControls(mapCell, map, demoMode);
+const chart = mountChartControls(mapCell, map, demoMode, panes.root.querySelector<HTMLElement>('.axis-legend-host'));
 canvas.addEventListener('map:zoom', chart.clearRangeSelection);
 store.on('hits', hits => map.setHits(hits));
 document.addEventListener('visibilitychange', () => {
   const hidden = document.visibilityState === 'hidden';
   map.setPaused(hidden);
-  strip.setPaused(hidden);
   worker?.postMessage({ kind: 'visibility', hidden } satisfies WorkerIn);
   if (!hidden && !demoMode) restoreSharedDepth(lastObservedDepth);
 });
@@ -322,7 +322,7 @@ function wireWorker() {
         store.pushHits(detectHits(data.items, gradedLevels, coin, hits));
         break;
       }
-      case 'lanes': store.set({ lanes: data }); break;
+      case 'lanes': break; // The CVD panes (Task 5) consume this message; the old tape strip is gone.
       case 'pace': store.set({ pace: data }); break;
       case 'ladder': store.set({ ladder: data }); break;
       case 'liqs': map.addLiqs(data.items); break;

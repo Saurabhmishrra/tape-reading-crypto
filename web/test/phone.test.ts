@@ -5,7 +5,6 @@ import type { GradedLevel } from '../src/ui/map/renderer';
 import { mountDrawer } from '../src/ui/drawer';
 import { nearestLevels, mountNearest } from '../src/ui/nearest';
 import { mountPhone } from '../src/ui/phone';
-import { TapeStrip } from '../src/ui/strip/tapeStrip';
 
 
 // happy-dom has no Option constructor; the browsers do.
@@ -111,26 +110,5 @@ describe('phone panels select', () => {
     drawer.select('flow');
     expect(drawer.panel('flow').hidden).toBe(false);
     expect(drawer.panel('lab').hidden).toBe(true);
-  });
-});
-
-describe('strip mode on the phone', () => {
-  const mem = () => {
-    const m = new Map<string, string>();
-    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); } } as unknown as Storage;
-  };
-  it('forces two lanes without touching the saved choice, and restores the last mode', () => {
-    const s = mem();
-    const strip = new TapeStrip(document.createElement('canvas'), createStore('BTC'), s);
-    expect(strip.mode).toBe('venue');
-    strip.forceMode('market');
-    expect(strip.mode).toBe('market');
-    expect(s.getItem('trc.strip.mode')).toBeNull();
-    strip.forceMode(null);
-    expect(strip.mode).toBe('venue');
-    strip.setMode('market');
-    strip.forceMode('market');
-    strip.forceMode(null);
-    expect(strip.mode).toBe('market');
   });
 });
