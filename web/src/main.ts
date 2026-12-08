@@ -16,7 +16,7 @@ import { fetchVenueKlines } from './engine/candles';
 import { REFERENCE_ORDER } from './engine/reference';
 import { gradeFor } from './grade/gradeFor';
 import { hourOfWeekProfile, utcHourOfWeek } from './session/clock';
-import type { Coin, GridColumn, Level, Scorecard, VenueId } from './types';
+import type { Candle, Coin, GridColumn, Level, Scorecard, VenueId } from './types';
 import { mountDrawer } from './ui/drawer';
 import { mountFooter } from './ui/footer';
 import { mountMusic } from './ui/music';
@@ -32,6 +32,7 @@ import { renderNotes } from './ui/notes';
 import { mountPhone } from './ui/phone';
 import { mountPaneStack } from './ui/panes/stack';
 import { mountCvdPanes } from './ui/panes/cvdPanes';
+import { mountPositioningPanes } from './ui/panes/positioningPanes';
 import { mountTopbar } from './ui/topbar';
 import { FillSound } from './sound/fills';
 import { mountVenues } from './ui/venues';
@@ -83,6 +84,14 @@ canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simula
   : 'Live liquidity heatmap with candles, large trades, graded levels, and level hits');
 const panes = mountPaneStack(panesCell, 4);
 const cvd = mountCvdPanes(panes, { demo: demoMode });
+let recentCandles: Candle[] = []; // 1-minute closes price Bybit's open interest when Binance's own price is missing
+const positioning = mountPositioningPanes(panes, {
+  demo: demoMode,
+  fallbackPrice: t => {
+    for (let i = recentCandles.length - 1; i >= 0; i--) if (recentCandles[i]!.t <= t) return recentCandles[i]!.c;
+    return null;
+  },
+});
 phone.init();
 mountBookLadder(ladderCell, store);
 new TapeList(tapeCell, store, 'trades');
@@ -178,6 +187,8 @@ function setCoin(next: Coin) {
   if (market) rememberMarket(market);
   store.setCoin(next);
   cvd.setCoin(next);
+  recentCandles = [];
+  positioning.setCoin(next);
   if (market && store.get().ladderVenue !== 'all' && !market.feeds[store.get().ladderVenue as VenueId]) {
     store.set({ ladderVenue: 'all' });
   }
@@ -306,6 +317,7 @@ function wireWorker() {
         break;
       case 'candles': {
         candleVenue = data.venue;
+        recentCandles = data.candles;
         map.setCandles(data.candles);
         if (!store.get().lastPx) chart.setQuote(coin, data.candles.at(-1)?.c ?? null);
         showSource(null);

@@ -191,3 +191,16 @@ describe('time axis', () => {
     expect(labels.every(l => /^\d\d:\d\d$/.test(l))).toBe(true);
   });
 });
+
+describe('pane stack resize', () => {
+  it('tells the panes to repaint when the stack is resized (a height-only change with a paused view)', () => {
+    const cell = document.createElement('section');
+    cell.getBoundingClientRect = () => rect(900);
+    document.body.append(cell);
+    const stack = mountPaneStack(cell, 4);
+    const seen = vi.fn();
+    stack.root.addEventListener('panes:change', seen);
+    observers.forEach(fit => fit());
+    expect(seen).toHaveBeenCalled();
+  });
+});

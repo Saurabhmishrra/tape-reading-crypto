@@ -16,6 +16,12 @@ export interface PaneSpec {
   fill?: 'signed';
   series: PaneSeries[];
   bars?: Array<{ t: number; v: number }>;
+  /** `grey`: light grey up, dark grey down (default: green up, red down). */
+  barTone?: 'grey';
+  /** Share of the plot height (0..1) at the bottom given to the bars, with their own scale; the lines use the rest. */
+  barBand?: number;
+  /** Draw a faint line at this value when it is inside the scale. */
+  ref?: number;
 }
 
 const TITLE_H = 20; // the title row sits above the plot
@@ -67,19 +73,32 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, ho
   if (span <= 0 || view.plotWidth <= 0) return;
   const left = view.plotLeft, right = view.plotLeft + view.plotWidth;
   const top = TITLE_H, bottom = Math.max(top + 1, h - PAD_B);
+  const banded = !!spec.barBand && !!spec.bars?.length;
+  const lineBottom = banded ? bottom - (bottom - top) * spec.barBand! - 0 : bottom;
   const x = (t: number) => left + (t - view.t0) / span * view.plotWidth;
 
   let lo = Infinity, hi = -Infinity;
   const take = (v: number) => { if (v < lo) lo = v; if (v > hi) hi = v; };
   for (const s of spec.series) for (const p of s.points) if (p && p.t >= view.t0 && p.t <= view.t1) take(p.v);
   for (const b of spec.bars ?? []) if (b.t >= view.t0 && b.t <= view.t1) take(b.v);
-  if (spec.bars?.length) take(0);
+  if (spec.bars?.length && !banded) take(0);
+  if (banded) { lo = Infinity; hi = -Infinity; for (const s of spec.series) for (const p of s.points) if (p && p.t >= view.t0 && p.t <= view.t1) take(p.v); }
   if (lo === Infinity) { drawHover(g, x, h, view, hoverT); return; }
   if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
   const pad = (hi - lo) * .08;
   lo -= pad; hi += pad;
-  const y = (v: number) => bottom - (v - lo) / (hi - lo) * (bottom - top);
-  const zeroY = Math.min(bottom, Math.max(top, y(0)));
+  const y = (v: number) => lineBottom - (v - lo) / (hi - lo) * (lineBottom - top);
+  const zeroY = Math.min(lineBottom, Math.max(top, y(0)));
+  // The bars' own scale (banded): zero in the band, symmetric about the largest change.
+  const bandTop = lineBottom + 6;
+  let by = (_v: number) => zeroY;
+  if (banded) {
+    let m = 0;
+    for (const b of spec.bars!) if (b.t >= view.t0 && b.t <= view.t1) m = Math.max(m, Math.abs(b.v));
+    m = (m || 1) * 1.1;
+    by = (v: number) => bandTop + (m - v) / (2 * m) * (bottom - bandTop);
+  }
+  const barZeroY = banded ? by(0) : zeroY;
 
   g.save();
   g.beginPath(); g.rect(left, 0, right - left, h); g.clip();
@@ -87,13 +106,22 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, ho
     g.strokeStyle = PALETTE.rule2; g.lineWidth = 1;
     g.beginPath(); g.moveTo(left, Math.round(zeroY) + .5); g.lineTo(right, Math.round(zeroY) + .5); g.stroke();
   }
+  if (spec.ref !== undefined && lo < spec.ref && hi > spec.ref) {
+    g.strokeStyle = PALETTE.rule2; g.lineWidth = 1;
+    const ry = Math.round(y(spec.ref)) + .5;
+    g.beginPath(); g.moveTo(left, ry); g.lineTo(right, ry); g.stroke();
+  }
+  if (banded) {
+    g.strokeStyle = PALETTE.rule; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(left, Math.round(barZeroY) + .5); g.lineTo(right, Math.round(barZeroY) + .5); g.stroke();
+  }
   if (spec.bars?.length) {
     const bw = Math.max(1, view.plotWidth / Math.max(1, span / barStep(spec.bars)) - 1);
     for (const b of spec.bars) {
       if (b.t < view.t0 - span * .02 || b.t > view.t1 + span * .02) continue;
-      g.fillStyle = b.v >= 0 ? PALETTE.buy : PALETTE.sell;
-      const yv = y(b.v);
-      g.fillRect(x(b.t) - bw / 2, Math.min(yv, zeroY), bw, Math.max(1, Math.abs(yv - zeroY)));
+      g.fillStyle = spec.barTone === 'grey' ? (b.v >= 0 ? PALETTE.muted : PALETTE.faint) : b.v >= 0 ? PALETTE.buy : PALETTE.sell;
+      const yv = banded ? by(b.v) : y(b.v);
+      g.fillRect(x(b.t) - bw / 2, Math.min(yv, barZeroY), bw, Math.max(1, Math.abs(yv - barZeroY)));
     }
   }
   spec.series.forEach((s, i) => {
@@ -116,10 +144,10 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, ho
   g.textAlign = 'left';
   const step = niceStep((hi - lo) / 3);
   const lastV = valueAt(spec.series[0], null);
-  const tagY = lastV === null ? null : Math.min(bottom - 8, Math.max(top + 8, y(lastV)));
+  const tagY = lastV === null ? null : Math.min(lineBottom - 8, Math.max(top + 8, y(lastV)));
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
     const yy = Math.round(y(v)) + .5;
-    if (yy < top + 6 || yy > bottom - 6 || (tagY !== null && Math.abs(yy - tagY) < 12)) continue;
+    if (yy < top + 6 || yy > lineBottom - 6 || (tagY !== null && Math.abs(yy - tagY) < 12)) continue;
     g.fillStyle = PALETTE.faint;
     g.fillText(spec.format(Math.abs(v) < step / 1e6 ? 0 : v), right + 6, yy);
   }
@@ -130,12 +158,17 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, ho
     g.fillStyle = PALETTE.ink;
     g.fillText(spec.format(lastV), right + 6, yy + .5, Math.max(0, w - right - 10));
   }
+  const placed: number[] = []; // label rows already used, so close lines keep readable labels
   spec.series.forEach(s => {
     const end = [...s.points].reverse().find(p => p);
     if (!s.label || !end) return;
+    const want = Math.min(lineBottom - 6, Math.max(top + 6, y(end.v) - 9));
+    const row = [0, 11, -11, 22, -22].map(d => want + d)
+      .find(c => c >= top + 6 && c <= lineBottom - 6 && placed.every(p => Math.abs(p - c) >= 11)) ?? want;
+    placed.push(row);
     g.fillStyle = PALETTE.muted;
     g.textAlign = 'right';
-    g.fillText(s.label, Math.min(right - 4, x(end.t) - 4), Math.min(bottom - 6, Math.max(top + 6, y(end.v) - 9)));
+    g.fillText(s.label, Math.min(right - 4, x(end.t) - 4), row);
     g.textAlign = 'left';
   });
   drawHover(g, x, h, view, hoverT);

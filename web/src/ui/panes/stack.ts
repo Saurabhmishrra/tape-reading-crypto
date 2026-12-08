@@ -104,7 +104,11 @@ export function mountPaneStack(cell: HTMLElement, count: number): PaneStack {
   window.addEventListener('map:view', onView);
   phoneQuery?.addEventListener('change', sync);
   if (typeof ResizeObserver !== 'undefined') {
-    const observer = new ResizeObserver(() => { place(); schedule(); });
+    const observer = new ResizeObserver(() => {
+      place(); schedule();
+      // A height-only resize while the view is paused sends no map:view; tell the panes to repaint.
+      root.dispatchEvent(new CustomEvent('panes:change'));
+    });
     observer.observe(cell);
     observer.observe(legendHost);
   }
