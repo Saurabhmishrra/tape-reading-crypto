@@ -100,6 +100,7 @@ const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');
 const chart = mountChartControls(mapCell, map, demoMode, panes.root.querySelector<HTMLElement>('.axis-legend-host'));
 canvas.addEventListener('map:zoom', chart.clearRangeSelection);
 store.on('hits', hits => map.setHits(hits));
+store.on('sweeps', sweeps => map.setSweeps(sweeps, store.get().coin));
 document.addEventListener('visibilitychange', () => {
   const hidden = document.visibilityState === 'hidden';
   map.setPaused(hidden);

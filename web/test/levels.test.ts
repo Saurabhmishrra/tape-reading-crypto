@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { gradeWords, hitAlpha, hitMark, levelName, levelStyle } from '../src/ui/map/levels';
+import { mergeTags } from '../src/ui/map/tags';
 import type { Grade } from '../src/grade/gradeFor';
 import type { GradedLevel } from '../src/ui/map/renderer';
 import type { Hit } from '../src/app/hits';
@@ -87,5 +88,22 @@ describe('hit rings', () => {
     const lv = level({ state: 'breaks', d: -0.3, n: 100, source: 'live' }, { id: 'other' });
     expect(hitMark(hit, [lv], hit.t)).toBeNull();
     expect(hitMark(hit, [], hit.t)).toBeNull();
+  });
+});
+
+describe('mergeTags', () => {
+  const yOf = (p: number) => (110 - p) * 19.8;
+  const lv = (id: string, price: number, state: Grade['state'] = 'random') =>
+    level({ state, d: 0, n: 50, source: 'live' }, { id, price, name: id });
+  it('keeps far levels apart, exactly on their prices', () => {
+    const tags = mergeTags([lv('A', 100), lv('B', 98)], yOf);
+    expect(tags.map(t => [t.name, t.y])).toEqual([['A', yOf(100)], ['B', yOf(98)]]);
+  });
+  it('merges chains whose merged box then crowds a neighbour', () => {
+    const tags = mergeTags([lv('A', 100), lv('B', 99.5), lv('C', 99)], yOf);
+    expect(tags).toHaveLength(1);
+    expect(tags[0]!.levels).toHaveLength(3);
+    expect(tags[0]!.y).toBeCloseTo(yOf(99.5), 6);
+    expect(tags[0]!.name).toBe('A · B +1');
   });
 });

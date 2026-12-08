@@ -12,6 +12,12 @@ const FUTURE_FRAME_MS = 2000;
 const SWEEP_USD = { BTC: { multi: 250_000, single: 1_000_000 }, ETH: { multi: 100_000, single: 400_000 },
   other: { multi: 50_000, single: 200_000 } };
 
+/** Mark size for a sweep: 0 below 2x the coin's multi-venue threshold, 1 below 8x, 2 from there. */
+export function sweepStep(coin: Coin, usd: number): 0 | 1 | 2 {
+  const { multi } = SWEEP_USD[coin === 'BTC' || coin === 'ETH' ? coin : 'other'];
+  return usd < 2 * multi ? 0 : usd < 8 * multi ? 1 : 2;
+}
+
 type Side = Trade['side'];
 interface Totals { first: number; extreme: number; usd: number; count: number }
 const venueOrder = VENUES.map(v => v.id);

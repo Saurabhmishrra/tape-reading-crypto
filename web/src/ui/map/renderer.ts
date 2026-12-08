@@ -1,11 +1,14 @@
-import type { Candle, GridColumn, Level, Liq, Trade } from '../../types';
+import type { Candle, Coin, GridColumn, Level, Liq, Trade } from '../../types';
 import type { Grade } from '../../grade/gradeFor';
 import type { Hit } from '../../app/hits';
 import { fmtUsd } from '../../util/format';
+import { sweepStep, type Sweep } from '../../engine/sweeps';
+import { noteFor } from '../rail/notes';
 import { fullPrice } from '../../app/ladderModel';
 import { autoWindow, heatColor, visibleWindow } from './heat';
 import { pruneBefore, stripGeometry } from './strip';
-import { HIT_FADE_MS, hitMark, levelName, levelStyle } from './levels';
+import { HIT_FADE_MS, hitMark, levelName, levelState, levelStyle } from './levels';
+import { mergeTags, TAG_H, type MergedTag } from './tags';
 import { FONT_NUM, FONT_UI, PALETTE } from './palette';
 import { PHONE_QUERY } from '../phone';
 import { HOVER_STROKE, currentHover, drawHoverLine, onHover, setHover } from '../crosshair';
@@ -28,6 +31,8 @@ export interface MapHooks {
 }
 
 const MIN_AXIS_W = 69;
+const SWEEP_R = [5, 7, 10] as const; // triangle half-size by USD step
+const SWEEP_HOVER_PX = 8;
 const AXIS_H = 4; // a thin gutter: the shared time axis below the panes carries the time labels
 const CANDLE_MS = 60_000;
 const NEARBY_LEVEL_DISTANCE = .008;
@@ -57,6 +62,8 @@ const priceFormats = new Map<number, Intl.NumberFormat>();
 const MAX_FILL_HOLE = 5;
 
 const WINDOW_DEBOUNCE_MS = 500;
+const tagColor = (tag: MergedTag) => levelStyle(tag.levels.find(l => levelState(l.grade) === tag.state)!.grade).color;
+
 export class MapRenderer {
   private ctx: CanvasRenderingContext2D;
   private dpr = 1;
@@ -95,7 +102,10 @@ export class MapRenderer {
   private prints: Trade[] = [];
   private liqs: Liq[] = [];
   private levels: GradedLevel[] = [];
-  private levelLabelTop = 0;
+  private sweeps: readonly Sweep[] = [];
+  private sweepCoin: Coin = 'BTC';
+  /** Where the level tags were drawn last frame, for hover. */
+  private tagBoxes: Array<{ x: number; y: number; w: number; tag: MergedTag }> = [];
   private hits: Hit[] = [];
 
   private hooks: MapHooks = {};
@@ -162,6 +172,7 @@ export class MapRenderer {
     this.prints = [];
     this.liqs = [];
     this.levels = [];
+    this.sweeps = [];
     this.hits = [];
     this.winAt = 0;
     if (this.winTimer) clearTimeout(this.winTimer);
@@ -354,11 +365,8 @@ export class MapRenderer {
   /** Level hits from the store (any order). */
   setHits(h: Hit[]): void { this.hits = h; this.invalidate(); }
 
-  setLevelLabelTop(top: number): void {
-    if (top === this.levelLabelTop) return;
-    this.levelLabelTop = top;
-    this.invalidate();
-  }
+  /** The coin's recent sweeps (any order), drawn as triangles when the Sweeps layer is on. */
+  setSweeps(s: readonly Sweep[], coin: Coin = this.sweepCoin): void { this.sweeps = s; this.sweepCoin = coin; this.invalidate(); }
 
   /** Window to the latest data, keeping the current time span. */
   goLive(fit = false): void {
@@ -897,6 +905,27 @@ export class MapRenderer {
       g.fill();
       g.lineWidth = 1; g.strokeStyle = PALETTE.text; g.stroke();
     }
+    for (const m of this.sweepMarks(p)) { // small first: the larger USD ends up on top
+      const { x, y, r } = m, up = m.sweep.side === 'buy', dir = up ? 1 : -1;
+      g.beginPath(); g.moveTo(x, y - dir * r); g.lineTo(x + r, y + dir * r * 0.8); g.lineTo(x - r, y + dir * r * 0.8); g.closePath();
+      g.fillStyle = up ? PALETTE.buy : PALETTE.sell;
+      g.globalAlpha = 0.95; g.fill();
+      g.globalAlpha = 1; g.lineWidth = 1.2; g.strokeStyle = PALETTE.ink; g.stroke();
+    }
+  }
+
+  /** Sweeps in view as drawn: time at x, end price at y, three sizes, larger USD last. */
+  private sweepMarks(p: Plot): Array<{ sweep: Sweep; x: number; y: number; r: number }> {
+    if (!this.layers.sweeps) return [];
+    const { t0, t1 } = this.view;
+    const out: Array<{ sweep: Sweep; x: number; y: number; r: number }> = [];
+    for (const sweep of this.sweeps) {
+      if (sweep.t < t0 || sweep.t > t1 || !Number.isFinite(sweep.pxTo)) continue;
+      const y = this.yOf(sweep.pxTo);
+      if (y < -20 || y > p.h + 20) continue;
+      out.push({ sweep, x: this.xOf(sweep.t), y, r: SWEEP_R[sweepStep(this.sweepCoin, sweep.usd)] });
+    }
+    return out.sort((a, b) => a.sweep.usd - b.sweep.usd);
   }
 
   /** Dotted line across the plot at the last price; its tag sits on the axis. */
@@ -911,7 +940,7 @@ export class MapRenderer {
   }
 
   private drawLevels(g: CanvasRenderingContext2D, p: Plot, now: number): void {
-    const tags: Array<{ y: number; level: GradedLevel }> = [];
+    const shown: GradedLevel[] = [];
     for (const lv of this.levels) {
       const st = levelStyle(lv.grade);
       const y = Math.round(this.yOf(lv.price)) + 0.5;
@@ -930,10 +959,10 @@ export class MapRenderer {
       g.strokeStyle = st.color; g.lineWidth = st.width; g.stroke();
       g.setLineDash([]);
       g.globalAlpha = 1;
-      tags.push({ y, level: lv });
+      shown.push(lv);
     }
     this.drawHits(g, p, now);
-    this.drawTags(g, p, tags);
+    this.drawTags(g, p, shown);
   }
 
   /** A ring on the level where a print traded, and a dotted hairline from just below it to the bottom edge. */
@@ -953,25 +982,20 @@ export class MapRenderer {
     g.globalAlpha = 1;
   }
 
-  /** Right-aligned names, nudged apart so adjacent labels stay legible. */
-  private drawTags(g: CanvasRenderingContext2D, p: Plot, tags: Array<{ y: number; level: GradedLevel }>): void {
-    tags.sort((a, b) => a.y - b.y);
-    let prev = -Infinity;
+  /** Right-aligned names, each on its own price. Tags whose boxes would overlap merge (recomputed every frame). */
+  private drawTags(g: CanvasRenderingContext2D, p: Plot, levels: GradedLevel[]): void {
+    this.tagBoxes = [];
     g.textBaseline = 'middle'; g.textAlign = 'left'; g.font = `500 12px ${FONT_UI}`;
-    for (const tag of tags) {
-      const y = Math.max(this.levelLabelTop + 12, tag.y, prev + 22);
-      if (y > p.h - 12) break;
-      prev = y;
-      const name = levelName(tag.level);
-      const width = Math.min(g.measureText(name).width, Math.max(1, p.w - 24));
+    for (const tag of mergeTags(levels, price => this.yOf(price))) {
+      const y = Math.round(tag.y) + 0.5;
+      if (y < TAG_H / 2 || y > p.h - TAG_H / 2) continue;
+      const width = Math.min(g.measureText(tag.name).width, Math.max(1, p.w - 24));
       const x = Math.max(p.l + 8, p.l + p.w - 10 - width);
-      if (y !== tag.y) {
-        g.strokeStyle = levelStyle(tag.level.grade).color; g.lineWidth = 1;
-        g.beginPath(); g.moveTo(p.w - 2.5, tag.y); g.lineTo(p.w - 2.5, y); g.stroke();
-      }
-      g.fillStyle = 'rgb(10 11 13 / 0.86)'; g.fillRect(x - 6, y - 10, width + 12, 20);
-      g.fillStyle = levelStyle(tag.level.grade).color; g.fillRect(x - 6, y - 10, 2, 20);
-      g.fillStyle = PALETTE.text; g.fillText(name, x, y + 0.5, width);
+      const half = TAG_H / 2;
+      g.fillStyle = 'rgb(10 11 13 / 0.86)'; g.fillRect(x - 6, y - half, width + 12, TAG_H);
+      g.fillStyle = tagColor(tag); g.fillRect(x - 6, y - half, 2, TAG_H);
+      g.fillStyle = PALETTE.text; g.fillText(tag.name, x, y + 0.5, width);
+      this.tagBoxes.push({ x: x - 6, y: y - half, w: width + 12, tag });
     }
   }
 
@@ -1007,6 +1031,35 @@ export class MapRenderer {
     return best;
   }
 
+  /** The sweep mark nearest the pointer within 8 px (the larger USD on a tie). */
+  private sweepAt(x: number, y: number): Sweep | null {
+    let best: Sweep | null = null, bd = SWEEP_HOVER_PX + 1e-9;
+    for (const m of this.sweepMarks(this.plot())) {
+      const d = Math.hypot(m.x - x, m.y - y);
+      if (d <= bd) { bd = d; best = m.sweep; } // later marks are larger, so `<=` lets them win ties
+    }
+    return best;
+  }
+
+  /** A small box by the pointer: rows of text, or label and value pairs. */
+  private drawTip(g: CanvasRenderingContext2D, p: Plot, m: { x: number; y: number }, rows: Array<[string, string, boolean]>): void {
+    const font = (bold: boolean) => `${bold ? 600 : 400} 11px ${FONT_NUM}`;
+    let lw = 0, vw = 0;
+    for (const [a, b, bold] of rows) { g.font = font(bold); lw = Math.max(lw, g.measureText(a).width); g.font = font(false); vw = Math.max(vw, g.measureText(b).width); }
+    const bw = lw + (vw ? vw + 12 : 0) + 24, bh = rows.length * 18 + 12;
+    let bx = m.x + 16, by = m.y + 16;
+    if (bx + bw > p.w - 4) bx = m.x - 16 - bw;
+    if (by + bh > p.h - 4) by = m.y - 16 - bh;
+    g.fillStyle = 'rgb(17 19 23 / 0.94)'; g.fillRect(bx, by, bw, bh);
+    g.strokeStyle = PALETTE.rule2; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+    g.textBaseline = 'middle'; g.textAlign = 'left';
+    rows.forEach(([a, b, bold], i) => {
+      const yy = by + 15 + i * 18;
+      g.font = font(bold); g.fillStyle = bold || b ? PALETTE.text : PALETTE.muted; g.fillText(a, bx + 12, yy);
+      if (b) { g.font = font(false); g.fillStyle = PALETTE.text; g.fillText(b, bx + 24 + lw, yy); }
+    });
+  }
+
   private drawCrosshair(g: CanvasRenderingContext2D, p: Plot): void {
     const m = this.mouse!;
     if (m.x < 0 || m.x > p.w || m.y < 0 || m.y > p.h) return;
@@ -1024,6 +1077,19 @@ export class MapRenderer {
     g.fillStyle = PALETTE.ink; g.textAlign = 'center';
     g.fillText(istHm(t), m.x, p.h - 9.5);
     g.textAlign = 'left';
+
+    // a sweep under the pointer, or a merged tag, replaces the plain tooltip
+    const near = this.sweepAt(m.x, m.y);
+    if (near) {
+      const note = noteFor({ ...near, kind: 'sweep' }, this.sweepCoin);
+      this.drawTip(g, p, m, [[note.bold, '', true], [note.rest.replace(/^, /, '').trim(), '', false], [istHm(near.t), '', false]]);
+      return;
+    }
+    const tagged = this.tagBoxes.find(b => b.tag.levels.length > 1 && m.x >= b.x && m.x <= b.x + b.w && m.y >= b.y && m.y <= b.y + TAG_H);
+    if (tagged) {
+      this.drawTip(g, p, m, tagged.tag.levels.map(l => [levelName(l), fullPrice(l.price), false] as [string, string, boolean]));
+      return;
+    }
 
     // tooltip: price, resting USD at the cell, nearest level
     const ci = Math.round((t - this.colT0) / this.colMs);
