@@ -139,8 +139,9 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .music-next, .music-credit { color: var(--muted); padding: 0 4px; text-decoration: none; }
 .music-next { font-size: 18px; line-height: 1; }
 .music-next:hover, .music-credit:hover { color: var(--text); }
-.music-error { color: var(--sell-text); font-size: 11px; }
-.music-error:empty { display: none; }
+.music-status { color: var(--muted); font-size: 11px; }
+.music-status:empty { display: none; }
+.music-status.music-error { color: var(--sell-text); }
 
 .footer {
   display: flex; min-width: 0; flex-wrap: wrap; align-items: center; justify-content: flex-end;

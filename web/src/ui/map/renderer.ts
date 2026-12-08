@@ -26,6 +26,7 @@ export interface MapHooks {
 const MIN_AXIS_W = 69;
 const AXIS_H = 4; // a thin gutter: the tape strip below carries the time labels
 const CANDLE_MS = 60_000;
+const NEARBY_LEVEL_DISTANCE = .008;
 const MIN_SPAN = CANDLE_MS;
 const MAX_SPAN = 8 * 3_600_000;
 export const NICE_MIN = [1, 2, 5, 10, 15, 30, 60, 120, 240];
@@ -166,6 +167,7 @@ export class MapRenderer {
 
   setLayer(layer: ChartLayer, visible: boolean): void {
     this.layers[layer] = visible;
+    if (layer === 'levels' && this.live) this.adjustPriceFit(true);
     this.invalidate();
   }
 
@@ -239,8 +241,8 @@ export class MapRenderer {
     this.colT0 = start;
     this.cols = columns;
     this.bin = last.bin;
-    this.winAt = columns.length;
-    if (!live) this.win = autoWindow([last.bids, last.asks]);
+    // Fit the restored and live samples together before painting either source.
+    this.refreshWindow();
     this.rebuildStrip(last);
     if (!this.viewSet) this.fitView(now, last.p0 + last.bids.length * last.bin / 2, last.bids.length * last.bin / 4);
     this.invalidate();
@@ -267,7 +269,27 @@ export class MapRenderer {
     const mid = (low + high) / 2;
     const half = visible ? Math.max((high - low) * .8, mid * .003)
       : Math.min(fallbackHalf, mid * .0075);
-    return { low, high, p0: Math.max(0, mid - half), p1: mid + half };
+    let p0 = mid - half, p1 = mid + half;
+    if (this.layers.levels) {
+      const reach = anchor * NEARBY_LEVEL_DISTANCE;
+      let below = -Infinity, above = Infinity;
+      for (const level of this.levels) {
+        const offset = level.price - anchor;
+        if (level.type === 'wall' || Math.abs(offset) > reach) continue;
+        if (offset < 0) below = Math.max(below, level.price);
+        if (offset > 0) above = Math.min(above, level.price);
+      }
+      const pad = anchor * .0006;
+      if (below !== -Infinity) {
+        low = Math.min(low, below);
+        p0 = Math.min(p0, below - pad);
+      }
+      if (above !== Infinity) {
+        high = Math.max(high, above);
+        p1 = Math.max(p1, above + pad);
+      }
+    }
+    return { low, high, p0: Math.max(0, p0), p1 };
   }
 
   setCandles(c: Candle[]): void {
@@ -288,7 +310,7 @@ export class MapRenderer {
     if (snapshotPrice > 0 && Number.isFinite(snapshotPrice)) this.snapshotPrice = snapshotPrice;
     if (!this.viewSet && this.live && this.source === 'live' && this.snapshotPrice > 0) {
       this.fitView(Date.now(), this.snapshotPrice, this.snapshotPrice * .004);
-    }
+    } else if (this.live) this.adjustPriceFit();
     this.invalidate();
   }
   /** Level hits from the store (any order). */
@@ -416,7 +438,7 @@ export class MapRenderer {
 
   private adjustPriceFit(force = false): void {
     if (!this.autoPrice || !this.viewSet) return;
-    const price = this.lastPrice || this.candles.at(-1)?.c;
+    const price = this.lastPrice || this.candles.at(-1)?.c || this.snapshotPrice;
     if (!price) return;
     const { p0, p1 } = this.view;
     const span = p1 - p0;
@@ -733,9 +755,12 @@ export class MapRenderer {
         g.fillStyle = st.color;
         g.fillRect(p.l, yTop, p.w, yBot - yTop);
       }
+      g.setLineDash(st.dash);
+      g.beginPath(); g.moveTo(p.l, y); g.lineTo(p.l + p.w, y);
+      g.globalAlpha = 1;
+      g.strokeStyle = 'rgb(10 11 13 / 0.65)'; g.lineWidth = st.width + 2; g.stroke();
       g.globalAlpha = st.alpha;
-      g.strokeStyle = st.color; g.lineWidth = st.width; g.setLineDash(st.dash);
-      g.beginPath(); g.moveTo(p.l, y); g.lineTo(p.l + p.w, y); g.stroke();
+      g.strokeStyle = st.color; g.lineWidth = st.width; g.stroke();
       g.setLineDash([]);
       g.globalAlpha = 1;
       tags.push({ y, level: lv });
@@ -831,7 +856,7 @@ export class MapRenderer {
     // tooltip: price, resting USD at the cell, nearest level
     const ci = Math.round((t - this.colT0) / this.colMs);
     const col = this.isFill(ci) ? undefined : this.cols[ci];
-    let heat = '—';
+    let heat = col ? '—' : 'No depth sample';
     if (col) {
       const bi = Math.floor((price - col.p0) / col.bin);
       const usd = (col.bids[bi] ?? 0) + (col.asks[bi] ?? 0);

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MapRenderer, type View } from '../src/ui/map/renderer';
+import { MapRenderer, type GradedLevel, type View } from '../src/ui/map/renderer';
 
 const ctxStub = (measure = (_label: string) => 10, strokeRect = (..._args: number[]) => {}): CanvasRenderingContext2D => {
   const fn: any = new Proxy(function () {}, {
@@ -106,6 +106,24 @@ describe('map:view', () => {
     map.setCandles([candle, { ...candle, t: candle.t + 60_000, l: 89 }]);
     expect(view().p0).toBeLessThan(89);
     expect(view().p1).toBeGreaterThan(113);
+  });
+
+  it('fits the closest published levels on either side without zooming out to distant levels', () => {
+    const { map } = mount();
+    const view = () => (map as unknown as { view: View }).view;
+    const level = (price: number): GradedLevel => ({ id: String(price), type: 'pivot', scope: null, coin: 'BTC',
+      price, lo: price, hi: price, side: price < 47_635 ? 'support' : 'resistance', source: 'hyperliquid',
+      name: 'daily P', far: null, usd: null, grade: { state: 'random', d: 0, n: 100, source: 'ref' } });
+    map.setLevels([], 47_635);
+    expect(view().p0).toBeGreaterThan(47_379);
+    expect(view().p1).toBeLessThan(48_000);
+    map.setLevels([level(47_379), level(48_000), level(45_000), level(49_000)], 47_635);
+    expect(view().p0).toBeLessThan(47_379);
+    expect(view().p0).toBeGreaterThan(47_300);
+    expect(view().p1).toBeGreaterThan(48_000);
+    expect(view().p1).toBeLessThan(48_100);
+    map.setLayer('levels', false);
+    expect(view().p1).toBeLessThan(48_000);
   });
 
   it('resets the market bin and respects manual price zoom until recentering', () => {
@@ -221,6 +239,15 @@ describe('map:hole-fill (R35)', () => {
     map.pushColumn(col(T + 3000));
     expect(cols()[1]).toBeUndefined();
     expect(cols()[2]).toBeUndefined();
+  });
+
+  it('recomputes the colour range immediately when richer cached depth joins a thin live column', () => {
+    const { map } = mk();
+    const sample = (t: number, usd: number) => ({ t, p0: 100, bin: 1,
+      bids: new Float32Array([usd, usd * 4]), asks: new Float32Array([usd, usd * 4]) });
+    map.pushColumn(sample(T + 9000, 10_000));
+    map.restoreColumns([sample(T, 1_000_000), sample(T + 1000, 500_000)], T + 10_000);
+    expect((map as unknown as { win: { hi: number } }).win.hi).toBe(4_000_000);
   });
 
   it('fills are derived: not real columns for window or last-column logic', () => {

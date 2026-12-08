@@ -44,6 +44,7 @@ const MAX_PENDING_ABSORBS = 200;
 /** Venues with no sequence number: a book that stays stale this long is resubscribed (through the gap throttle). */
 const REFERENCE_HOLD_TICKS = 3;
 const CHART_CANDLE_LIMIT = 300;
+const MINUTE_MS = 60_000;
 const MAX_PENDING_SWEEPS = 200;
 const STALE_RESUBSCRIBE = new Set<VenueId>(['kraken_spot', 'bitfinex_spot']);
 const STALE_RESUBSCRIBE_MS = 20_000;
@@ -95,6 +96,7 @@ export class Market {
   private reference: VenueId | null = null;
   private hadReference = false;
   private startupCandles: VenueId | undefined;
+  private displayedCandleVenue: VenueId | null = null;
   private candlePosts = new CandleThrottle();
   private volumes = new HourlyVolume();
   private wallRegistry: WallRegistry;
@@ -592,11 +594,12 @@ export class Market {
       this.prints.push(event);
       if (this.prints.length > 1000) this.prints.shift();
     }
-    if (event.venue !== this.reference) return;
+    if (event.venue !== this.reference && event.venue !== this.displayedCandleVenue) return;
     if (Date.now() - event.t > 10_000) return;
-    if (!this.latest || event.t >= this.latest.t) this.latest = event;
     this.builder(event.venue).onTick(event.t, event.px, event.usd);
     this.candleDirty = true;
+    if (event.venue !== this.reference) return;
+    if (!this.latest || event.t >= this.latest.t) this.latest = event;
     this.record(this.episodes.onPrice(event.px, event.t, this.wallRegistry.walls()));
     this.writes.push(...this.episodes.takeOpened());
   }
@@ -610,10 +613,24 @@ export class Market {
     this.sweeps.push(...this.sweepDetector.flush(this.clock()));
     if (this.sweeps.length > MAX_PENDING_SWEEPS) this.sweeps.splice(0, this.sweeps.length - MAX_PENDING_SWEEPS);
     if (this.sweeps.length) this.send({ kind: 'sweeps', coin, items: this.sweeps.splice(0) });
-    const candleVenue = this.reference ?? (this.hadReference ? null : this.startupCandles);
-    if (this.candleDirty && candleVenue && this.candlePosts.due(Date.now())) {
-      const candles = this.builder(candleVenue).candles().slice(-CHART_CANDLE_LIMIT);
-      if (candles.length) this.send({ kind: 'candles', coin, venue: candleVenue, candles });
+    const now = Date.now();
+    if (this.candleDirty && this.candlePosts.due(now)) {
+      const candidate = this.reference ?? (this.hadReference ? null : this.startupCandles);
+      let venue = candidate ?? this.displayedCandleVenue;
+      if (candidate && this.displayedCandleVenue && candidate !== this.displayedCandleVenue) {
+        // Keep the displayed history until the new feed has enough recent bars for the default 5m view.
+        const minute = Math.floor(now / MINUTE_MS) * MINUTE_MS;
+        const recent = this.builder(candidate).candles().slice(-6)
+          .filter(bar => bar.t >= minute - 5 * MINUTE_MS && bar.t < minute);
+        if (recent.length < 4 || recent.at(-1)!.t < minute - MINUTE_MS) venue = this.displayedCandleVenue;
+      }
+      if (venue) {
+        const candles = this.builder(venue).candles().slice(-CHART_CANDLE_LIMIT);
+        if (candles.length) {
+          this.displayedCandleVenue = venue;
+          this.send({ kind: 'candles', coin, venue, candles });
+        }
+      }
       this.candleDirty = false;
     }
     this.persist();
@@ -626,7 +643,7 @@ export class Market {
   }
 
   /**
-   * Switches the reference venue: its candles, prints, pace and wall episodes follow; the old venue's stop.
+   * Switches the reference for prints, pace and wall episodes. Candles hand over once the new history is usable.
    * A new pick must hold for three consecutive calls (one per second) before it takes over, except the first
    * pick from nothing. The first pick can reuse prefetched history. Later picks refresh it.
    */
@@ -668,7 +685,8 @@ export class Market {
       const series = units === 1 ? candles : candles.map(c => ({ ...c, o: c.o / units,
         h: c.h / units, l: c.l / units, c: c.c / units }));
       this.builder(venue).seed(series, this.clock());
-      if (venue === this.reference || !this.hadReference && venue === this.startupCandles) this.candleDirty = true;
+      if (venue === this.reference || venue === this.displayedCandleVenue ||
+        !this.hadReference && venue === this.startupCandles) this.candleDirty = true;
     };
     void fetchVenueKlines(venue, this.wire(venue), '1m', CHART_CANDLE_LIMIT, fetch, seed).then(candles => {
       if (this.closed) return;

@@ -16,7 +16,8 @@ import { retentionCopy } from '../src/ui/research';
 vi.stubGlobal('self', globalThis);
 const { Market } = await import('../src/worker/engine.worker');
 
-const now = Date.UTC(2026, 11, 6, 12);
+// The stored capture must remain within the recorder's rolling retention window.
+const now = Date.now() - 10_000;
 const trade: Trade = { t: now, id: '10', coin: 'BTC', venue: 'binance_spot', px: 100, side: 'sell', usd: 100 };
 const book: BookMsg = { kind: 'snapshot', coin: 'BTC', venue: 'okx_perp', t: now, seq: 1,
   bids: [[100, 3]], asks: [[101, 4]] };

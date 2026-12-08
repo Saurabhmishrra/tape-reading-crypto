@@ -29,6 +29,7 @@ describe('techno player', () => {
     const audio = el.querySelector('audio')!;
     const picker = el.querySelector('select')!;
     const play = vi.spyOn(audio, 'play').mockResolvedValue();
+    const load = vi.spyOn(audio, 'load');
     expect(audio.hasAttribute('src')).toBe(false);
     expect(toggle.querySelector('.music-action')?.textContent).toBe('Play');
     expect(fetchFeed).not.toHaveBeenCalled();
@@ -42,9 +43,16 @@ describe('techno player', () => {
     await vi.waitFor(() => expect([...picker.options].map(option => option.text)).toEqual(['DCR852 · First', 'DCR851 · Next']));
     expect(picker.value).toBe(first);
 
-    audio.dispatchEvent(new Event('ended'));
+    picker.value = next;
+    picker.dispatchEvent(new Event('input'));
+    picker.dispatchEvent(new Event('change'));
     expect(audio.src).toBe(next);
+    expect(load).toHaveBeenCalledTimes(2);
     expect(play).toHaveBeenCalledTimes(2);
+
+    audio.dispatchEvent(new Event('ended'));
+    expect(audio.src).toBe(first);
+    expect(play).toHaveBeenCalledTimes(3);
     audio.dispatchEvent(new Event('pause'));
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
     expect(toggle.querySelector('.music-action')?.textContent).toBe('Play');

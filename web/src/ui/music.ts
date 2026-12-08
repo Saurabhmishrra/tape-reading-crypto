@@ -32,7 +32,7 @@ export function mountMusic(fetchFn: typeof fetch = fetch): HTMLElement {
       <select aria-label="Drumcode Radio Live playlist"></select>
       <button type="button" class="music-next" aria-label="Next techno set" title="Next techno set">›</button>
       <a class="music-credit" aria-label="Drumcode Radio Live" title="Drumcode Radio Live" href="${FEED_URL}" target="_blank" rel="noopener noreferrer">↗</a>
-      <span class="music-error" role="status"></span>
+      <span class="music-status" role="status"></span>
     </div>
     <audio preload="none"></audio>`;
 
@@ -41,8 +41,10 @@ export function mountMusic(fetchFn: typeof fetch = fetch): HTMLElement {
   const controls = el.querySelector<HTMLElement>('.music-controls')!;
   const selector = el.querySelector<HTMLSelectElement>('select')!;
   const audio = el.querySelector<HTMLAudioElement>('audio')!;
-  const error = el.querySelector<HTMLElement>('.music-error')!;
+  const status = el.querySelector<HTMLElement>('.music-status')!;
   let episodes = FALLBACK;
+  let activeSrc = '';
+  let playAttempt = 0;
 
   function showEpisodes() {
     selector.replaceChildren(...episodes.map(({ title, src }) => {
@@ -51,37 +53,53 @@ export function mountMusic(fetchFn: typeof fetch = fetch): HTMLElement {
       option.textContent = title;
       return option;
     }));
-    if (audio.src) selector.value = audio.src;
+    selector.value = activeSrc;
+  }
+
+  function showStatus(text: string, failed = false) {
+    status.textContent = text;
+    status.classList.toggle('music-error', failed);
   }
 
   function play() {
-    error.textContent = '';
-    void audio.play().catch(reason => {
-      if (reason?.name !== 'AbortError') error.textContent = 'Audio unavailable';
+    const attempt = ++playAttempt;
+    showStatus('Loading…');
+    void audio.play().then(() => {
+      if (attempt === playAttempt) showStatus('');
+    }).catch(reason => {
+      if (attempt !== playAttempt || reason?.name === 'AbortError') return;
+      showStatus(reason?.name === 'NotAllowedError' ? 'Press Play to start this set' : 'Set unavailable', true);
     });
   }
 
   function start(src: string) {
-    audio.src = src;
+    if (!src || src === activeSrc) return;
+    activeSrc = src;
     selector.value = src;
+    audio.src = src;
+    audio.load();
     play();
   }
 
   function next() {
-    const current = episodes.findIndex(episode => episode.src === audio.src);
-    start(episodes[(current + 1) % episodes.length]!.src);
+    const current = episodes.findIndex(episode => episode.src === activeSrc);
+    const nextSrc = episodes[(current + 1) % episodes.length]!.src;
+    if (nextSrc === activeSrc) play();
+    else start(nextSrc);
   }
 
   toggle.addEventListener('click', () => {
     if (!audio.paused) {
+      playAttempt++;
       audio.pause();
+      showStatus('');
     } else if (controls.hidden) {
       controls.hidden = false;
       showEpisodes();
       start(episodes[0]!.src);
       void loadPlaylist(fetchFn).then(loaded => {
         if (!loaded.length) return;
-        const current = episodes.find(episode => episode.src === audio.src);
+        const current = episodes.find(episode => episode.src === activeSrc);
         episodes = current && !loaded.some(episode => episode.src === current.src) ? [current, ...loaded] : loaded;
         showEpisodes();
       }).catch(() => {});
@@ -98,8 +116,10 @@ export function mountMusic(fetchFn: typeof fetch = fetch): HTMLElement {
     action.textContent = 'Play';
   });
   audio.addEventListener('ended', next);
-  audio.addEventListener('error', () => { error.textContent = 'Audio unavailable'; });
-  selector.addEventListener('change', () => start(selector.value));
+  audio.addEventListener('error', () => { if (audio.error) showStatus('Set unavailable', true); });
+  const selectEpisode = () => start(selector.value);
+  selector.addEventListener('input', selectEpisode);
+  selector.addEventListener('change', selectEpisode);
   el.querySelector('.music-next')!.addEventListener('click', next);
   return el;
 }

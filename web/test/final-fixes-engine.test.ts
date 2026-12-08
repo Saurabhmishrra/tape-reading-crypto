@@ -8,6 +8,7 @@ import { loadRemote } from '../src/data/remote';
 import type { BookMsg } from '../src/feeds/types';
 import type { Trade, VenueId } from '../src/types';
 import type { GradedLevel } from '../src/ui/map/renderer';
+import type { WorkerOut } from '../src/worker/protocol';
 
 const posted: unknown[] = [];
 vi.stubGlobal('self', Object.assign(globalThis, { postMessage: (m: unknown) => { posted.push(m); } }));
@@ -49,6 +50,54 @@ it('publishes recent candles before any book connects', async () => {
     expect(posted).toContainEqual({ kind: 'candles', coin: 'BTC', venue: 'binance_perp',
       candles: [{ t: Date.UTC(2026, 11, 7, 11, 59), o: 100, h: 102, l: 99, c: 101, v: 101 }] });
     expect(posted).not.toContainEqual(expect.objectContaining({ kind: 'column' }));
+  } finally {
+    market.close();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.stubGlobal('self', globalThis);
+  }
+});
+
+it('keeps the displayed candles during a reference switch until the new venue has recent history', async () => {
+  vi.useFakeTimers();
+  const now = Date.UTC(2026, 11, 7, 12);
+  vi.setSystemTime(now);
+  posted.length = 0;
+  let resolveHistory!: (response: Response) => void;
+  const okxHistory = new Promise<Response>(resolve => { resolveHistory = resolve; });
+  const minutes = Array.from({ length: 5 }, (_, i) => now - (i + 1) * 60_000);
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.includes('/fapi/v1/klines') && url.includes('interval=1m')) {
+      return Response.json(minutes.map(t => [t, 100, 102, 99, 101, 1, 0, 101]));
+    }
+    if (url.includes('okx.com') && url.includes('bar=1m')) return okxHistory;
+    throw new Error('offline');
+  });
+  const market = new Market('BTC');
+  const engine = market as unknown as {
+    setReference(venue: VenueId, now: number): void; onTrade(event: Trade): void; flush(): void;
+  };
+  const current = () => (posted as WorkerOut[]).filter(m => m.kind === 'candles').at(-1);
+  try {
+    engine.setReference('binance_perp', now);
+    await vi.advanceTimersByTimeAsync(1000);
+    engine.flush();
+    expect(current()).toMatchObject({ venue: 'binance_perp', candles: expect.arrayContaining([expect.objectContaining({ t: minutes[4] })]) });
+
+    for (let i = 0; i < 3; i++) engine.setReference('okx_perp', Date.now());
+    engine.onTrade({ coin: 'BTC', venue: 'okx_perp', t: Date.now(), px: 103, usd: 103, side: 'buy', id: 'okx' });
+    engine.onTrade({ coin: 'BTC', venue: 'binance_perp', t: Date.now(), px: 102, usd: 102, side: 'buy', id: 'binance' });
+    await vi.advanceTimersByTimeAsync(1000);
+    engine.flush();
+    expect(current()?.venue).toBe('binance_perp');
+    expect(current()?.candles).toHaveLength(6);
+    expect(current()?.candles.at(-1)?.c).toBe(102);
+
+    resolveHistory(Response.json({ code: '0', data: minutes.map(t => [String(t), '103', '105', '102', '104', '1', '1', '104']) }));
+    await vi.advanceTimersByTimeAsync(1000);
+    engine.flush();
+    expect(current()?.venue).toBe('okx_perp');
+    expect(current()?.candles).toHaveLength(6);
   } finally {
     market.close();
     vi.useRealTimers();
