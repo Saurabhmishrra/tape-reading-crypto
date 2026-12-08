@@ -5,7 +5,7 @@ import time
 import unittest
 
 from grader import store
-from grader.live import publish_minute
+from grader.live import LiveSeed, publish_minute
 from grader.run import run
 from grader.tests.test_run import FakeClient, discover
 
@@ -31,6 +31,20 @@ class LiveGraderTests(unittest.TestCase):
         later = publish_minute(self.root, self.now + 60_000, self.grade)
         self.assertEqual(later["watermark_ms"], meta["watermark_ms"] + 60_000)
         self.assertEqual((self.root / "current").readlink(), Path("a"))
+
+    def test_daily_wallet_seed_can_span_multiple_candles(self):
+        from concurrent.futures import Future
+        from unittest.mock import Mock
+        pending = Future()
+        pool = Mock()
+        pool.submit.return_value = pending
+        seed = LiveSeed(pool)
+        self.assertIsNone(seed())
+        self.assertIsNone(seed())
+        pending.set_result([("wallet", 150000, None)])
+        self.assertEqual(seed(), [("wallet", 150000, None)])
+        self.assertIsNone(seed())
+        pool.submit.assert_called_once()
 
     def test_short_run_reserves_weight_for_both_coins_after_heavy_wallet_polling(self):
         from unittest.mock import patch

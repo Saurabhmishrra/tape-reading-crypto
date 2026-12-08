@@ -1,5 +1,6 @@
 """Serve complete BTC/ETH grade publications and grade each newly closed minute."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -14,7 +15,7 @@ from urllib.parse import urlsplit
 
 from . import store
 from .health import assess
-from .hlapi import InfoClient
+from .hlapi import InfoClient, stream_leaderboard
 from .run import run
 
 
@@ -32,7 +33,24 @@ class PublicHandler(SimpleHTTPRequestHandler):
         super().end_headers()
 
 
-def publish_minute(root, now_ms, run_grade=run):
+class LiveSeed:
+    """Refresh the daily leaderboard without blocking the next candle."""
+    def __init__(self, pool):
+        self.pool = pool
+        self.pending = None
+        self.retry_at = 0.0
+
+    def __call__(self):
+        if self.pending is None and time.monotonic() >= self.retry_at:
+            self.pending = self.pool.submit(stream_leaderboard)
+        if self.pending is not None and self.pending.done():
+            future, self.pending = self.pending, None
+            self.retry_at = time.monotonic() + 300
+            return future.result()
+        return None
+
+
+def publish_minute(root, now_ms, run_grade):
     current = root / "current"
     active = current.readlink()
     if str(active) not in ("a", "b"):
@@ -47,7 +65,7 @@ def publish_minute(root, now_ms, run_grade=run):
     if stage.exists():
         shutil.rmtree(stage)
     shutil.copytree(current, stage, copy_function=os.link)
-    meta = run_grade(stage, now_ms, 55, client=InfoClient(weight_per_min=450), live=True)
+    meta = run_grade(stage, now_ms, 55, live=True)
     bundle = json.loads((stage / "bundle.json").read_bytes())
     if bundle["run_ms"] != now_ms:
         raise ValueError(f"incomplete grader run (weight={meta['weight_used']}): {meta['errors'][-2:]}")
@@ -72,12 +90,16 @@ def main():
     for key in store.STATE:
         if not (root / "current" / "state" / f"{key}.json.gz").is_file():
             parser.error(f"missing seeded state file: {key}")
-    with store.writer_lock(root / "live"), ThreadingHTTPServer(("", args.port), partial(
+    with store.writer_lock(root / "live"), ThreadPoolExecutor(max_workers=1) as pool, ThreadingHTTPServer(("", args.port), partial(
             PublicHandler, directory=str(root / "current"))) as server:
         Thread(target=server.serve_forever, daemon=True).start()
+        client = InfoClient(weight_per_min=450)
+        grade = partial(run, client=client, seed=LiveSeed(pool))
         while True:
             try:
-                meta = publish_minute(root, int(time.time() * 1000))
+                # Keep the rolling limiter across ticks, while counting request weight per run.
+                client.weight_used = 0
+                meta = publish_minute(root, int(time.time() * 1000), grade)
                 if meta:
                     logging.info("published run=%d watermark=%d candles=%d wallets=%d orders=%d",
                                  meta["run_started_ms"], meta["watermark_ms"], meta["candles_processed"],

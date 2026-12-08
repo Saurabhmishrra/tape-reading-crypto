@@ -199,11 +199,11 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
     if for_refresh and clock() + 20 < poll_until:
         try:
             rows = seed()
-            for addr, value, pnl in rows:
-                registry.add(addr, now_ms, value, pnl)
             if rows:
+                for addr, value, pnl in rows:
+                    registry.add(addr, now_ms, value, pnl)
                 registry.seed_ms = now_ms
-            else:
+            elif rows is not None:
                 errors.append("leaderboard returned no eligible wallets")
         except (OSError, ValueError) as exc:
             errors.append(f"leaderboard unavailable: {type(exc).__name__}")
