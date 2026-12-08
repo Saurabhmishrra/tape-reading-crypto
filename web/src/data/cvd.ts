@@ -15,7 +15,7 @@ export class CvdSeries {
   private breaks = new Set<number>(); // bucket keys that start a new segment
   private end: number | null = null; // end of the newest lanes coverage
 
-  constructor(private bucketMs = 5000, private keepMs = 8 * 3_600_000) {}
+  constructor(readonly bucketMs = 5000, private keepMs = 8 * 3_600_000) {}
 
   addLanes(m: { t0: number; dt: number; n: number; buy: Float32Array; sell: Float32Array }, kinds: readonly ('perp' | 'spot')[]): void {
     const k = kinds.length;

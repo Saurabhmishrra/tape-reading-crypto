@@ -11,6 +11,7 @@ export interface PositioningData {
 
 export const STEP_MS = 300_000;
 export const HISTORY_POINTS = 96; // 8 h of 5 minutes; under Bybit's 200 cap, so no paging
+const HISTORY_WINDOW_MS = 8 * 3600_000;
 const REFRESH_LIMIT = 3;
 const REFRESH_MS = 60_000;
 const TIMEOUT_MS = 8_000;
@@ -177,7 +178,10 @@ export function mergePositioning(old: PositioningData, next: PositioningData): P
   };
 }
 
-/** 8 h of history on start, then the latest few points every 60 s merged by timestamp. */
+/**
+ * 8 h of history on start, then the latest few points every 60 s merged by timestamp. While a venue failed or holds
+ * under half the history, the 60 s round asks for the 8 h window again (a coin a venue does not list is left alone).
+ */
 export class PositioningPoller {
   private timer: ReturnType<typeof setInterval> | null = null;
   private stopped = true;
@@ -192,8 +196,8 @@ export class PositioningPoller {
   start(): void {
     if (!this.stopped) return;
     this.stopped = false;
-    void this.poll(8 * 3600_000);
-    this.timer = setInterval(() => void this.poll(2 * STEP_MS), REFRESH_MS);
+    void this.poll();
+    this.timer = setInterval(() => void this.poll(), REFRESH_MS);
   }
 
   stop(): void {
@@ -202,10 +206,19 @@ export class PositioningPoller {
     this.timer = null;
   }
 
-  private async poll(window: number): Promise<void> {
+  /** True until every listed series holds a real history: a failed or short first fetch is asked for again. */
+  private needsHistory(): boolean {
+    const d = this.data;
+    if (!d) return true;
+    const all: Array<Series<unknown>> = [d.oi.binance, d.oi.bybit, d.ls.binanceAccounts, d.ls.binanceTop, d.ls.bybitAccounts];
+    return all.some(s => s === 'unreachable' || (Array.isArray(s) && s.length < HISTORY_POINTS / 2));
+  }
+
+  private async poll(): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     try {
+      const window = this.needsHistory() ? HISTORY_WINDOW_MS : 2 * STEP_MS;
       const now = Date.now();
       const next = await fetchPositioning(this.coin, now - window, now, this.fetchFn, this.fallbackPrice);
       if (this.stopped) return;

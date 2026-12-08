@@ -56,6 +56,18 @@ const routes = (over: Record<string, () => Promise<Response>> = {}) => vi.fn((in
   return status(404);
 });
 const asFetch = (f: ReturnType<typeof routes>) => f as unknown as typeof fetch;
+/** Routes that answer the 8 h window with a full 96-point history (the fixtures hold 3 points). */
+const fullRoutes = () => {
+  const grow = (rows: any[]) => Array.from({ length: 96 }, (_, i) => ({ ...rows[i % rows.length], timestamp: String(T0 + (i - 93) * STEP) }));
+  const wrap = (rows: any[]) => ({ retCode: 0, result: { list: grow(rows).reverse() } });
+  return routes({
+    openInterestHist: () => ok(grow(fx('binance-oi'))),
+    globalLongShort: () => ok(grow(fx('binance-ls-accounts'))),
+    topLongShort: () => ok(grow(fx('binance-ls-top'))),
+    'open-interest': () => ok(wrap(fx('bybit-oi').result.list)),
+    'account-ratio': () => ok(wrap(fx('bybit-ls').result.list)),
+  });
+};
 
 describe('fetchPositioning', () => {
   it('uses the exact endpoints and Bybit OI uses Binance implied price', async () => {
@@ -158,11 +170,12 @@ describe('open interest pane', () => {
 describe('long vs short pane', () => {
   const ls = (...v: number[]) => v.map((long, i) => ({ t: T0 + i * STEP, long }));
   const full = () => data({}, { binanceAccounts: ls(.7, .71), binanceTop: ls(.6, .62), bybitAccounts: ls(.69, .68) });
-  it('has three series with dash patterns, direct labels and the latest %', () => {
+  it('has three series with dash patterns and names for the title legend', () => {
     const spec = buildLsSpec(full());
     expect(spec.title).toBe('Long vs short accounts');
     expect(spec.series.map(s => s.dash)).toEqual([undefined, [4, 3], [1, 3]].map(d => d ?? []));
-    expect(spec.series.map(s => s.label)).toEqual(['Binance accounts 71%', 'Binance top traders 62%', 'Bybit accounts 68%']);
+    expect(spec.series.map(s => s.label)).toEqual(['Binance accounts', 'Binance top traders', 'Bybit accounts']);
+    expect(spec.legend).toBe(true);
     expect(spec.format(.5)).toBe('50%');
   });
   it('shows the 50% line only inside the scale, which fits the data with padding', () => {
@@ -209,7 +222,7 @@ describe('poller', () => {
   afterEach(() => vi.useRealTimers());
 
   it('loads history, refetches every 60 s with limit 3, merges by timestamp, and stops', async () => {
-    const f = routes();
+    const f = fullRoutes();
     const seen: PositioningData[] = [];
     const p = new PositioningPoller('BTC', d => seen.push(d), asFetch(f));
     p.start();
@@ -221,12 +234,48 @@ describe('poller', () => {
     expect(f.mock.calls.length).toBeGreaterThan(before);
     expect(f.mock.calls.slice(before).every(c => String(c[0]).includes('limit=3'))).toBe(true);
     expect(seen.length).toBe(2);
-    expect((seen[1]!.oi.binance as unknown[]).length).toBe(3); // same timestamps merged, not duplicated
+    expect((seen[1]!.oi.binance as unknown[]).length).toBe(96); // same timestamps merged, not duplicated
     p.stop();
     const after = f.mock.calls.length;
     await vi.advanceTimersByTimeAsync(180_000);
     expect(f.mock.calls.length).toBe(after);
     expect(seen.length).toBe(2);
+  });
+  it('a failed history fetch is asked for again until a real history arrives', async () => {
+    let down = true;
+    const inner = fullRoutes();
+    const f = vi.fn((u: RequestInfo | URL) => (down ? Promise.reject(new Error('net')) : inner(u)));
+    const seen: PositioningData[] = [];
+    const p = new PositioningPoller('BTC', d => seen.push(d), asFetch(f as never));
+    p.start();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(seen[0]!.oi.binance).toBe('unreachable');
+    // still down at the next refresh: the note stays and the request still asks for the history
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(seen.at(-1)!.oi.binance).toBe('unreachable');
+    expect(f.mock.calls.slice(-5).every(c => String(c[0]).includes('limit=96'))).toBe(true);
+    down = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(f.mock.calls.slice(-5).every(c => String(c[0]).includes('limit=96'))).toBe(true);
+    const d = seen.at(-1)!;
+    expect((d.oi.binance as unknown[]).length).toBe(96);
+    expect((d.ls.bybitAccounts as unknown[]).length).toBe(96);
+    // history is complete now: back to the small refresh
+    const before = f.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(f.mock.calls.slice(before).every(c => String(c[0]).includes('limit=3'))).toBe(true);
+    p.stop();
+  });
+  it('a series holding well under the history is asked for again too, but an unlisted coin is not', async () => {
+    const f = routes({ 'account-ratio': () => ok({ retCode: 10001 }), 'open-interest': () => ok({ retCode: 10001 }) });
+    const p = new PositioningPoller('BTC', () => {}, asFetch(f));
+    p.start();
+    await vi.advanceTimersByTimeAsync(10);
+    const before = f.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    // Binance gave 3 of 96 points: still short, so the window stays 8 h
+    expect(f.mock.calls.slice(before).some(c => String(c[0]).includes('openInterestHist') && String(c[0]).includes('limit=96'))).toBe(true);
+    p.stop();
   });
   it('a result that lands after stop is dropped', async () => {
     let release: () => void = () => {};

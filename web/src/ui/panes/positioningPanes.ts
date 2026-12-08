@@ -12,6 +12,7 @@ const BARS_SHARE = 0.35; // bottom 35% bars, top 65% line
 
 const oiFormat = (v: number) => (Math.abs(v) >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : fmtUsd(v));
 const pct = (v: number) => `${Math.round(v * 100)}%`;
+const signedUsd = (v: number) => `${v >= 0 ? '+' : ''}${fmtUsd(v)}`;
 
 /** Says why a venue is missing; undefined when both answered. */
 function failureNote(binance: Series<unknown> | null, bybit: Series<unknown> | null): string | undefined {
@@ -31,12 +32,20 @@ export function buildOiSpec(data: PositioningData | null): PaneSpec {
   if (!data) return { title: OI_TITLE, note: 'Loading', format: oiFormat, series: [{ points: [] }] };
   const sum = sumOi(data.oi);
   const bars = sum.slice(1).map((p, i) => ({ t: p.t, v: p.usd - sum[i]!.usd }));
+  /** The total at the last sample at or before t (the latest for null), and that sample's 5-minute change. */
+  const hoverText = (t: number | null) => {
+    let at = sum.length - 1;
+    if (t !== null) while (at >= 0 && sum[at]!.t > t) at--;
+    if (at < 0) return '';
+    const bar = at > 0 ? bars[at - 1] : undefined;
+    return bar ? `${oiFormat(sum[at]!.usd)} · ${signedUsd(bar.v)} 5m` : oiFormat(sum[at]!.usd);
+  };
   return {
     title: OI_TITLE,
     note: failureNote(data.oi.binance, data.oi.bybit),
     format: oiFormat,
-    series: [{ points: sum.map(p => ({ t: p.t, v: p.usd })) }],
-    bars, barBand: BARS_SHARE, barTone: 'grey',
+    series: [{ snapshot: true, points: sum.map(p => ({ t: p.t, v: p.usd })) }],
+    bars, barBand: BARS_SHARE, barTone: 'grey', hoverText,
   };
 }
 
@@ -46,13 +55,16 @@ export function buildLsSpec(data: PositioningData | null): PaneSpec {
   const { binanceAccounts, binanceTop, bybitAccounts } = data.ls;
   const line = (name: string, s: Series<{ t: number; long: number }>, dash: number[]) => {
     const points = Array.isArray(s) ? s.map(p => ({ t: p.t, v: p.long })) : [];
-    const last = points.at(-1);
-    return { label: last ? `${name} ${pct(last.v)}` : undefined, dash, points };
+    const missing = s === 'unreachable' ? 'unreachable' : s === 'unlisted' ? 'not listed' : undefined;
+    return { label: name, dash, points, snapshot: true, missing };
   };
   const binance = !Array.isArray(binanceAccounts) ? binanceAccounts : !Array.isArray(binanceTop) ? binanceTop : null;
+  const note = failureNote(binance, Array.isArray(bybitAccounts) ? null : bybitAccounts);
+  // Each legend entry names a missing venue itself; the title note stays only when no venue lists the coin.
   return {
     title: LS_TITLE,
-    note: failureNote(binance, Array.isArray(bybitAccounts) ? null : bybitAccounts),
+    note: note === NOT_LISTED ? note : undefined,
+    legend: note !== NOT_LISTED,
     format: pct, ref: 0.5,
     series: [
       line('Binance accounts', binanceAccounts, []),

@@ -118,4 +118,57 @@ describe('crosshair across chart and panes', () => {
     flush();
     expect(log).toContain(`text:${istHm(t)}`);
   });
+  it('while live with the pointer resting, each frame re-publishes the hover time so panes follow the glide', () => {
+    const { map, ptr } = mount();
+    ptr('pointermove', 300, 200);
+    const first = currentHover()!.t;
+    const m = map as unknown as { view: { t0: number; t1: number } };
+    // the live view moves on 20 s, the pointer does not
+    m.view.t0 += 20_000; m.view.t1 += 20_000;
+    (map as unknown as { invalidate(): void }).invalidate();
+    flush();
+    expect(currentHover()!.source).toBe('map');
+    expect(currentHover()!.t).toBeGreaterThan(first + 15_000);
+    // and it is what the map's own line says: the time under x = 300
+    const tAt = (map as unknown as { tAt(x: number): number }).tAt(300);
+    expect(currentHover()!.t).toBeCloseTo(tAt, -1);
+  });
+
+  it('the map draws its own time tag only on the phone; on desktop the shared axis carries it', () => {
+    const tagFor = (phone: boolean) => {
+      vi.stubGlobal('matchMedia', () => ({ matches: phone, addEventListener() {}, removeEventListener() {} }));
+      document.body.innerHTML = ''; log.length = 0;
+      const { map, ptr } = mount();
+      ptr('pointermove', 300, 200);
+      flush();
+      const t = (map as unknown as { tAt(x: number): number }).tAt(300);
+      return log.includes(`text:${istHm(t)}`);
+    };
+    expect(tagFor(false)).toBe(false);
+    expect(tagFor(true)).toBe(true);
+  });
+
+  it('a wide sweep tooltip is kept inside the plot: at least 4 px from the left, no wider than the plot, text wrapped', () => {
+    const { map } = mount();
+    const rects: number[][] = [];
+    const texts: string[] = [];
+    const g: any = new Proxy({}, {
+      get: (_t, k) => {
+        if (k === 'measureText') return (s: string) => ({ width: s.length * 7 });
+        if (k === 'fillRect') return (...a: number[]) => { rects.push(a); };
+        if (k === 'fillText') return (s: string) => { texts.push(s); };
+        return () => {};
+      },
+      set: () => true,
+    });
+    const long = 'Sold into the book across five venues, hit a wide stack of resting bids and took three price levels in under a second';
+    (map as unknown as { drawTip(g: unknown, p: unknown, m: unknown, rows: unknown): void })
+      .drawTip(g, { l: 0, t: 0, w: 300, h: 300 }, { x: 40, y: 100 }, [['Large sell sweep', '', true], [long, '', false], ['23:07', '', false]]);
+    const box = rects[0]!;
+    expect(box[0]).toBeGreaterThanOrEqual(4);
+    expect(box[0]! + box[2]!).toBeLessThanOrEqual(300);
+    expect(box[2]).toBeLessThanOrEqual(300);
+    expect(texts.length).toBeGreaterThan(3); // the long line wrapped
+    expect(texts.join(' ')).toContain('three price levels');
+  });
 });

@@ -88,6 +88,7 @@ export class MapRenderer {
   private colMs: number;
   private receivedColumn = false;
   private bin = 1;
+  private phone = false; // the panes have no crosshair here, so the map draws its own time tag
   private stripTop = 0; // price at the top edge of strip row 0
   private strip: HTMLCanvasElement;
   private sctx: CanvasRenderingContext2D;
@@ -539,6 +540,7 @@ export class MapRenderer {
     const rect = this.canvas.getBoundingClientRect();
     // The same breakpoint as the phone layout (PHONE_QUERY), so a tablet in portrait can scroll past the map.
     const phone = typeof window.matchMedia === 'function' ? window.matchMedia(PHONE_QUERY).matches : window.innerWidth < 900;
+    this.phone = phone;
     this.dpr = phone ? 1 : window.devicePixelRatio || 1;
     this.canvas.style.touchAction = phone ? 'pan-y' : 'none';
     const root = this.canvas.closest('.map') ?? this.canvas.parentElement;
@@ -720,6 +722,10 @@ export class MapRenderer {
     this.drawPriceLine(g, p);
     g.restore();
     this.drawAxes(g, p, ticks);
+    // The view glides while live and the pointer rests: keep the shared crosshair time in step with the map's own line.
+    if (this.mouse && this.mouse.x >= 0 && this.mouse.x <= p.w && this.mouse.y >= 0 && this.mouse.y <= p.h) {
+      setHover({ t: this.tAt(this.mouse.x), source: 'map' });
+    }
     if (this.mouse && !this.drag?.moved) this.drawCrosshair(g, p);
     else {
       const hover = currentHover();
@@ -1045,18 +1051,32 @@ export class MapRenderer {
   /** A small box by the pointer: rows of text, or label and value pairs. */
   private drawTip(g: CanvasRenderingContext2D, p: Plot, m: { x: number; y: number }, rows: Array<[string, string, boolean]>): void {
     const font = (bold: boolean) => `${bold ? 600 : 400} 11px ${FONT_NUM}`;
+    // The box is never wider than the plot: a long single line wraps at word breaks.
+    const avail = Math.max(40, p.w - 8) - 24;
+    const lines: Array<[string, string, boolean]> = [];
+    for (const [a, b, bold] of rows) {
+      if (b) { lines.push([a, b, bold]); continue; }
+      g.font = font(bold);
+      let cur = '';
+      for (const word of a.split(' ')) {
+        const next = cur ? `${cur} ${word}` : word;
+        if (cur && g.measureText(next).width > avail) { lines.push([cur, '', bold]); cur = word; } else cur = next;
+      }
+      lines.push([cur, '', bold]);
+    }
     let lw = 0, vw = 0;
-    for (const [a, b, bold] of rows) { g.font = font(bold); lw = Math.max(lw, g.measureText(a).width); g.font = font(false); vw = Math.max(vw, g.measureText(b).width); }
-    const bw = lw + (vw ? vw + 12 : 0) + 24, bh = rows.length * 18 + 12;
+    for (const [a, b, bold] of lines) { g.font = font(bold); lw = Math.max(lw, g.measureText(a).width); g.font = font(false); vw = Math.max(vw, g.measureText(b).width); }
+    const bw = Math.min(lw + (vw ? vw + 12 : 0) + 24, p.w - 8), bh = lines.length * 18 + 12;
     let bx = m.x + 16, by = m.y + 16;
     if (bx + bw > p.w - 4) bx = m.x - 16 - bw;
     if (by + bh > p.h - 4) by = m.y - 16 - bh;
+    bx = Math.max(4, bx);
     g.fillStyle = 'rgb(17 19 23 / 0.94)'; g.fillRect(bx, by, bw, bh);
     g.strokeStyle = PALETTE.rule2; g.lineWidth = 1; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
     g.textBaseline = 'middle'; g.textAlign = 'left';
-    rows.forEach(([a, b, bold], i) => {
+    lines.forEach(([a, b, bold], i) => {
       const yy = by + 15 + i * 18;
-      g.font = font(bold); g.fillStyle = bold || b ? PALETTE.text : PALETTE.muted; g.fillText(a, bx + 12, yy);
+      g.font = font(bold); g.fillStyle = bold || b ? PALETTE.text : PALETTE.muted; g.fillText(a, bx + 12, yy, bw - 24);
       if (b) { g.font = font(false); g.fillStyle = PALETTE.text; g.fillText(b, bx + 24 + lw, yy); }
     });
   }
@@ -1074,10 +1094,12 @@ export class MapRenderer {
     g.fillStyle = PALETTE.text; g.fillRect(p.w + 2, m.y - 10, this.axisWidth - 4, 20);
     g.fillStyle = PALETTE.ink; g.textAlign = 'left';
     g.fillText(fullPrice(price), p.w + 8, m.y + 0.5, this.axisWidth - 16);
-    g.fillStyle = PALETTE.text; g.fillRect(m.x - 30, p.h - 20, 60, 20);
-    g.fillStyle = PALETTE.ink; g.textAlign = 'center';
-    g.fillText(istHm(t), m.x, p.h - 9.5);
-    g.textAlign = 'left';
+    if (this.phone) {
+      g.fillStyle = PALETTE.text; g.fillRect(m.x - 30, p.h - 20, 60, 20);
+      g.fillStyle = PALETTE.ink; g.textAlign = 'center';
+      g.fillText(istHm(t), m.x, p.h - 9.5);
+      g.textAlign = 'left';
+    }
 
     // a sweep under the pointer, or a merged tag, replaces the plain tooltip
     const near = this.sweepAt(m.x, m.y);
@@ -1115,6 +1137,7 @@ export class MapRenderer {
     let bx = m.x + 16, by = m.y + 16;
     if (bx + bw > p.w - 4) bx = m.x - 16 - bw;
     if (by + bh > p.h - 4) by = m.y - 16 - bh;
+    bx = Math.max(4, bx);
     g.fillStyle = 'rgb(17 19 23 / 0.94)'; g.fillRect(bx, by, bw, bh);
     g.strokeStyle = PALETTE.rule2; g.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
     g.textBaseline = 'middle';

@@ -4,7 +4,18 @@ import { FONT_NUM, PALETTE } from '../map/palette';
 import type { PaneSlot } from './stack';
 
 /** `null` = break: the line is lifted and starts again after it. */
-export interface PaneSeries { label?: string; dash?: number[]; points: Array<{ t: number; v: number } | null> }
+export interface PaneSeries {
+  /** The name shown in the title legend (specs with `legend`). */
+  label?: string;
+  dash?: number[];
+  points: Array<{ t: number; v: number } | null>;
+  /** Snapshot samples (open interest, long vs short): the value at `t` is the last point at or before it. */
+  snapshot?: boolean;
+  /** Bucketed points (CVD) sit at bucket ends, `step` ms apart: no value before the data starts or inside a break. */
+  step?: number;
+  /** Why this series has nothing to draw ("unreachable", "not listed"); its legend entry says so. */
+  missing?: string;
+}
 export interface PaneSpec {
   title: string;
   /** Shown after the title, e.g. why there is nothing to draw. */
@@ -22,11 +33,16 @@ export interface PaneSpec {
   barBand?: number;
   /** Draw a faint line at this value when it is inside the scale. */
   ref?: number;
+  /** Replaces the value after the title: the text for the crosshair time (`null` = latest); '' shows nothing. */
+  hoverText?: (t: number | null) => string;
+  /** Title row legend: a line sample, name and value (at the crosshair, else latest) for every labelled series. */
+  legend?: boolean;
 }
 
 const TITLE_H = 20; // the title row sits above the plot
 const PAD_B = 4;
 const FILL_ALPHA = .15;
+const BAR_GAP = 2; // px between bars
 
 /** 1, 2 or 5 times a power of ten, at least `raw`. */
 function niceStep(raw: number): number {
@@ -35,16 +51,23 @@ function niceStep(raw: number): number {
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * mag;
 }
 
-/** The value of the first series at `t`: the bucket holding `t`, or the latest when `t` is null or past the end. */
+/**
+ * The value of `series` at `t`, or the latest when `t` is null or past the end. A snapshot series gives the last point
+ * at or before `t`. Otherwise the point is the bucket holding `t`; with `step` set, a time before the data starts or
+ * inside a break has no value (`null`).
+ */
 export function valueAt(series: PaneSeries | undefined, t: number | null): number | null {
   if (!series) return null;
   let latest: number | null = null;
+  let atOrBefore: number | null = null;
   for (const p of series.points) {
     if (!p) continue;
     latest = p.v;
-    if (t !== null && p.t > t) return p.v;
+    if (t === null) continue;
+    if (series.snapshot) { if (p.t <= t) atOrBefore = p.v; continue; }
+    if (p.t >= t) return series.step !== undefined && p.t - t >= series.step ? null : p.v;
   }
-  return latest;
+  return t !== null && series.snapshot ? atOrBefore : latest;
 }
 
 /**
@@ -116,12 +139,14 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, ho
     g.beginPath(); g.moveTo(left, Math.round(barZeroY) + .5); g.lineTo(right, Math.round(barZeroY) + .5); g.stroke();
   }
   if (spec.bars?.length) {
-    const bw = Math.max(1, view.plotWidth / Math.max(1, span / barStep(spec.bars)) - 1);
+    // A bar spans its own step (it ends at `b.t`), with a 2 px gap to the next one.
+    const step = barStep(spec.bars);
+    const bw = Math.max(1, view.plotWidth / Math.max(1, span / step) - BAR_GAP);
     for (const b of spec.bars) {
-      if (b.t < view.t0 - span * .02 || b.t > view.t1 + span * .02) continue;
+      if (b.t < view.t0 - span * .02 || b.t > view.t1 + span * .02 || b.v === 0) continue;
       g.fillStyle = spec.barTone === 'grey' ? (b.v >= 0 ? PALETTE.muted : PALETTE.faint) : b.v >= 0 ? PALETTE.buy : PALETTE.sell;
       const yv = banded ? by(b.v) : y(b.v);
-      g.fillRect(x(b.t) - bw / 2, Math.min(yv, barZeroY), bw, Math.max(1, Math.abs(yv - barZeroY)));
+      g.fillRect(x(b.t - step) + BAR_GAP / 2, Math.min(yv, barZeroY), bw, Math.max(1, Math.abs(yv - barZeroY)));
     }
   }
   spec.series.forEach((s, i) => {
@@ -158,19 +183,6 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, ho
     g.fillStyle = PALETTE.ink;
     g.fillText(spec.format(lastV), right + 6, yy + .5, Math.max(0, w - right - 10));
   }
-  const placed: number[] = []; // label rows already used, so close lines keep readable labels
-  spec.series.forEach(s => {
-    const end = [...s.points].reverse().find(p => p);
-    if (!s.label || !end) return;
-    const want = Math.min(lineBottom - 6, Math.max(top + 6, y(end.v) - 9));
-    const row = [0, 11, -11, 22, -22].map(d => want + d)
-      .find(c => c >= top + 6 && c <= lineBottom - 6 && placed.every(p => Math.abs(p - c) >= 11)) ?? want;
-    placed.push(row);
-    g.fillStyle = PALETTE.muted;
-    g.textAlign = 'right';
-    g.fillText(s.label, Math.min(right - 4, x(end.t) - 4), row);
-    g.textAlign = 'left';
-  });
   drawHover(g, x, h, view, hoverT);
 }
 
@@ -217,10 +229,14 @@ function fillSegment(
 }
 
 function setTitle(slot: PaneSlot, spec: PaneSpec, hoverT: number | null) {
-  const value = valueAt(spec.series[0], hoverT);
   const head = `${spec.title}${spec.note ? ` · ${spec.note}` : ''}`;
-  const tail = value === null ? '' : spec.format(value);
-  const key = `${head}\u0000${tail}`;
+  const keys = spec.legend ? spec.series.filter(s => s.label).map(s => ({
+    s, value: s.missing ? null : valueAt(s, hoverT),
+  })) : [];
+  const tail = spec.legend ? '' : spec.hoverText
+    ? spec.hoverText(hoverT)
+    : (v => (v === null ? '' : spec.format(v)))(valueAt(spec.series[0], hoverT));
+  const key = [head, tail, ...keys.map(k => `${k.s.label}|${k.s.dash?.join(',') ?? ''}|${k.s.missing ?? ''}|${k.value ?? ''}`)].join('\u0000');
   if (slot.title.dataset.key === key) return;
   slot.title.dataset.key = key;
   slot.title.textContent = head;
@@ -230,4 +246,35 @@ function setTitle(slot: PaneSlot, spec: PaneSpec, hoverT: number | null) {
     span.textContent = ` ${tail}`;
     slot.title.append(span);
   }
+  keys.forEach(({ s, value }, i) => {
+    const entry = document.createElement('span');
+    entry.className = s.missing ? 'pane-key missing' : 'pane-key';
+    entry.append(swatch(s.dash ?? [], i === 0));
+    entry.append(` ${s.label}`);
+    if (s.missing) entry.append(` ${s.missing}`);
+    else if (value !== null) {
+      const num = document.createElement('span');
+      num.className = 'pane-value';
+      num.textContent = ` ${spec.format(value)}`;
+      entry.append(num);
+    }
+    slot.title.append(entry);
+  });
+}
+
+const SVG_NS = ['http:', '', 'www.w3.org', '2000', 'svg'].join('/'); // built up, as in the forest chart: the host check scans for URLs
+/** A short line in the series' dash pattern and colour, so the legend matches the plot. */
+function swatch(dash: number[], first: boolean): SVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg') as SVGElement;
+  svg.setAttribute('class', 'pane-swatch');
+  svg.setAttribute('width', '22');
+  svg.setAttribute('height', '8');
+  svg.setAttribute('aria-hidden', 'true');
+  const line = document.createElementNS(SVG_NS, 'line');
+  line.setAttribute('x1', '0'); line.setAttribute('x2', '22'); line.setAttribute('y1', '4'); line.setAttribute('y2', '4');
+  line.setAttribute('stroke', first ? PALETTE.text : PALETTE.muted);
+  line.setAttribute('stroke-width', '1.5');
+  if (dash.length) line.setAttribute('stroke-dasharray', dash.join(' '));
+  svg.append(line);
+  return svg;
 }

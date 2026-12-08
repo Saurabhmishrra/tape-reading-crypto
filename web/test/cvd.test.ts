@@ -213,6 +213,29 @@ describe('CVD panes', () => {
     expect(stack.slots[0]!.title.textContent).toContain('−$2K');
   });
 
+  it('shows no value, not zero, before the data starts or inside a gap', async () => {
+    const { stack, panes } = mount();
+    panes.setCoin('EBTC');
+    await panes.ready();
+    panes.ingest('EBTC', chunk(T, 20, () => [10, 0]));
+    panes.ingest('EBTC', chunk(T + 60_000, 20, () => [10, 0])); // lanes missing for ~55 s: a break
+    flush();
+    const { setHover } = await import('../src/ui/crosshair');
+    const value = () => stack.slots[0]!.title.querySelector('.pane-value')?.textContent ?? '';
+    expect(value()).not.toBe('');
+    setHover({ t: T - 30_000, source: 'pane' });
+    flush();
+    expect(value()).toBe('');
+    expect(stack.slots[0]!.title.textContent).not.toMatch(/\+\$0/);
+    setHover({ t: T + 30_000, source: 'pane' });
+    flush();
+    expect(value()).toBe('');
+    setHover({ t: T + 2000, source: 'pane' });
+    flush();
+    expect(value()).toContain('+$1K');
+    setHover(null);
+  });
+
   it('demo mode says there is no data', () => {
     const { stack } = mount(true);
     expect(stack.slots[0]!.title.textContent).toContain('Perp CVD · No data in demo');

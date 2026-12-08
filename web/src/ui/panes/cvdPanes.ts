@@ -47,7 +47,7 @@ export function mountCvdPanes(stack: PaneStack, opts: { demo: boolean; now?: () 
     return {
       title: first === null ? title : `${title} since ${istHm(first)}`,
       format: signed, zero: true, fill: 'signed',
-      series: [{ points: lines[kind] }],
+      series: [{ points: lines[kind], step: series.bucketMs }],
     };
   }
 
