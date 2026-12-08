@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { gzip as zip } from 'node:zlib';
+import { VENUES } from '../config';
 import { DEPTH_HISTORY_MS } from '../data/heatHistory';
 import { decodeSharedDepth, SHARED_DEPTH_COINS } from '../data/sharedDepth';
 import type { GridColumn } from '../types';
@@ -14,6 +15,9 @@ const history = new Map<string, Sample[]>(SHARED_DEPTH_COINS.map(coin => [coin, 
 const dir = process.env.DEPTH_DIR;
 const gzip = promisify(zip);
 const saveEveryMs = 30_000;
+const configuredVenues = (process.env.DEPTH_VENUES ?? 'binance_perp,bybit_perp,okx_perp,hyperliquid_perp').split(',');
+const archiveVenues = new Set(VENUES.filter(venue => configuredVenues.includes(venue.id)).map(venue => venue.id));
+if (!archiveVenues.size || archiveVenues.size !== new Set(configuredVenues).size) throw new Error('Invalid depth venues');
 
 function trim(samples: Sample[], now: number) {
   const first = samples.findIndex(row => row.t >= now - DEPTH_HISTORY_MS);
@@ -80,7 +84,7 @@ Object.assign(globalThis, { self: {
   },
 } });
 const { Market: LiveMarket } = await import('../worker/engine.worker');
-const markets = SHARED_DEPTH_COINS.map(coin => new LiveMarket(coin, Date.now, undefined, true));
+const markets = SHARED_DEPTH_COINS.map(coin => new LiveMarket(coin, Date.now, undefined, archiveVenues));
 for (const market of markets) market.start();
 
 const server = createServer(async (req, res) => {
@@ -107,7 +111,7 @@ const server = createServer(async (req, res) => {
   }
 });
 const port = Number(process.env.PORT || '8093');
-server.listen(port, process.env.HOST || '127.0.0.1', () => console.log(`Depth history listening on port ${port}`));
+server.listen(port, process.env.HOST || '127.0.0.1', () => console.log(`Depth history listening on port ${port} for ${[...archiveVenues].join(', ')}`));
 const save = dir ? setInterval(checkpoint, saveEveryMs) : null;
 process.on('SIGHUP', () => {
   void Promise.all(SHARED_DEPTH_COINS.map(coin => restore(coin, `${coin}.seed.json`))).then(checkpoint);

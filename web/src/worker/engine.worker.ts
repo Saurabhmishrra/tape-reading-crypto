@@ -126,8 +126,8 @@ export class Market {
   hiddenSince: number | null = null;
 
   constructor(readonly coin: Coin, private clock: () => number = Date.now, private market?: MarketEntry,
-    private depthOnly = false) {
-    this.books = new Map(VENUES.map(v => [v.id, new VenueBook(v.id, { guess: !depthOnly })]));
+    private archiveVenues?: ReadonlySet<VenueId>) {
+    this.books = new Map(VENUES.map(v => [v.id, new VenueBook(v.id, { guess: !this.depthOnly })]));
     if (market) rememberMarket(market);
     this.recorder = new MarketRecorder(coin);
     // The detector always runs in memory; only the recorder is gated by consent.
@@ -148,7 +148,10 @@ export class Market {
     this.ladderVenue = venue === 'all' || this.hasFeed(venue) ? venue : 'all';
   }
 
-  private hasFeed(venue: VenueId) { return !this.market || this.market.feeds[venue] !== undefined; }
+  private get depthOnly() { return this.archiveVenues !== undefined; }
+  private hasFeed(venue: VenueId) {
+    return (!this.archiveVenues || this.archiveVenues.has(venue)) && (!this.market || this.market.feeds[venue] !== undefined);
+  }
   private wire(venue: VenueId) { return this.market?.feeds[venue]?.wire ?? this.coin; }
   private units(venue: VenueId) { return this.market?.feeds[venue]?.units ?? 1; }
 
