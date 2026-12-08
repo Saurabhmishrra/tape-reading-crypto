@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapRenderer, type GradedLevel, type View } from '../src/ui/map/renderer';
+import { CLICK_PX, LIVE_MARGIN, liveWindow } from '../src/ui/map/viewLimits';
 
 const ctxStub = (measure = (_label: string) => 10, strokeRect = (..._args: number[]) => {}): CanvasRenderingContext2D => {
   const fn: any = new Proxy(function () {}, {
@@ -46,13 +47,13 @@ describe('map:view', () => {
     map.setCandles([candle as never]);
     flush();
     const first = seen.at(-1)!;
-    expect(first.t1).toBe(candle.t + 60_000);
+    expect(first.t1).toBe(liveWindow(candle.t + 60_000, 5 * 60_000).t1);
     expect(first.t1 - first.t0).toBe(5 * 60_000);
     map.setTimeWindow(15 * 60_000);
     flush();
     const last = seen.at(-1)!;
-    expect(last.t1).toBe(candle.t + 60_000);
-    expect(last.t0).toBe(candle.t + 60_000 - 15 * 60_000);
+    expect(last.t1).toBe(liveWindow(candle.t + 60_000, 15 * 60_000).t1);
+    expect(last.t0).toBe(liveWindow(candle.t + 60_000, 15 * 60_000).t0);
   });
 
   it('reports the plot in CSS pixels relative to the map root, axis excluded', () => {
@@ -155,6 +156,143 @@ describe('map:view', () => {
     map.setLevels([]);
     flush();
     expect(seen.length).toBe(n);
+  });
+});
+
+describe('map drag, click and live margin', () => {
+  let frames: Array<() => void> = [];
+  const flush = () => { const run = frames; frames = []; for (const f of run) f(); };
+  const T0 = 1_000_000_000;
+  const MIN = 60_000;
+  const candles = Array.from({ length: 30 }, (_, i) => ({ t: T0 + i * MIN, o: 100, h: 101, l: 99, c: 100, v: 1 }));
+  const newest = T0 + 30 * MIN; // end of the newest candle: no heat columns in these tests
+
+  beforeEach(() => {
+    frames = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => { frames.push(cb); return frames.length; });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    HTMLCanvasElement.prototype.getContext = (() => ctxStub()) as never;
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  function mount() {
+    const root = document.createElement('section');
+    root.className = 'map';
+    const canvas = document.createElement('canvas');
+    root.append(canvas);
+    document.body.append(root);
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 400, width: 800, height: 400, x: 0, y: 0, toJSON() {} });
+    canvas.setPointerCapture = () => {};
+    canvas.releasePointerCapture = () => {};
+    const map = new MapRenderer(canvas, 'live');
+    const status: string[] = [];
+    map.setHooks({ status: text => status.push(text) });
+    map.setCandles(candles as never);
+    flush();
+    const view = () => (map as unknown as { view: View }).view;
+    const ptr = (type: string, x: number, y: number) =>
+      canvas.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, button: 0, pointerId: 1 }));
+    const drag = (dx: number, dy = 0) => { ptr('pointerdown', 400, 200); ptr('pointermove', 400 + dx, 200 + dy); ptr('pointerup', 400 + dx, 200 + dy); flush(); };
+    const wheel = (deltaY: number) => {
+      canvas.dispatchEvent(Object.assign(new Event('wheel', { cancelable: true }), { clientX: 400, clientY: 200, deltaY, shiftKey: false }));
+      flush();
+    };
+    return { map, canvas, view, status, ptr, drag, wheel };
+  }
+
+  it('the live view sits t1 = newest + 10% of span', () => {
+    const { view } = mount();
+    const span = view().t1 - view().t0;
+    expect(span).toBe(5 * MIN);
+    expect(view().t1).toBe(newest + LIVE_MARGIN * span);
+  });
+
+  it('a press that moves 4 px neither pans nor pauses', () => {
+    const { view, status, drag } = mount();
+    const before = { ...view() };
+    drag(CLICK_PX - 1);
+    expect(view()).toEqual(before);
+    expect(status.at(-1)).not.toMatch(/Paused/);
+  });
+
+  it('a drag moves time only', () => {
+    const { view, drag } = mount();
+    const before = { ...view() };
+    drag(200, 200);
+    expect(view().p0).toBe(before.p0);
+    expect(view().p1).toBe(before.p1);
+    expect(view().t1).toBeLessThan(before.t1);
+    expect((view().t1 - view().t0)).toBeCloseTo(before.t1 - before.t0, 6);
+  });
+
+  it('a vertical drag leaves auto price-fit on', () => {
+    const { map, view, drag } = mount();
+    drag(0, 200);
+    expect((map as unknown as { autoPrice: boolean }).autoPrice).toBe(true);
+    map.setPrice(150);
+    expect(view().p1).toBeGreaterThan(150);
+  });
+
+  it('dragging into the future stops at the live margin', () => {
+    const { view, status, drag } = mount();
+    drag(200); // into the past first
+    drag(-5000);
+    const span = view().t1 - view().t0;
+    expect(view().t1).toBeCloseTo(newest + LIVE_MARGIN * span, 6);
+    expect(status.at(-1)).not.toMatch(/Paused/);
+  });
+
+  it('dragging before the oldest data stops at it', () => {
+    const { view, drag } = mount();
+    drag(100_000);
+    expect(view().t0).toBe(T0);
+    expect(view().t1 - view().t0).toBeCloseTo(5 * MIN, 6);
+  });
+
+  it('dragging into the past 5 px or more pauses; dragging back within one column of live resumes', () => {
+    const { view, status, ptr } = mount();
+    ptr('pointerdown', 400, 200);
+    ptr('pointermove', 400 + CLICK_PX + 1, 200);
+    flush();
+    expect(status.at(-1)).toMatch(/Paused/);
+    ptr('pointermove', 400 + 200, 200);
+    flush();
+    expect(status.at(-1)).toMatch(/Paused/);
+    ptr('pointermove', 400, 200); // back to the start: the live right edge
+    flush();
+    expect(status.at(-1)).not.toMatch(/Paused/);
+    ptr('pointerup', 400, 200);
+    expect(view().t1).toBeCloseTo(newest + LIVE_MARGIN * 5 * MIN, 6);
+  });
+
+  it('wheel zoom out stops at the data length plus margin', () => {
+    const { view, wheel } = mount();
+    for (let i = 0; i < 40; i++) wheel(200);
+    const span = view().t1 - view().t0;
+    expect(span).toBeLessThanOrEqual(30 * MIN / (1 - LIVE_MARGIN) + 1);
+    expect(span).toBeGreaterThan(30 * MIN);
+    expect(view().t0).toBeGreaterThanOrEqual(T0 - 1);
+  });
+
+  it('wheel zoom keeps the right edge while live', () => {
+    const { view, status, wheel } = mount();
+    wheel(-200);
+    const span = view().t1 - view().t0;
+    expect(span).toBeLessThan(5 * MIN);
+    expect(view().t1).toBeCloseTo(newest + LIVE_MARGIN * span, 6);
+    expect(status.at(-1)).not.toMatch(/Paused/);
+  });
+
+  it('after a long gap the live view snaps to the new newest data instead of gliding', () => {
+    const col = (t: number) => ({ t, p0: 100, bin: 1, bids: new Float32Array(4).fill(5), asks: new Float32Array(4).fill(5) }) as never;
+    const { map, view } = mount();
+    map.reset();
+    map.pushColumn(col(T0));
+    flush();
+    map.pushColumn(col(T0 + 20 * MIN)); // gap of 4 spans
+    flush();
+    expect(view().t1).toBe(liveWindow(T0 + 20 * MIN + 1000, 5 * MIN).t1);
   });
 });
 

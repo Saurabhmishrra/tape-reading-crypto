@@ -8,6 +8,7 @@ import { pruneBefore, stripGeometry } from './strip';
 import { HIT_FADE_MS, hitMark, levelName, levelStyle } from './levels';
 import { FONT_NUM, FONT_UI, PALETTE } from './palette';
 import { PHONE_QUERY } from '../phone';
+import { CLICK_PX, clampTime, liveWindow, type DataSpan } from './viewLimits';
 
 export interface View { t0: number; t1: number; p0: number; p1: number }
 export type ChartLayer = 'trades' | 'liquidations' | 'levels';
@@ -98,7 +99,7 @@ export class MapRenderer {
   private shownStatus = '';
 
   private mouse: { x: number; y: number } | null = null;
-  private drag: { x: number; y: number; view: View } | null = null;
+  private drag: { x: number; y: number; view: View; travel: number; moved: boolean } | null = null;
   private dirty = false;
   private raf = 0;
   private paused = false;
@@ -161,9 +162,15 @@ export class MapRenderer {
 
   setTimeWindow(ms: number): void {
     this.timeWindow = ms;
-    this.view.t0 = this.view.t1 - ms;
-    if (this.live) this.goLive(true);
-    else this.invalidate();
+    if (this.live) {
+      this.view.t0 = this.view.t1 - ms;
+      this.goLive(true);
+      return;
+    }
+    const span = this.dataSpan();
+    const next = { ...this.view, t0: this.view.t1 - ms };
+    this.view = span ? clampTime(next, span, MIN_SPAN, MAX_SPAN) : next;
+    this.invalidate();
   }
 
   setLayer(layer: ChartLayer, visible: boolean): void {
@@ -257,9 +264,11 @@ export class MapRenderer {
     this.fitView(c.t + this.colMs, c.p0 + c.bids.length * c.bin / 2, c.bids.length * c.bin / 4);
   }
 
-  private fitView(t1: number, fallback: number, fallbackHalf: number): void {
+  /** `newest` is where the data ends; the window sits LIVE_MARGIN of its span past it. */
+  private fitView(newest: number, fallback: number, fallbackHalf: number): void {
+    const { t0, t1 } = liveWindow(newest, this.timeWindow);
     const { p0, p1 } = this.fitPrices(t1, this.lastPrice || this.candles.at(-1)?.c || fallback, fallbackHalf);
-    this.view = { t0: t1 - this.timeWindow, t1, p0, p1 };
+    this.view = { t0, t1, p0, p1 };
     this.viewSet = true;
   }
 
@@ -437,6 +446,23 @@ export class MapRenderer {
     return undefined;
   }
 
+  /** What the chart can show: oldest candle or heat column, newest heat column end (newest candle end before any column). */
+  dataSpan(): DataSpan | null {
+    const last = this.lastColumn();
+    const firstCol = this.cols.findIndex((c) => c);
+    const oldestCol = firstCol >= 0 ? this.colT0 + firstCol * this.colMs : Infinity;
+    const oldest = Math.min(this.candles[0]?.t ?? Infinity, oldestCol);
+    const newestCandle = this.candles.at(-1);
+    const newest = last ? last.t + this.colMs : newestCandle ? newestCandle.t + CANDLE_MS : null;
+    return newest === null || !Number.isFinite(oldest) ? null : { oldest, newest };
+  }
+
+  /** The live right edge for the current span, or null with no data. */
+  private liveT1(): number | null {
+    const span = this.dataSpan();
+    return span ? liveWindow(span.newest, this.view.t1 - this.view.t0).t1 : null;
+  }
+
   // ---- view / layout ------------------------------------------------------------------------------
 
   private plot(): Plot {
@@ -453,7 +479,8 @@ export class MapRenderer {
     if (!price) return;
     const { p0, p1 } = this.view;
     const span = p1 - p0;
-    const next = this.fitPrices(this.targetT1 ?? this.view.t1, price, price * .004);
+    const t1 = this.targetT1 !== null ? liveWindow(this.targetT1, this.view.t1 - this.view.t0).t1 : this.view.t1;
+    const next = this.fitPrices(t1, price, price * .004);
     const edge = span * .04;
     if (force || next.low < p0 + edge || next.high > p1 - edge || next.p1 - next.p0 < span * .55) {
       this.view.p0 = next.p0;
@@ -495,11 +522,22 @@ export class MapRenderer {
         if ((v.p1 - v.p0) * k < minSpan) k = minSpan / (v.p1 - v.p0);
         v.p0 = pa - (pa - v.p0) * k; v.p1 = pa + (v.p1 - pa) * k;
       } else {
-        const span = Math.min(MAX_SPAN, Math.max(MIN_SPAN, (v.t1 - v.t0) * f));
-        this.timeWindow = span;
+        const want = Math.min(MAX_SPAN, Math.max(MIN_SPAN, (v.t1 - v.t0) * f));
+        const limits = this.dataSpan();
+        const fit = (t0: number, t1: number) => limits ? clampTime({ ...v, t0, t1 }, limits, MIN_SPAN, MAX_SPAN) : { ...v, t0, t1 };
+        let next: View;
+        if (this.live) { // live: the right edge stays at newest + margin
+          const span = fit(v.t1 - want, v.t1);
+          const win = limits ? liveWindow(limits.newest, span.t1 - span.t0) : { t0: v.t1 - want, t1: v.t1 };
+          next = { ...v, ...win };
+        } else {
+          const ta = this.tAt(x); const k = (ta - v.t0) / (v.t1 - v.t0);
+          next = fit(ta - want * k, ta - want * k + want);
+        }
+        this.timeWindow = next.t1 - next.t0;
+        v.t0 = next.t0; v.t1 = next.t1;
         c.dispatchEvent(new Event('map:zoom'));
-        if (this.live) { v.t0 = v.t1 - span; this.targetT1 = v.t1; this.adjustPriceFit(true); } // live: the right edge stays put
-        else { const ta = this.tAt(x); const k = (ta - v.t0) / (v.t1 - v.t0); v.t0 = ta - span * k; v.t1 = v.t0 + span; }
+        if (this.live) { this.adjustPriceFit(true); }
       }
       this.invalidate();
     }, { passive: false });
@@ -507,30 +545,51 @@ export class MapRenderer {
       if (e.button !== 0) return;
       c.setPointerCapture(e.pointerId);
       this.mouse = pos(e);
-      this.drag = { ...this.mouse, view: { ...this.view } };
-      c.style.cursor = 'grabbing';
+      this.drag = { ...this.mouse, view: { ...this.view }, travel: 0, moved: false };
     });
     c.addEventListener('pointermove', (e) => {
+      const before = this.mouse;
       this.mouse = pos(e);
-      if (this.drag) {
-        const p = this.plot();
-        const dx = this.mouse.x - this.drag.x;
-        const dy = this.mouse.y - this.drag.y;
-        const dv = this.drag.view;
-        const dt = (dx / p.w) * (dv.t1 - dv.t0);
-        const dp = (dy / p.h) * (dv.p1 - dv.p0);
-        this.view = { t0: dv.t0 - dt, t1: dv.t1 - dt, p0: dv.p0 + dp, p1: dv.p1 + dp };
-        if (Math.abs(dy) > 2) this.autoPrice = false;
-        if (Math.abs(dx) > 2) { this.live = false; this.targetT1 = null; }
+      const d = this.drag;
+      if (d) {
+        if (before) d.travel += Math.hypot(this.mouse.x - before.x, this.mouse.y - before.y);
+        if (!d.moved && d.travel >= CLICK_PX) { d.moved = true; c.style.cursor = 'grabbing'; }
+        if (d.moved) this.panTime(d);
       }
       this.invalidate();
     });
-    const end = (e: PointerEvent) => { if (this.drag) { this.drag = null; c.style.cursor = 'crosshair'; c.releasePointerCapture(e.pointerId); } };
+    const end = (e: PointerEvent) => {
+      if (!this.drag) return;
+      this.drag = null;
+      c.style.cursor = 'crosshair';
+      c.releasePointerCapture(e.pointerId);
+    };
     c.addEventListener('pointerup', end);
     c.addEventListener('pointercancel', end);
     c.addEventListener('pointerleave', () => { this.mouse = null; this.invalidate(); });
     c.addEventListener('dblclick', () => this.goLive(true));
     c.style.cursor = 'crosshair';
+  }
+
+  /** Move the time window with the pointer (price never moves), inside the data limits; pause or resume live. */
+  private panTime(d: { x: number; view: View }): void {
+    const dv = d.view;
+    const dt = ((this.mouse!.x - d.x) / this.plot().w) * (dv.t1 - dv.t0);
+    const next = { ...this.view, t0: dv.t0 - dt, t1: dv.t1 - dt };
+    const limits = this.dataSpan();
+    const clamped = limits ? clampTime(next, limits, MIN_SPAN, MAX_SPAN) : next;
+    this.view.t0 = clamped.t0;
+    this.view.t1 = clamped.t1;
+    const live = this.liveT1();
+    if (live === null) return;
+    const behind = live - this.view.t1;
+    if (this.live && behind >= (CLICK_PX / this.plot().w) * (this.view.t1 - this.view.t0)) {
+      this.live = false;
+      this.targetT1 = null;
+    } else if (!this.live && behind <= this.colMs) {
+      this.live = true;
+      this.targetT1 = this.lastColumn() ? limits!.newest : null;
+    }
   }
 
   // ---- drawing ------------------------------------------------------------------------------------
@@ -553,10 +612,11 @@ export class MapRenderer {
     this.dirty = false;
     // Glide the live window toward the newest column rather than jumping.
     if (this.live && this.targetT1 !== null) {
-      const gap = this.targetT1 - this.view.t1;
       const spanNow = this.view.t1 - this.view.t0;
+      const goal = liveWindow(this.targetT1, spanNow).t1;
+      const gap = goal - this.view.t1;
       if (Math.abs(gap) > spanNow) {
-        this.view.t1 = this.targetT1; this.view.t0 = this.view.t1 - spanNow; // bulk load: snap, don't scroll
+        this.view.t1 = goal; this.view.t0 = goal - spanNow; // bulk load: snap, don't scroll
       } else if (Math.abs(gap) > this.colMs * 0.01) {
         const span = this.view.t1 - this.view.t0;
         this.view.t1 += gap * 0.18;
@@ -564,7 +624,7 @@ export class MapRenderer {
         this.invalidate();
       } else if (gap !== 0) {
         const span = this.view.t1 - this.view.t0;
-        this.view.t1 = this.targetT1; this.view.t0 = this.view.t1 - span;
+        this.view.t1 = goal; this.view.t0 = goal - span;
       }
     }
     const g = this.ctx;
@@ -585,7 +645,7 @@ export class MapRenderer {
     this.drawPriceLine(g, p);
     g.restore();
     this.drawAxes(g, p, ticks);
-    if (this.mouse && !this.drag) this.drawCrosshair(g, p);
+    if (this.mouse && !this.drag?.moved) this.drawCrosshair(g, p);
     this.publish();
     // a fresh hit fades over 25 s: keep painting until the newest in view has settled
     if (this.layers.levels && this.hits.some(h => now - h.t < HIT_FADE_MS)) this.invalidate();
@@ -612,7 +672,7 @@ export class MapRenderer {
     if (this.source === 'demo') return { text: 'Demo', tone: 'idle' };
     if (this.feedAvailable) {
       const start = Math.floor((this.view.t0 - this.colT0) / this.colMs);
-      const end = Math.floor((this.view.t1 - this.colT0 - 1) / this.colMs);
+      const end = Math.min(this.cols.length - 1, Math.floor((this.view.t1 - this.colT0 - 1) / this.colMs)); // the live margin is not missing depth
       for (let i = start; i <= end; i++) {
         if (!this.cols[i]) return { text: 'Live · partial depth history', tone: 'ok' };
       }
