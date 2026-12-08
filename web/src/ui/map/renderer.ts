@@ -22,6 +22,8 @@ export interface MapHooks {
   legend?: (lo: number, hi: number) => void;
   /** What the map is doing ('live', 'paused', ...), when it changes. */
   status?: (text: string, tone: 'ok' | 'warn' | 'idle') => void;
+  /** Whether the view follows the latest data and whether price fits itself, when either changes. */
+  mode?: (m: { live: boolean; autoPrice: boolean }) => void;
 }
 
 const MIN_AXIS_W = 69;
@@ -103,6 +105,8 @@ export class MapRenderer {
   private dirty = false;
   private raf = 0;
   private paused = false;
+  private axisDrag: { y: number; view: View; travel: number } | null = null;
+  private shownMode = '';
 
   constructor(private canvas: HTMLCanvasElement, private source: 'live' | 'demo' = 'live') {
     this.colMs = source === 'demo' ? 5000 : 1000;
@@ -130,6 +134,7 @@ export class MapRenderer {
     this.hooks = hooks;
     this.shownLegend = '';
     this.shownStatus = '';
+    this.shownMode = '';
     this.invalidate();
   }
 
@@ -172,6 +177,16 @@ export class MapRenderer {
     this.view = span ? clampTime(next, span, MIN_SPAN, MAX_SPAN) : next;
     this.invalidate();
   }
+
+  /** Price fits the visible candles and levels (on) or stays where the user scaled it (off). */
+  setAutoPrice(on: boolean): void {
+    this.autoPrice = on;
+    if (on) this.adjustPriceFit(true);
+    this.invalidate();
+  }
+
+  /** Current width in CSS px of the price gutter right of the plot. */
+  priceAxisWidth(): number { return this.axisWidth; }
 
   setLayer(layer: ChartLayer, visible: boolean): void {
     this.layers[layer] = visible;
@@ -545,11 +560,20 @@ export class MapRenderer {
       if (e.button !== 0) return;
       c.setPointerCapture(e.pointerId);
       this.mouse = pos(e);
+      if (this.viewSet && this.mouse.x > this.plot().w) {
+        this.axisDrag = { y: this.mouse.y, view: { ...this.view }, travel: 0 };
+        return;
+      }
       this.drag = { ...this.mouse, view: { ...this.view }, travel: 0, moved: false };
     });
     c.addEventListener('pointermove', (e) => {
       const before = this.mouse;
       this.mouse = pos(e);
+      const a = this.axisDrag;
+      if (a) {
+        if (before) a.travel += Math.hypot(this.mouse.x - before.x, this.mouse.y - before.y);
+        if (a.travel >= CLICK_PX) this.scalePrice(a);
+      }
       const d = this.drag;
       if (d) {
         if (before) d.travel += Math.hypot(this.mouse.x - before.x, this.mouse.y - before.y);
@@ -559,16 +583,31 @@ export class MapRenderer {
       this.invalidate();
     });
     const end = (e: PointerEvent) => {
-      if (!this.drag) return;
+      if (!this.drag && !this.axisDrag) return;
       this.drag = null;
+      this.axisDrag = null;
       c.style.cursor = 'crosshair';
       c.releasePointerCapture(e.pointerId);
     };
     c.addEventListener('pointerup', end);
     c.addEventListener('pointercancel', end);
     c.addEventListener('pointerleave', () => { this.mouse = null; this.invalidate(); });
-    c.addEventListener('dblclick', () => this.goLive(true));
+    c.addEventListener('dblclick', (e) => {
+      if (this.viewSet && pos(e).x > this.plot().w) this.setAutoPrice(true);
+      else this.goLive(true);
+    });
     c.style.cursor = 'crosshair';
+  }
+
+  /** Scale price around the view's centre as the pointer drags the axis (down widens), turning auto off. */
+  private scalePrice(a: { y: number; view: View }): void {
+    const dv = a.view;
+    const centre = (dv.p0 + dv.p1) / 2;
+    const minSpan = 20 * this.bin;
+    const span = Math.max(minSpan, (dv.p1 - dv.p0) * Math.exp((this.mouse!.y - a.y) * 0.005));
+    this.autoPrice = false;
+    this.view.p0 = centre - span / 2;
+    this.view.p1 = centre + span / 2;
   }
 
   /** Move the time window with the pointer (price never moves), inside the data limits; pause or resume live. */
@@ -637,6 +676,7 @@ export class MapRenderer {
     g.save();
     g.beginPath(); g.rect(p.l, p.t, p.w, p.h); g.clip();
     this.drawHeat(g, p);
+    this.drawHistoryStart(g, p);
     this.drawGrid(g, p, ticks);
     this.drawCandles(g, p);
     const now = Date.now();
@@ -655,6 +695,8 @@ export class MapRenderer {
   private publish(): void {
     const legend = `${Math.round(this.win.lo)}|${Math.round(this.win.hi)}`;
     if (legend !== this.shownLegend) { this.shownLegend = legend; this.hooks.legend?.(this.win.lo, this.win.hi); }
+    const mode = `${this.live}|${this.autoPrice}`;
+    if (mode !== this.shownMode) { this.shownMode = mode; this.hooks.mode?.({ live: this.live, autoPrice: this.autoPrice }); }
     const status = this.statusText();
     const key = `${status.text}|${status.tone}`;
     if (key !== this.shownStatus) { this.shownStatus = key; this.hooks.status?.(status.text, status.tone); }
@@ -702,6 +744,29 @@ export class MapRenderer {
     g.drawImage(this.strip, cx0, cy0, cx1 - cx0, cy1 - cy0,
       p.l + (cx0 - sx0) * fx, p.t + (cy0 - sy0) * fy, (cx1 - cx0) * fx, (cy1 - cy0) * fy);
     g.globalAlpha = 1;
+  }
+
+  /** Hatch the plot left of the oldest heat column and say when book history starts. */
+  private drawHistoryStart(g: CanvasRenderingContext2D, p: Plot): void {
+    const first = this.cols.findIndex(c => c);
+    if (first < 0) return;
+    const oldest = this.colT0 + first * this.colMs;
+    if (this.view.t0 >= oldest) return;
+    const right = Math.min(p.l + p.w, this.xOf(oldest));
+    if (right <= p.l) return;
+    g.save();
+    g.beginPath(); g.rect(p.l, p.t, right - p.l, p.h); g.clip();
+    g.strokeStyle = PALETTE.rule; g.lineWidth = 1; g.setLineDash([]);
+    g.beginPath();
+    for (let x = p.l - p.h; x < right; x += 6) { g.moveTo(x, p.t + p.h); g.lineTo(x + p.h, p.t); }
+    g.stroke();
+    g.restore();
+    g.font = `400 11px ${FONT_UI}`;
+    const label = `Book history starts ${istHm(oldest)}`;
+    if (g.measureText(label).width + 16 > right - p.l) return;
+    g.fillStyle = PALETTE.muted; g.textAlign = 'right'; g.textBaseline = 'top';
+    g.fillText(label, right - 8, p.t + 8);
+    g.textAlign = 'left';
   }
 
   private layoutPriceAxis(g: CanvasRenderingContext2D): PriceTick[] {

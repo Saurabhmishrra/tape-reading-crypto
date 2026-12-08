@@ -22,16 +22,17 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
       </div>
       <div class="map-toolbar">
         <div class="seg" role="group" aria-label="Chart range">
-          <button type="button" data-range="5">5m</button>
           <button type="button" data-range="15">15m</button>
           <button type="button" data-range="30">30m</button>
+          <button type="button" data-range="60">1h</button>
+          <button type="button" data-range="240">4h</button>
         </div>
         <div class="seg" role="group" aria-label="Chart overlays">
           <button type="button" data-layer="trades" aria-pressed="true">Trades</button>
           <button type="button" data-layer="liquidations" aria-pressed="true">Liquidations</button>
           <button type="button" data-layer="levels" aria-pressed="true">Levels</button>
         </div>
-        <div class="seg"><button type="button" class="chart-fit" title="Follow the latest prices and fit the chart">Recenter</button></div>
+        <div class="seg" data-back-to-live hidden><button type="button" class="chart-live" title="Return to the latest data">Back to live</button></div>
       </div>
     </div>
     <div class="legend">
@@ -40,6 +41,14 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
       <span class="legend-group"><span class="num" data-legend-lo>$50K</span> to <span class="num" data-legend-hi>$6M</span></span>
     </div>`;
   panel.append(overlay);
+  const autoButton = document.createElement('button');
+  autoButton.type = 'button';
+  autoButton.className = 'price-auto';
+  autoButton.title = 'Fit price to the visible data';
+  autoButton.textContent = 'Auto';
+  autoButton.hidden = true;
+  panel.append(autoButton);
+  const backToLive = overlay.querySelector<HTMLElement>('[data-back-to-live]')!;
   const ranges = [...overlay.querySelectorAll<HTMLButtonElement>('[data-range]')];
   const pair = overlay.querySelector<HTMLElement>('[data-market-pair]')!;
   const price = overlay.querySelector<HTMLOutputElement>('[data-market-price]')!;
@@ -57,7 +66,8 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
   const select = (active: HTMLButtonElement | undefined) => {
     for (const button of ranges) button.setAttribute('aria-pressed', String(button === active));
   };
-  select(ranges.find(button => Number(button.dataset.range) === (demo ? 15 : 5)));
+  select(ranges.find(button => Number(button.dataset.range) === (demo ? 15 : 30)));
+  if (!demo) map.setTimeWindow(30 * 60_000);
   for (const button of ranges) button.addEventListener('click', () => {
     select(button);
     map.setTimeWindow(Number(button.dataset.range) * 60_000);
@@ -69,9 +79,11 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
       map.setLayer(button.dataset.layer as ChartLayer, !enabled);
     });
   }
-  overlay.querySelector('.chart-fit')!.addEventListener('click', () => map.goLive(true));
+  backToLive.querySelector('button')!.addEventListener('click', () => map.goLive());
+  autoButton.addEventListener('click', () => map.setAutoPrice(true));
   map.setHooks({
     legend(low, high) { lo.textContent = fmtUsd(low); hi.textContent = fmtUsd(high); },
+    mode(m) { backToLive.hidden = m.live; autoButton.hidden = m.autoPrice; },
     status(text, tone) { status.dataset.tone = tone; status.querySelector('span')!.textContent = text; },
   });
 
