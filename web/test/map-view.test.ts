@@ -384,6 +384,7 @@ describe('map:hole-fill (R35)', () => {
     const sample = (t: number, usd: number) => ({ t, p0: 100, bin: 1,
       bids: new Float32Array([usd, usd * 4]), asks: new Float32Array([usd, usd * 4]) });
     map.pushColumn(sample(T + 9000, 10_000));
+    map.setView({ t0: T - 60_000, t1: T + 60_000, p0: 99, p1: 105 }); // the window now follows what is on screen
     map.restoreColumns([sample(T, 1_000_000), sample(T + 1000, 500_000)], T + 10_000);
     expect((map as unknown as { win: { hi: number } }).win.hi).toBe(4_000_000);
   });

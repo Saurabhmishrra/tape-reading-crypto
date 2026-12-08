@@ -53,3 +53,46 @@ export function autoWindow(values: Float32Array[]): { lo: number; hi: number } {
   const hi = Math.max(q(0.995), lo * 1.5);
   return { lo, hi };
 }
+
+type WindowCol = { p0: number; bin: number; bids: Float32Array; asks: Float32Array } | undefined;
+
+/**
+ * The colour window for what is on screen: 60th and 99.5th percentile of the non-zero cells in columns
+ * `i0..i1` whose price (`p0 + (k + 1) * bin`) lies in `[pLo, pHi]`. Zoomed out, walls would otherwise vanish
+ * into the whole day's quiet liquidity; this keeps them bright at any zoom.
+ */
+export function visibleWindow(cols: ReadonlyArray<WindowCol>, i0: number, i1: number, pLo: number, pHi: number): { lo: number; hi: number } {
+  const a = Math.max(0, Math.ceil(i0));
+  const b = Math.min(cols.length - 1, Math.floor(i1));
+  const rows = (c: NonNullable<WindowCol>) => {
+    const k0 = Math.max(0, Math.ceil((pLo - c.p0) / c.bin) - 1);
+    const k1 = Math.min(c.bids.length - 1, Math.floor((pHi - c.p0) / c.bin) - 1);
+    return [k0, k1] as const;
+  };
+  let total = 0;
+  for (let i = a; i <= b; i++) {
+    const c = cols[i];
+    if (!c) continue;
+    const [k0, k1] = rows(c);
+    if (k1 >= k0) total += (k1 - k0 + 1) * 2;
+  }
+  const stride = Math.max(1, Math.floor(total / 400_000));
+  const nz: number[] = [];
+  let n = 0;
+  for (let i = a; i <= b; i++) {
+    const c = cols[i];
+    if (!c) continue;
+    const [k0, k1] = rows(c);
+    for (let k = k0; k <= k1; k++) {
+      for (let s = 0; s < 2; s++, n++) {
+        const x = (s === 0 ? c.bids : c.asks)[k]!;
+        if (x > 0 && n % stride === 0) nz.push(x);
+      }
+    }
+  }
+  if (nz.length === 0) return { lo: 1e4, hi: 1e7 };
+  nz.sort((x, y) => x - y);
+  const q = (p: number) => nz[Math.min(nz.length - 1, Math.floor(p * nz.length))]!;
+  const lo = q(0.6);
+  return { lo, hi: Math.max(q(0.995), lo * 1.5) };
+}

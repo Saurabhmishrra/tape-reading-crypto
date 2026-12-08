@@ -3,7 +3,7 @@ import type { Grade } from '../../grade/gradeFor';
 import type { Hit } from '../../app/hits';
 import { fmtUsd } from '../../util/format';
 import { fullPrice } from '../../app/ladderModel';
-import { autoWindow, heatColor } from './heat';
+import { autoWindow, heatColor, visibleWindow } from './heat';
 import { pruneBefore, stripGeometry } from './strip';
 import { HIT_FADE_MS, hitMark, levelName, levelStyle } from './levels';
 import { FONT_NUM, FONT_UI, PALETTE } from './palette';
@@ -55,6 +55,7 @@ const priceFormats = new Map<number, Intl.NumberFormat>();
 /** Longest run of skipped columns treated as a late tick (matches ColumnScheduler's 5 s gap); longer is a real gap. */
 const MAX_FILL_HOLE = 5;
 
+const WINDOW_DEBOUNCE_MS = 500;
 export class MapRenderer {
   private ctx: CanvasRenderingContext2D;
   private dpr = 1;
@@ -86,6 +87,8 @@ export class MapRenderer {
   private stripCap = 4096; // columns held in the offscreen strip
   private win = { lo: 1e4, hi: 1e7 };
   private winAt = 0;
+  private winTimer: ReturnType<typeof setTimeout> | null = null;
+  private winView = '';
 
   private candles: Candle[] = [];
   private prints: Trade[] = [];
@@ -158,6 +161,9 @@ export class MapRenderer {
     this.levels = [];
     this.hits = [];
     this.winAt = 0;
+    if (this.winTimer) clearTimeout(this.winTimer);
+    this.winTimer = null;
+    this.winView = '';
     this.win = { lo: 1e4, hi: 1e7 };
     this.stripRows = 0;
     this.strip.width = 0;
@@ -414,19 +420,31 @@ export class MapRenderer {
     this.sctx.putImageData(img, idx, 0);
   }
 
-  /** Recompute the colour window from what we hold. True when it moved enough to repaint. */
+  /** Recompute the colour window from the columns and prices on screen. True when it moved enough to repaint. */
   private refreshWindow(): boolean {
     this.winAt = this.cols.length;
-    const arrs: Float32Array[] = [];
-    const stride = Math.max(1, Math.floor(this.cols.length / 120));
-    for (let i = 0; i < this.cols.length; i += stride) {
-      const c = this.cols[i];
-      if (c && !this.isFill(i)) arrs.push(c.bids, c.asks);
-    }
-    const w = autoWindow(arrs);
+    const v = this.view;
+    const seen = this.viewSet;
+    const i0 = seen ? Math.floor((v.t0 - this.colT0) / this.colMs) : 0;
+    const i1 = seen ? Math.floor((v.t1 - this.colT0 - 1) / this.colMs) : this.cols.length - 1;
+    const cols = this.cols.map((c, i) => (c && !this.isFill(i) ? c : undefined));
+    const w = seen ? visibleWindow(cols, i0, i1, v.p0, v.p1) : visibleWindow(cols, i0, i1, -Infinity, Infinity);
+    if (w.lo === 1e4 && w.hi === 1e7) return false; // nothing on screen yet: keep what we have
     const moved = Math.abs(Math.log(w.hi / this.win.hi)) > 0.15 || Math.abs(Math.log(w.lo / this.win.lo)) > 0.15;
     if (moved) this.win = w;
     return moved;
+  }
+
+  /** Recompute the colour window about 500 ms after the view stops changing, not on every pointer move. */
+  private scheduleWindow(): void {
+    const sig = `${this.view.t0}|${this.view.t1}|${this.view.p0}|${this.view.p1}`;
+    if (sig === this.winView) return;
+    this.winView = sig;
+    if (this.winTimer) clearTimeout(this.winTimer);
+    this.winTimer = setTimeout(() => {
+      this.winTimer = null;
+      if (this.refreshWindow()) { this.rebuildStrip(); this.invalidate(); }
+    }, WINDOW_DEBOUNCE_MS);
   }
 
   private rebuildStrip(recentre?: GridColumn): void {
@@ -687,6 +705,7 @@ export class MapRenderer {
     this.drawAxes(g, p, ticks);
     if (this.mouse && !this.drag?.moved) this.drawCrosshair(g, p);
     this.publish();
+    if (this.viewSet) this.scheduleWindow();
     // a fresh hit fades over 25 s: keep painting until the newest in view has settled
     if (this.layers.levels && this.hits.some(h => now - h.t < HIT_FADE_MS)) this.invalidate();
   }

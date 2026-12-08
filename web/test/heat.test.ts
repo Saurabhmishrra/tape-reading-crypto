@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoWindow, heatColor } from '../src/ui/map/heat';
+import { autoWindow, heatColor, visibleWindow } from '../src/ui/map/heat';
 
 describe('heatColor', () => {
   it('is transparent at zero or below, on both sides', () => {
@@ -50,6 +50,74 @@ describe('autoWindow', () => {
   });
   it('is safe on empty input', () => {
     const w = autoWindow([new Float32Array(4)]);
+    expect(w.hi).toBeGreaterThan(w.lo);
+  });
+});
+
+describe('visibleWindow', () => {
+  // seeded noise so the test is repeatable
+  let seed = 7;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+  const ROWS = 400;
+  const WALLS = [60, 200, 330];
+  const grid = Array.from({ length: 600 }, () => {
+    const bids = new Float32Array(ROWS);
+    const asks = new Float32Array(ROWS);
+    for (let k = 0; k < ROWS; k++) {
+      const v = WALLS.includes(k) ? 2e7 * (0.9 + rnd() * 0.2) : 1e6 * (0.9 + rnd() * 0.2);
+      if (k < 200) bids[k] = v; else asks[k] = v;
+    }
+    return { p0: 1000, bin: 1, bids, asks };
+  });
+  // cell k sits at price p0 + (k + 1) * bin
+  const priceOf = (k: number) => 1000 + k + 1;
+  const boxes: Array<[number, number, number, number]> = [
+    [0, 599, 1001, 1400],
+    [100, 400, 1040, 1250],
+    [450, 520, 1050, 1340],
+  ];
+
+  it('walls stand out against uniform liquidity at any zoom', () => {
+    for (const [i0, i1, pLo, pHi] of boxes) {
+      const w = visibleWindow(grid, i0, i1, pLo, pHi);
+      const wall = WALLS.find(k => priceOf(k) >= pLo && priceOf(k) <= pHi)!;
+      const base = priceOf(wall) === pLo ? wall + 2 : wall - 1;
+      const at = (k: number) => {
+        const side = k < 200 ? 'bid' : 'ask';
+        // position on the ramp via the colour: compare with the colour at known ramp positions
+        const rgb = heatColor(grid[i0]![side === 'bid' ? 'bids' : 'asks'][k]!, w.lo, w.hi, side);
+        return rgb;
+      };
+      const t = (k: number) => {
+        const x = grid[i0]![k < 200 ? 'bids' : 'asks'][k]!;
+        return Math.min(1, Math.max(0, Math.log(x / w.lo) / Math.log(w.hi / w.lo)));
+      };
+      expect(t(base)).toBeLessThan(0.45);
+      expect(t(wall)).toBeGreaterThanOrEqual(0.93);
+      expect(at(wall)[3]).toBe(255);
+      expect(w.hi).toBeGreaterThanOrEqual(w.lo * 1.5);
+    }
+  });
+
+  it('only visible cells count', () => {
+    const [i0, i1, pLo, pHi] = [100, 400, 1040, 1250] as const;
+    const before = visibleWindow(grid, i0, i1, pLo, pHi);
+    const huge = grid.map((c, i) => {
+      if (i >= i0 && i <= i1) {
+        const bids = Float32Array.from(c.bids);
+        const asks = Float32Array.from(c.asks);
+        for (let k = 0; k < ROWS; k++) if (priceOf(k) < pLo || priceOf(k) > pHi) { bids[k] = 9e9; asks[k] = 9e9; }
+        return { ...c, bids, asks };
+      }
+      return { ...c, bids: c.bids.map(() => 9e9), asks: c.asks.map(() => 9e9) };
+    });
+    expect(visibleWindow(huge, i0, i1, pLo, pHi)).toEqual(before);
+  });
+
+  it('skips missing columns and returns the fallback when nothing is visible', () => {
+    expect(visibleWindow([undefined, undefined], 0, 1, 0, 1e9)).toEqual({ lo: 1e4, hi: 1e7 });
+    expect(visibleWindow(grid, 0, 10, 5000, 6000)).toEqual({ lo: 1e4, hi: 1e7 });
+    const w = visibleWindow([undefined, grid[0]], 0, 1, 0, 1e9);
     expect(w.hi).toBeGreaterThan(w.lo);
   });
 });
