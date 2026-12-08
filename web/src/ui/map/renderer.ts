@@ -437,7 +437,9 @@ export class MapRenderer {
 
   /** Recompute the colour window about 500 ms after the view stops changing, not on every pointer move. */
   private scheduleWindow(): void {
-    const sig = `${this.view.t0}|${this.view.t1}|${this.view.p0}|${this.view.p1}`;
+    // Live, the glide slides t0 and t1 together every frame, so only the span counts; paused, any move counts.
+    const v = this.view;
+    const sig = this.live ? `live|${Math.round(v.t1 - v.t0)}|${v.p0}|${v.p1}` : `${v.t0}|${v.t1}|${v.p0}|${v.p1}`;
     if (sig === this.winView) return;
     this.winView = sig;
     if (this.winTimer) clearTimeout(this.winTimer);
