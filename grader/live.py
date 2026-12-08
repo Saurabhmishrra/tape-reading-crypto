@@ -50,7 +50,7 @@ def publish_minute(root, now_ms, run_grade=run):
     meta = run_grade(stage, now_ms, 55, client=InfoClient(weight_per_min=450), live=True)
     bundle = json.loads((stage / "bundle.json").read_bytes())
     if bundle["run_ms"] != now_ms:
-        raise ValueError(f"incomplete grader run: {meta['errors'][:2]}")
+        raise ValueError(f"incomplete grader run (weight={meta['weight_used']}): {meta['errors'][-2:]}")
     health = assess(bundle, int(time.time() * 1000))
     if health["status"] != "ok" or meta["watermark_ms"] <= old_watermark:
         raise ValueError("closed-candle watermark did not advance to a fresh minute")

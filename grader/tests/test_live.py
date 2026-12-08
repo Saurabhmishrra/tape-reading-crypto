@@ -32,12 +32,37 @@ class LiveGraderTests(unittest.TestCase):
         self.assertEqual(later["watermark_ms"], meta["watermark_ms"] + 60_000)
         self.assertEqual((self.root / "current").readlink(), Path("a"))
 
+    def test_short_run_reserves_weight_for_both_coins_after_heavy_wallet_polling(self):
+        from unittest.mock import patch
+        from grader.hlapi import DeadlineExceeded, InfoClient
+
+        fake = FakeClient()
+        limits = []
+        def transport(body):
+            if body["type"] == "metaAndAssetCtxs":
+                return fake.meta_ctxs()
+            req = body["req"]
+            limits.append(client.limit)
+            return fake.candles(req["coin"], req["interval"], req["startTime"], req["endTime"])
+
+        client = InfoClient(transport=transport, weight_per_min=450)
+        def exhaust_wallets(client, *args, **kwargs):
+            with self.assertRaises(DeadlineExceeded):
+                while True:
+                    client._reserve(20)
+            return 0, 0
+
+        with patch("grader.run.poll_wallets", exhaust_wallets):
+            meta = run(self.root / "a", self.now, 55, client, discover, seed=lambda: [], live=True)
+        self.assertEqual(limits, [450] * 4)
+        self.assertEqual(meta["candles_processed"], 2)
+
     def test_failure_cannot_publish_partial_files_or_advance_the_saved_state(self):
         current = self.root / "current"
         before = {p.relative_to(current): p.read_bytes() for p in current.rglob("*") if p.is_file()}
 
         def abort(stage, *args, **kwargs):
-            store.save_meta(stage, {"errors": ["candles unavailable"]})
+            store.save_meta(stage, {"errors": ["candles unavailable"], "weight_used": 0})
             return json.loads((stage / "meta.json").read_bytes())
 
         with self.assertRaisesRegex(ValueError, "incomplete"):

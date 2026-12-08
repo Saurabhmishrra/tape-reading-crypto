@@ -220,13 +220,18 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
         for addr in heard:
             registry.add(addr, now_ms)
 
+    request_limit = getattr(client, "limit", cfg.WEIGHT_PER_MINUTE)
     try:
         if isinstance(client, InfoClient):
             client.deadline = poll_until
+            if live:
+                # Two daily and two minute requests can cost 250 weight on a long catch-up.
+                client.limit = max(cfg.ORDER_WEIGHT, request_limit - 250)
         budget = max(0.0, poll_until - clock()) / 60 * getattr(client, "limit", cfg.WEIGHT_PER_MINUTE)
         wallets_polled, orders_polled = poll_wallets(client, registry, now_ms, poll_until, clock, errors, budget, live=live)
     finally:
         if isinstance(client, InfoClient):
+            client.limit = request_limit
             client.deadline = deadline
 
     snapshot_ms = now_ms + int((clock() - started) * 1000)
