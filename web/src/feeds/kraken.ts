@@ -7,9 +7,9 @@ export const BOOK_DEPTH = 1000;
 export const urls = () => 'wss://ws.kraken.com/v2';
 export const ping = () => '{"method":"ping"}';
 
-export function subscribe(ws: WebSocket, coin: Coin) {
+export function subscribe(ws: WebSocket, coin: Coin, booksOnly = false) {
   ws.send(JSON.stringify({ method: 'subscribe', params: { channel: 'book', symbol: [symbol(coin)], depth: BOOK_DEPTH } }));
-  ws.send(JSON.stringify({ method: 'subscribe', params: { channel: 'trade', symbol: [symbol(coin)], snapshot: false } }));
+  if (!booksOnly) ws.send(JSON.stringify({ method: 'subscribe', params: { channel: 'trade', symbol: [symbol(coin)], snapshot: false } }));
 }
 
 // Quote the decimal tokens before JSON.parse can erase trailing zeroes. Consume entire strings

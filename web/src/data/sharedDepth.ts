@@ -34,7 +34,7 @@ export async function fetchSharedDepth(coin: Coin, after: number | null = null, 
   if (!endpoint || !SHARED_DEPTH_COINS.some(market => market === coin)) return [];
   const url = new URL(`${endpoint.replace(/\/$/, '')}/${coin}`);
   if (after !== null) url.searchParams.set('after', String(after));
-  const response = await fetchFn(url, { signal: AbortSignal.timeout(8000) });
+  const response = await fetchFn(url, { signal: AbortSignal.timeout(12_000) });
   if (!response.ok) throw new Error(`Depth history HTTP ${response.status}`);
   return decodeSharedDepth(await response.json(), coin, Date.now());
 }

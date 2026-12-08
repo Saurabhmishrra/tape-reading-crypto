@@ -5,9 +5,9 @@ import { decode, jsonAt, orders, trade, type BookMsg, type FeedEvent } from './t
 const venue = 'coinbase_spot';
 export const urls = () => 'wss://ws-feed.exchange.coinbase.com';
 
-export function subscribe(ws: WebSocket, coin: Coin, book = true) {
+export function subscribe(ws: WebSocket, coin: Coin, book = true, booksOnly = false) {
   const product_ids = [`${coin}-USD`];
-  ws.send(JSON.stringify({ type: 'subscribe', product_ids, channels: ['matches', 'heartbeat'] }));
+  ws.send(JSON.stringify({ type: 'subscribe', product_ids, channels: booksOnly ? ['heartbeat'] : ['matches', 'heartbeat'] }));
   if (book) ws.send(JSON.stringify({ type: 'subscribe', product_ids, channels: ['level2_batch'] }));
 }
 

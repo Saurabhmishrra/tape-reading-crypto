@@ -71,7 +71,7 @@ worker.onmessage = ({ data }: MessageEvent<WorkerIn>) => {
 };
 
 export class Market {
-  private books = new Map(VENUES.map(v => [v.id, new VenueBook(v.id)]));
+  private books: Map<VenueId, VenueBook>;
   private roundedBook = new VenueBook('hyperliquid_perp', { guess: false });
   private roundedClock: BookClock | undefined;
   private clocks = new Map<VenueId, BookClock>();
@@ -127,6 +127,7 @@ export class Market {
 
   constructor(readonly coin: Coin, private clock: () => number = Date.now, private market?: MarketEntry,
     private depthOnly = false) {
+    this.books = new Map(VENUES.map(v => [v.id, new VenueBook(v.id, { guess: !depthOnly })]));
     if (market) rememberMarket(market);
     this.recorder = new MarketRecorder(coin);
     // The detector always runs in memory; only the recorder is gated by consent.
@@ -175,21 +176,21 @@ export class Market {
     this.checkpoint(Date.now());
     this.openBinance('binance_perp');
     this.openBinance('binance_spot');
-    this.openOther('bybit_perp', bybit.urls(), ws => bybit.subscribe(ws, bybitPerp),
+    this.openOther('bybit_perp', bybit.urls(), ws => bybit.subscribe(ws, bybitPerp, 'bybit_perp', this.depthOnly),
       raw => bybit.parse(raw, { coin: bybitPerp }), 20_000, () => '{"op":"ping"}');
-    this.openOther('okx_perp', okx.urls(), ws => okx.subscribe(ws, okxPerp),
+    this.openOther('okx_perp', okx.urls(), ws => okx.subscribe(ws, okxPerp, 'okx_perp', this.depthOnly),
       raw => this.okxScale > 0 ? okx.parse(raw, { coin: okxPerp, scale: this.okxScale }) : [], 20_000, () => 'ping');
-    this.openOther('bybit_spot', bybit.urls('bybit_spot'), ws => bybit.subscribe(ws, bybitSpot, 'bybit_spot'),
+    this.openOther('bybit_spot', bybit.urls('bybit_spot'), ws => bybit.subscribe(ws, bybitSpot, 'bybit_spot', this.depthOnly),
       raw => bybit.parse(raw, { coin: bybitSpot, venue: 'bybit_spot' }), 20_000, () => '{"op":"ping"}');
     // OKX spot sizes are base coin already, so there is no contract multiplier to wait for.
-    this.openOther('okx_spot', okx.urls(), ws => okx.subscribe(ws, okxSpot, 'okx_spot'),
+    this.openOther('okx_spot', okx.urls(), ws => okx.subscribe(ws, okxSpot, 'okx_spot', this.depthOnly),
       raw => okx.parse(raw, { coin: okxSpot, scale: 1, venue: 'okx_spot' }), 20_000, () => 'ping');
-    this.openOther('bitget_perp', bitget.urls(), ws => bitget.subscribe(ws, bitgetPerp),
+    this.openOther('bitget_perp', bitget.urls(), ws => bitget.subscribe(ws, bitgetPerp, this.depthOnly),
       raw => bitget.parse(raw, { coin: bitgetPerp }), 30_000, () => 'ping');
-    this.openOther('deribit_perp', deribit.urls(), ws => deribit.subscribe(ws, deribitPerp),
+    this.openOther('deribit_perp', deribit.urls(), ws => deribit.subscribe(ws, deribitPerp, this.depthOnly),
       raw => deribit.parse(raw, { coin: deribitPerp, linear: this.market?.feeds.deribit_perp?.linear }),
       undefined, undefined, { reply: deribit.reply });
-    this.openOther('hyperliquid_perp', hyperliquid.urls(), ws => hyperliquid.subscribe(ws, hyperliquidPerp),
+    this.openOther('hyperliquid_perp', hyperliquid.urls(), ws => hyperliquid.subscribe(ws, hyperliquidPerp, this.depthOnly),
       raw => {
         const m = decode(raw);
         if (m?.channel === 'activeAssetCtx' && m.data?.coin === hyperliquidPerp && m.data.ctx) {
@@ -204,16 +205,16 @@ export class Market {
       }, 30_000, () => '{"method":"ping"}');
     if (this.hasFeed('hyperliquid_perp')) this.openRoundedHyperliquid();
     let useRest = false;
-    this.openOther('coinbase_spot', coinbase.urls(), ws => coinbase.subscribe(ws, coinbaseSpot, !useRest), raw => {
+    this.openOther('coinbase_spot', coinbase.urls(), ws => coinbase.subscribe(ws, coinbaseSpot, !useRest, this.depthOnly), raw => {
       if (decode(raw)?.type === 'error') useRest = true;
       return coinbase.parse(raw, { coin: coinbaseSpot });
     });
 
-    this.openOther('kraken_spot', kraken.urls(), ws => kraken.subscribe(ws, krakenSpot),
+    this.openOther('kraken_spot', kraken.urls(), ws => kraken.subscribe(ws, krakenSpot, this.depthOnly),
       raw => kraken.parse(raw, { coin: krakenSpot }), 30_000, kraken.ping);
     // The chanId map belongs to one connection, so every (re)connect starts a new session.
     let bitfinexSession = bitfinex.session();
-    this.openOther('bitfinex_spot', bitfinex.urls(), ws => { bitfinexSession = bitfinex.session(); bitfinex.subscribe(ws, bitfinexSpot); },
+    this.openOther('bitfinex_spot', bitfinex.urls(), ws => { bitfinexSession = bitfinex.session(); bitfinex.subscribe(ws, bitfinexSpot, this.depthOnly); },
       raw => bitfinex.parse(raw, { coin: bitfinexSpot, session: bitfinexSession }), undefined, undefined, { wantsReconnect: bitfinex.wantsReconnect });
 
     const coinbasePoll = new SteadyPoll(10_000);
@@ -329,7 +330,7 @@ export class Market {
     const coin = this.wire(venue), endpoint = binance.urls(coin, venue);
     const context = { coin, venue };
     let tradesUp = false;
-    this.sockets.push(new ReconnectingSocket(endpoint.trades, {
+    if (!this.depthOnly) this.sockets.push(new ReconnectingSocket(endpoint.trades, {
       onMessage: raw => this.events(binance.parse(raw, context)), maxAgeMs: MAX_AGE,
       onStatus: state => {
         if (state === 'up') tradesUp = true;

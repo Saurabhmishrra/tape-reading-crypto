@@ -9,9 +9,9 @@ export const urls = () => 'wss://api-pub.bitfinex.com/ws/2';
 export interface Session { chans: Map<number, 'book' | 'trades'> }
 export const session = (): Session => ({ chans: new Map() });
 
-export function subscribe(ws: WebSocket, coin: Coin) {
+export function subscribe(ws: WebSocket, coin: Coin, booksOnly = false) {
   ws.send(JSON.stringify({ event: 'subscribe', channel: 'book', symbol: symbol(coin), prec: 'P0', freq: 'F0', len: '250' }));
-  ws.send(JSON.stringify({ event: 'subscribe', channel: 'trades', symbol: symbol(coin) }));
+  if (!booksOnly) ws.send(JSON.stringify({ event: 'subscribe', channel: 'trades', symbol: symbol(coin) }));
 }
 
 /** Info 20051 asks clients to reconnect; 20060 announces maintenance. */

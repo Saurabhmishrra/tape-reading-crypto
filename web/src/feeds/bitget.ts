@@ -5,10 +5,11 @@ const venue = 'bitget_perp';
 const instType = 'USDT-FUTURES';
 export const urls = () => 'wss://ws.bitget.com/v2/ws/public';
 
-export function subscribe(ws: WebSocket, coin: Coin) {
+export function subscribe(ws: WebSocket, coin: Coin, booksOnly = false) {
   const instId = `${coin}USDT`;
-  ws.send(JSON.stringify({ op: 'subscribe', args: [{ instType, channel: 'books', instId },
-    { instType, channel: 'trade', instId }] }));
+  const args = [{ instType, channel: 'books', instId }];
+  if (!booksOnly) args.push({ instType, channel: 'trade', instId });
+  ws.send(JSON.stringify({ op: 'subscribe', args }));
 }
 
 /** Sizes are base coin. `side` on a trade is the taker's. The `pong` reply is not JSON and is dropped. */

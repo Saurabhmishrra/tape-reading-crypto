@@ -11,10 +11,10 @@ export const urls = () => 'wss://api.hyperliquid.xyz/ws';
  */
 export const nSigFigsFor = (coin: Coin) => coin === 'BTC' ? 3 : 4;
 
-export function subscribe(ws: WebSocket, coin: Coin) {
-  ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'trades', coin } }));
+export function subscribe(ws: WebSocket, coin: Coin, booksOnly = false) {
+  if (!booksOnly) ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'trades', coin } }));
   ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'l2Book', coin } }));
-  ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'activeAssetCtx', coin } }));
+  if (!booksOnly) ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'activeAssetCtx', coin } }));
 }
 
 export function subscribeRounded(ws: WebSocket, coin: Coin) {

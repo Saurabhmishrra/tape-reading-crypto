@@ -158,11 +158,15 @@ store.on('ladderVenue', venue => {
   if (demoMode && ladder) store.set({ ladder: { ...ladder, venue } });
 });
 
-function restoreSharedDepth(after: number | null = null) {
+function restoreSharedDepth(after: number | null = null, retry = true) {
   const { coin, epoch } = store.get();
   void fetchSharedDepth(coin, after).then(columns => {
     if (epoch === store.get().epoch) map.restoreColumns(columns);
-  }).catch(() => {});
+  }).catch(() => {
+    if (retry) setTimeout(() => {
+      if (epoch === store.get().epoch) restoreSharedDepth(after, false);
+    }, 4000);
+  });
 }
 
 function setCoin(next: Coin) {

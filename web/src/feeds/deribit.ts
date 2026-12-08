@@ -5,11 +5,12 @@ const venue = 'deribit_perp';
 const instrument = (coin: Coin) => `${coin}-PERPETUAL`;
 export const urls = () => 'wss://www.deribit.com/ws/api/v2';
 
-export function subscribe(ws: WebSocket, coin: Coin) {
+export function subscribe(ws: WebSocket, coin: Coin, booksOnly = false) {
   // The server asks for a public/test every 30 s; reply() answers it.
   ws.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'public/set_heartbeat', params: { interval: 30 } }));
-  ws.send(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'public/subscribe',
-    params: { channels: [`trades.${instrument(coin)}.100ms`, `book.${instrument(coin)}.100ms`] } }));
+  const channels = [`book.${instrument(coin)}.100ms`];
+  if (!booksOnly) channels.unshift(`trades.${instrument(coin)}.100ms`);
+  ws.send(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'public/subscribe', params: { channels } }));
 }
 
 /** The reply a message needs, if any: a heartbeat test_request is answered with public/test. */

@@ -8,10 +8,11 @@ export const fallback = (coin: Coin) => coin === 'BTC' ? .01 : coin === 'ETH' ? 
 // OKX retires port 8443; the same public socket serves perp and spot on 443.
 export const urls = () => 'wss://ws.okx.com/ws/v5/public';
 
-export function subscribe(ws: WebSocket, coin: Coin, venue: OkxVenue = 'okx_perp') {
+export function subscribe(ws: WebSocket, coin: Coin, venue: OkxVenue = 'okx_perp', booksOnly = false) {
   const instId = instrument(coin, venue);
-  const args: Record<string, string>[] = [{ channel: 'trades', instId }, { channel: 'books', instId }];
-  if (venue === 'okx_perp') args.push({ channel: 'liquidation-orders', instType: 'SWAP' });
+  const args: Record<string, string>[] = [{ channel: 'books', instId }];
+  if (!booksOnly) args.unshift({ channel: 'trades', instId });
+  if (!booksOnly && venue === 'okx_perp') args.push({ channel: 'liquidation-orders', instType: 'SWAP' });
   ws.send(JSON.stringify({ op: 'subscribe', args }));
 }
 
