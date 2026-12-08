@@ -199,6 +199,26 @@ describe('sweep marks and merged level tags', () => {
     expect(texts.filter(t => /^100\.\d/.test(t) || t === '100').length).toBeGreaterThanOrEqual(3);
   });
 
+  it('hides the merged-tag list when Levels is turned off or the map resets', () => {
+    const { map, ptr } = mount();
+    const crowded = [level('Round', 100), level('daily P', 100.2), level('daily TC', 100.4)];
+    map.setLevels(crowded);
+    flush();
+    ptr(PLOT_W - 30, yOf(100.2));
+    draw(map);
+    expect(texts).toContain('daily TC');
+    map.setLayer('levels', false);
+    draw(map);
+    expect(texts).not.toContain('daily TC');
+    map.setLayer('levels', true);
+    draw(map);
+    expect(texts).toContain('daily TC');
+    map.reset(1);
+    map.setView(VIEW);
+    draw(map);
+    expect(texts).not.toContain('daily TC');
+  });
+
   it('a lone tag is never moved off its price', () => {
     const { map } = mount();
     map.setLevels([level('A', 100), level('B', 98.5)]);

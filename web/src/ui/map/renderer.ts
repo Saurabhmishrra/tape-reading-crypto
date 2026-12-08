@@ -173,6 +173,7 @@ export class MapRenderer {
     this.liqs = [];
     this.levels = [];
     this.sweeps = [];
+    this.tagBoxes = [];
     this.hits = [];
     this.winAt = 0;
     if (this.winTimer) clearTimeout(this.winTimer);
@@ -714,7 +715,7 @@ export class MapRenderer {
     this.drawGrid(g, p, ticks);
     this.drawCandles(g, p);
     const now = Date.now();
-    if (this.layers.levels) this.drawLevels(g, p, now);
+    if (this.layers.levels) this.drawLevels(g, p, now); else this.tagBoxes = [];
     this.drawMarks(g, p);
     this.drawPriceLine(g, p);
     g.restore();
