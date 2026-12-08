@@ -285,9 +285,9 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .map-status i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
 .map-status[data-tone='ok'] i { background: var(--buy); }
 .map-status[data-tone='warn'] i { background: var(--breaks); }
-.legend { display: flex; flex: none; align-items: center; gap: 3px 10px; font-size: 11px; color: var(--muted); white-space: nowrap; }
-.legend-group { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.legend b { width: clamp(18px, 6vw, 72px); height: 6px; border-radius: 1px; border: 1px solid var(--rule); }
+.legend { display: flex; flex: none; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; cursor: help; }
+.legend-label { color: var(--faint); }
+.legend b { width: 34px; height: 6px; border-radius: 1px; border: 1px solid var(--rule); }
 .legend b.bids { background: linear-gradient(90deg, #0A0B0D, #07261A 25%, #0B5E3B 55%, #1FCB7A 82%, #D9FFEA); }
 .legend b.asks { background: linear-gradient(90deg, #0A0B0D, #2B0B11 25%, #7A1626 55%, #F2475B 82%, #FFE3E7); }
 .map-toolbar { display: flex; flex: none; gap: 8px; }

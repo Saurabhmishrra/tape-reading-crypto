@@ -119,7 +119,7 @@ function showSource(quoted: VenueId | null) {
   const id = candleVenue ?? store.get().referenceVenue ?? quotedBy;
   if (!id) return;
   const label = VENUES.find(v => v.id === id)?.label ?? id;
-  chart.setSource(candleVenue ? `${label}, 1-minute candles` : label);
+  chart.setSource(candleVenue ? `${label} · 1m` : label);
 }
 
 function gradeLevels() {
@@ -193,7 +193,7 @@ function setCoin(next: Coin) {
   venues.reset();
   research.setCoin(coin);
   chart.setQuote(coin, null);
-  chart.setSource(demoMode ? 'Demo, 1-minute candles' : 'Connecting');
+  chart.setSource(demoMode ? 'Demo · 1m' : 'Connecting');
   gradeLevels();
   tick();
   if (demoMode) {

@@ -99,6 +99,37 @@ describe('chart header', () => {
     observers.forEach(fit => fit());
     expect(legend.parentElement).toBe(header);
   });
+
+  it('refits when the source or status text changes after mount', async () => {
+    const stack = mountPaneStack(document.createElement('section'), 4);
+    const host = stack.root.querySelector<HTMLElement>('.axis-legend-host')!;
+    const { header, controls } = mountMap(host);
+    const legend = header.querySelector<HTMLElement>('.legend')!;
+    const size = (el: Element, key: string, value: number | (() => number)) =>
+      Object.defineProperty(el, key, { get: typeof value === 'function' ? value : () => value, configurable: true });
+    for (const child of header.querySelector('.map-market')!.children) size(child, 'scrollWidth', () => (child.textContent ?? '').length * 7 + 20);
+    size(header.querySelector('.map-toolbar')!, 'offsetWidth', 330);
+    size(legend, 'offsetWidth', 150);
+    size(header, 'clientWidth', 884);
+    controls.setSource('Binance perp');
+    await new Promise(r => setTimeout(r, 0));
+    expect(legend.parentElement).toBe(header);
+    controls.setSource('Binance perp, 1-minute candles, partial depth history from the shared archive and the local cache');
+    await new Promise(r => setTimeout(r, 0));
+    expect(legend.parentElement).toBe(host);
+    controls.setSource('Binance perp');
+    await new Promise(r => setTimeout(r, 0));
+    expect(legend.parentElement).toBe(header);
+  });
+
+  it('keeps a compact heat legend with the full wording in its tooltip', () => {
+    const { header } = mountMap();
+    const legend = header.querySelector<HTMLElement>('.legend')!;
+    expect(legend.textContent).not.toContain('Resting');
+    expect(legend.title).toMatch(/resting bids/i);
+    expect(legend.title).toMatch(/resting asks/i);
+    expect(legend.querySelectorAll('b')).toHaveLength(2);
+  });
 });
 
 describe('pane stack', () => {

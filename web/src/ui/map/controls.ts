@@ -33,10 +33,9 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
         <button type="button" data-layer="levels" aria-pressed="true">Levels</button>
       </div>
     </div>
-    <div class="legend">
-      <span class="legend-group">Resting bids <b class="bids"></b></span>
-      <span class="legend-group">Resting asks <b class="asks"></b></span>
-      <span class="legend-group"><span class="num" data-legend-lo>$50K</span> to <span class="num" data-legend-hi>$6M</span></span>
+    <div class="legend" title="Heat: resting bids (green) and resting asks (red), dark to bright from the lowest to the highest size in view">
+      <span class="legend-label">heat</span><b class="bids"></b><b class="asks"></b>
+      <span class="num"><span data-legend-lo>$50K</span>–<span data-legend-hi>$6M</span></span>
     </div>
     <div class="seg" data-back-to-live hidden><button type="button" class="chart-live" title="Return to the latest data">Back to live</button></div>`;
   panel.prepend(header);
@@ -87,7 +86,7 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
       pair.textContent = coin;
       price.value = value === null ? '—' : fullPrice(value);
     },
-    /** The reference venue and what the candles are, e.g. "Binance perp, 1-minute candles". */
+    /** The reference venue and what the candles are, e.g. "Binance perp · 1m". */
     setSource(text: string) { source.textContent = text; },
     clearRangeSelection() { select(undefined); },
   };
@@ -122,4 +121,8 @@ function fitLegend(header: HTMLElement, market: HTMLElement, legend: HTMLElement
   };
   const observer = new ResizeObserver(fit);
   for (const el of [header, market, toolbar, back]) observer.observe(el);
+  // The market block fills the bar, so its box does not change when its text does: watch the text too.
+  if (typeof MutationObserver !== 'undefined') {
+    new MutationObserver(fit).observe(header, { childList: true, characterData: true, subtree: true });
+  }
 }
