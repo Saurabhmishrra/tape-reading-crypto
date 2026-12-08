@@ -84,7 +84,10 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, ho
     c.width = Math.round(w * dpr);
     c.height = Math.round(h * dpr);
   }
-  setTitle(slot, spec, hoverT);
+  // A window holding no points (panned wholly before or after the data) shows no value and no latest tag.
+  const hasData = spec.series.some(sr => sr.points.some(pt => pt && pt.t >= view.t0 && pt.t <= view.t1))
+    || !!spec.bars?.some(b => b.t >= view.t0 && b.t <= view.t1);
+  setTitle(slot, spec, hasData ? hoverT : undefined);
   const g = c.getContext('2d');
   if (!g) return;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -228,12 +231,13 @@ function fillSegment(
   g.restore();
 }
 
-function setTitle(slot: PaneSlot, spec: PaneSpec, hoverT: number | null) {
+/** `hoverT` undefined: the view holds no data, so no value is shown. */
+function setTitle(slot: PaneSlot, spec: PaneSpec, hoverT: number | null | undefined) {
   const head = `${spec.title}${spec.note ? ` · ${spec.note}` : ''}`;
   const keys = spec.legend ? spec.series.filter(s => s.label).map(s => ({
-    s, value: s.missing ? null : valueAt(s, hoverT),
+    s, value: s.missing || hoverT === undefined ? null : valueAt(s, hoverT),
   })) : [];
-  const tail = spec.legend ? '' : spec.hoverText
+  const tail = spec.legend || hoverT === undefined ? '' : spec.hoverText
     ? spec.hoverText(hoverT)
     : (v => (v === null ? '' : spec.format(v)))(valueAt(spec.series[0], hoverT));
   const key = [head, tail, ...keys.map(k => `${k.s.label}|${k.s.dash?.join(',') ?? ''}|${k.s.missing ?? ''}|${k.value ?? ''}`)].join('\u0000');

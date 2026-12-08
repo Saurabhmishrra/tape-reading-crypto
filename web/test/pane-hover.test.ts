@@ -148,3 +148,36 @@ describe('open interest bars', () => {
     }
   });
 });
+
+describe('a view holding no data', () => {
+  const before = () => view(T0 - 20 * STEP, T0 - 10 * STEP); // wholly before the first sample
+  const values = (el: HTMLElement) => [...el.querySelectorAll('.pane-value')].map(v => v.textContent);
+
+  it('CVD-style title shows no value, keeps its text, and draws no latest-value tag', () => {
+    const spec: PaneSpec = { title: 'Perp CVD since 01:13', format: v => `+$${v}`, zero: true, series: [{ step: 5000, points: pts(0, 1, 2) }] };
+    const { slot: s, calls } = slot();
+    drawPane(s, before(), spec, null);
+    expect(s.title.textContent).toBe('Perp CVD since 01:13');
+    expect(values(s.title)).toEqual([]);
+    expect(calls.texts).toEqual([]); // no scale ticks and no latest tag in the gutter
+    drawPane(s, before(), spec, T0 - 15 * STEP); // hovering the empty window too
+    expect(values(s.title)).toEqual([]);
+  });
+  it('open interest and long vs short show no values either', () => {
+    const oi = buildOiSpec({
+      oi: { binance: [100, 110].map((x, i) => ({ t: T0 + i * STEP, usd: x * 1e6 })), bybit: 'unlisted' },
+      ls: { binanceAccounts: [], binanceTop: [], bybitAccounts: [] },
+    });
+    const a = slot();
+    drawPane(a.slot, before(), oi, null);
+    expect(values(a.slot.title)).toEqual([]);
+    const ls = buildLsSpec({
+      oi: { binance: [], bybit: [] },
+      ls: { binanceAccounts: [{ t: T0, long: .7 }], binanceTop: [{ t: T0, long: .6 }], bybitAccounts: [{ t: T0, long: .65 }] },
+    });
+    const b = slot();
+    drawPane(b.slot, before(), ls, null);
+    expect(b.slot.title.textContent).toContain('Binance accounts');
+    expect(values(b.slot.title)).toEqual([]);
+  });
+});
