@@ -7,11 +7,13 @@ export type RemoteData = {
   meta: Meta | null;
   state: 'ok' | 'stale' | 'offline';
   bundled?: boolean;
+  sourceBase?: string;
 };
 
 const baseUrl = import.meta.env.VITE_DATA_BASE || DATA_BASE;
+const liveBaseUrl = import.meta.env.VITE_LIVE_GRADER_BASE as string | undefined;
 const requestedPollMs = Number(import.meta.env.VITE_DATA_POLL_MS);
-export const DATA_POLL_MS = Number.isFinite(requestedPollMs) && requestedPollMs > 0 ? requestedPollMs : 60_000;
+export const DATA_POLL_MS = Number.isFinite(requestedPollMs) && requestedPollMs > 0 ? requestedPollMs : (liveBaseUrl ? 15_000 : 60_000);
 
 export function gradeUpdatedAt({ levels, scorecard, meta }: Pick<RemoteData, 'levels' | 'scorecard' | 'meta'>) {
   if (!levels || !scorecard || !meta) return null;
@@ -38,7 +40,17 @@ export function offlineLabel(updatedAt: number | null, now: number) {
   return `Grader offline, data ${Math.max(0, Math.floor((now - updatedAt) / 60_000))} min old`;
 }
 
-export async function loadRemote(fetchFn = fetch, now = Date.now(), previous?: RemoteData, base = baseUrl): Promise<RemoteData> {
+export async function loadRemote(fetchFn = fetch, now = Date.now(), previous?: RemoteData, base = baseUrl,
+  liveBase = liveBaseUrl): Promise<RemoteData> {
+  if (!liveBase || liveBase === base) return readRemote(fetchFn, now, previous, base, true);
+  const live = await readRemote(fetchFn, now, previous, liveBase, false);
+  if (live.state === 'ok' && now - (live.meta!.watermark_ms + 60_000) <= 2 * 60_000) return live;
+  const backup = await readRemote(fetchFn, now, live.state === 'offline' ? previous : live, base, true);
+  return backup.state === 'offline' && live.state !== 'offline' ? live : backup;
+}
+
+async function readRemote(fetchFn: typeof fetch, now: number, previous: RemoteData | undefined,
+  base: string, allowLegacy: boolean): Promise<RemoteData> {
   try {
     const url = base.replace(/\/$/, '');
     const request = (name: string) => fetchFn(`${url}/${name}.json`, { cache: 'no-cache', signal: AbortSignal.timeout(8000) });
@@ -57,7 +69,7 @@ export async function loadRemote(fetchFn = fetch, now = Date.now(), previous?: R
       }
       ({ levels, scorecard, meta } = bundle);
     } else {
-      if (response.status !== 404 || previous?.bundled) throw new Error(`Grader HTTP ${response.status}`);
+      if (!allowLegacy || response.status !== 404 || previous?.bundled) throw new Error(`Grader HTTP ${response.status}`);
       [levels, scorecard, meta] = await Promise.all([read('levels_latest'), read('scorecard'), read('meta')]);
     }
     if (levels?.version !== 1 || !levels.coins || !Number.isFinite(levels.generated_ms) || !['BTC', 'ETH'].every(coin =>
@@ -67,7 +79,8 @@ export async function loadRemote(fetchFn = fetch, now = Date.now(), previous?: R
       || !Number.isFinite(meta?.run_started_ms) || !Number.isFinite(meta?.run_ended_ms) || meta?.version !== 1
       || scorecard.generated_ms !== meta.run_started_ms || levels.generated_ms < meta.run_started_ms
       || levels.generated_ms > meta.run_ended_ms || meta.run_ended_ms > now + 60_000
-      || previous?.meta && meta.run_ended_ms < previous.meta.run_ended_ms) {
+      || !Number.isFinite(meta.watermark_ms) || meta.watermark_ms > meta.run_ended_ms
+      || previous?.meta && (meta.run_ended_ms < previous.meta.run_ended_ms || meta.watermark_ms < previous.meta.watermark_ms)) {
       throw new Error('Invalid grader bundle');
     }
     scorecard.rows = scorecard.rows.filter((r: unknown) => r !== null && typeof r === 'object' && !Array.isArray(r));
@@ -78,10 +91,10 @@ export async function loadRemote(fetchFn = fetch, now = Date.now(), previous?: R
     const updatedAt = gradeUpdatedAt({ levels, scorecard, meta })!;
     const latestClosed = (meta.watermark_ms || 0) + 60_000;
     const state = now - Math.min(updatedAt, latestClosed) > STALE_AFTER_MIN * 60_000 ? 'stale' : 'ok';
-    return { levels, scorecard, meta, state, bundled };
+    return { levels, scorecard, meta, state, bundled, sourceBase: base };
   } catch {
     return { levels: previous?.levels ?? null, scorecard: previous?.scorecard ?? null,
-      meta: previous?.meta ?? null, state: 'offline', bundled: previous?.bundled };
+      meta: previous?.meta ?? null, state: 'offline', bundled: previous?.bundled, sourceBase: previous?.sourceBase };
   }
 }
 

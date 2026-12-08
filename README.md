@@ -43,6 +43,10 @@ npm --prefix web run build
 
 To generate grader files locally with public market data, run `.venv/bin/python -m grader.run --data-dir data --backfill-days 3`. The scheduled GitHub Actions run targets every five minutes and budgets 210 seconds, with shorter wallet discovery. Manual refreshes use the same shorter run. Manual backfills have a 600-second budget. The site reads one versioned `bundle.json` and checks both publication time and the closed-candle watermark. The last full bundle remains available when a run fails. Check health independently using the base URL for the grade files.
 
+The optional VPS grader grades BTC and ETH each minute using closed Hyperliquid candles. It carries forward the published episode and wallet state, polls a rotating selection of wallet positions and orders, and atomically switches to the new bundle only after validating it and checking that the candle watermark advanced. A failed cycle keeps the previous bundle and its episodes available. With `VITE_LIVE_GRADER_BASE` configured, the dashboard checks this feed every 15 seconds and consults the GitHub publication if the live candles fall more than two minutes behind or the request fails.
+
+To run the service, seed a persistent directory with `a/state/`, `a/episodes/` and `a/bundle.json` from one checkout of the public data branch. Point a relative `current` symlink at `a` and give UID 65532 write access to the directory. Build from the repository root with `docker build -f grader/Dockerfile.live -t tape-grader .`, mount the directory at `/data`, and run the image behind an HTTPS proxy on internal port 8094. Use a restart policy and bound CPU and memory on a shared host. Only the public bundle and dated episode files are served.
+
 The Mac backup checks the newest successful publication and candle watermark directly on the data branch. When either is seven minutes old, it runs the fast grader locally if a hosted attempt has stalled. Publication uses the same commit lease as GitHub Actions, so concurrent runs preserve the first successful update.
 
 ```sh

@@ -163,6 +163,37 @@ describe('grader data and clock', () => {
     expect(gradeUpdatedAt(result)).toBe(now);
   });
 
+  it('uses the live VPS and its episode base, and fails over without rewinding candle history', async () => {
+    const meta = JSON.parse(fixture('meta'));
+    const now = meta.run_ended_ms;
+    const snapshot = (offset: number) => {
+      const start = meta.run_started_ms + offset;
+      return { version: 1, run_ms: start, meta: { ...meta, run_started_ms: start,
+        run_ended_ms: now + offset, watermark_ms: now + offset - 60_000 },
+        levels: { ...JSON.parse(fixture('levels_latest')), generated_ms: now + offset },
+        scorecard: { ...JSON.parse(fixture('scorecard')), generated_ms: start } };
+    };
+    const calls: string[] = [];
+    let primary: ReturnType<typeof snapshot> | null = snapshot(0);
+    const read = (async (url: string) => {
+      calls.push(url);
+      if (url.startsWith('/live/')) return primary ? Response.json(primary) : new Response('', { status: 503 });
+      return Response.json(snapshot(-3 * 60_000));
+    }) as typeof fetch;
+    const first = await loadRemote(read, now, undefined, '/backup', '/live');
+    expect(first.sourceBase).toBe('/live');
+    expect(calls).toEqual(['/live/bundle.json']);
+    primary = null;
+    const retained = await loadRemote(read, now, first, '/backup', '/live');
+    expect(retained.state).toBe('offline');
+    expect(retained.meta).toBe(first.meta);
+    primary = snapshot(-4 * 60_000);
+    const fallback = await loadRemote(read, now, undefined, '/backup', '/live');
+    expect(fallback.sourceBase).toBe('/backup');
+    primary = snapshot(0);
+    expect((await loadRemote(read, now, fallback, '/backup', '/live')).sourceBase).toBe('/live');
+  });
+
   it('loads gzip JSONL and treats missing episode days as empty', async () => {
     const row = fixture('episode_row');
     const bytes = new Uint8Array(gzipSync(row.replace(/\n/g, '') + '\n'));

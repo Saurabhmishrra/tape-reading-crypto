@@ -41,6 +41,7 @@ export function mountLab(panel: HTMLElement, onCoin: (coin: Coin) => void = () =
   let ref: Scorecard | null = null;
   let refPending = true;
   let live: Scorecard | null = null;
+  let episodeBase: string | undefined;
   let device: Scorecard | null = null;
   let selected = 0;
   const filters: ForestFilters = { coin: 'BTC', scope: 'everyone', split: 'none', view: 'held' };
@@ -174,7 +175,7 @@ export function mountLab(panel: HTMLElement, onCoin: (coin: Coin) => void = () =
     try {
       const latest = live?.window.to_ms ?? Date.now();
       const days = Array.from({ length: 4 }, (_, i) => new Date(latest - i * DAY).toISOString().slice(0, 10));
-      const history = (await Promise.all(days.map(day => loadEpisodes(day)))).flat();
+      const history = (await Promise.all(days.map(day => loadEpisodes(day, fetch, episodeBase)))).flat();
       if (request !== selected) return;
       const scopeMatches = (r: EpisodeRow) => r.scope === null || r.scope === f.scope;
       const splitMatches = (r: EpisodeRow) => f.split === 'none' || row.part === null
@@ -218,7 +219,11 @@ export function mountLab(panel: HTMLElement, onCoin: (coin: Coin) => void = () =
   }
   return {
     setRef(value: Scorecard | null) { ref = value; refPending = false; render(); },
-    setLive(value: Scorecard | null) { if (live !== value) { live = value; render(); } },
+    setLive(value: Scorecard | null, base?: string) {
+      if (base !== episodeBase) { selected++; details.hidden = true; }
+      episodeBase = base;
+      if (live !== value) { live = value; render(); }
+    },
     setDevice(value: Scorecard | null) { device = value; updateDevice(); },
     setCoin(coin: Coin) {
       if (coin === filters.coin) return;

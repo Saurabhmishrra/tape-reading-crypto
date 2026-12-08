@@ -1,0 +1,92 @@
+"""Serve complete BTC/ETH grade publications and grade each newly closed minute."""
+import argparse
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import shutil
+from threading import Thread
+import time
+from urllib.parse import urlsplit
+
+from . import store
+from .health import assess
+from .hlapi import InfoClient
+from .run import run
+
+
+class PublicHandler(SimpleHTTPRequestHandler):
+    def send_head(self):
+        path = urlsplit(self.path).path
+        if path != "/bundle.json" and not re.fullmatch(r"/episodes/[0-9]{4}-[0-9]{2}-[0-9]{2}\.jsonl\.gz", path):
+            self.send_error(404)
+            return None
+        return super().send_head()
+
+    def end_headers(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+
+def publish_minute(root, now_ms, run_grade=run):
+    current = root / "current"
+    active = current.readlink()
+    if str(active) not in ("a", "b"):
+        raise ValueError("expected current to point to seeded slot a or b")
+    previous = json.loads((current / "bundle.json").read_bytes())
+    old_watermark = previous["meta"]["watermark_ms"]
+    if old_watermark >= now_ms // 60_000 * 60_000 - 60_000:
+        return None
+    # Each cycle starts from the last successful state. store.save replaces files atomically,
+    # so hard-linked inputs remain intact even when the process is killed mid-write.
+    stage = root / ("b" if str(active) == "a" else "a")
+    if stage.exists():
+        shutil.rmtree(stage)
+    shutil.copytree(current, stage, copy_function=os.link)
+    meta = run_grade(stage, now_ms, 55, client=InfoClient(weight_per_min=450), live=True)
+    bundle = json.loads((stage / "bundle.json").read_bytes())
+    if bundle["run_ms"] != now_ms:
+        raise ValueError(f"incomplete grader run: {meta['errors'][:2]}")
+    health = assess(bundle, int(time.time() * 1000))
+    if health["status"] != "ok" or meta["watermark_ms"] <= old_watermark:
+        raise ValueError("closed-candle watermark did not advance to a fresh minute")
+    pointer = root / ".next"
+    pointer.unlink(missing_ok=True)
+    pointer.symlink_to(stage.name)
+    os.replace(pointer, current)
+    return meta
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--port", type=int, default=8094)
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    root = args.root.resolve()
+    # Refuse an empty seed. A restart must keep historical episodes and grading state.
+    for key in store.STATE:
+        if not (root / "current" / "state" / f"{key}.json.gz").is_file():
+            parser.error(f"missing seeded state file: {key}")
+    with store.writer_lock(root / "live"), ThreadingHTTPServer(("", args.port), partial(
+            PublicHandler, directory=str(root / "current"))) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        while True:
+            try:
+                meta = publish_minute(root, int(time.time() * 1000))
+                if meta:
+                    logging.info("published run=%d watermark=%d candles=%d wallets=%d orders=%d",
+                                 meta["run_started_ms"], meta["watermark_ms"], meta["candles_processed"],
+                                 meta["wallets_polled"], meta["orders_polled"])
+            except Exception:
+                logging.exception("grade cycle failed")
+            # Allow the exchange to finalize the candle, and skip missed ticks after overruns.
+            time.sleep((3 - time.time()) % 60)
+
+
+if __name__ == "__main__":
+    main()

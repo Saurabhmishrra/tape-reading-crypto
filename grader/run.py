@@ -50,7 +50,7 @@ def price_context(result):
     return prices, open_interest
 
 
-def poll_wallets(client, registry, now_ms, deadline, clock, errors, weight_budget=None):
+def poll_wallets(client, registry, now_ms, deadline, clock, errors, weight_budget=None, *, live=False):
     """Poll positions, trigger orders and PnL until the deadline. Orders may use at most ORDER_BUDGET_SHARE of
     `weight_budget` (default: the polling window at the per-minute limit), wallets with positions of at least
     ORDER_LARGE_USD first and largest first; smaller wallets only get what that cap leaves. Positions get the rest."""
@@ -92,8 +92,15 @@ def poll_wallets(client, registry, now_ms, deadline, clock, errors, weight_budge
             if len(errors) < 20:
                 errors.append(f"{kind} request failed: {type(exc).__name__}")
 
+    if live:
+        # Spread short cycles across the ranked wallets, and leave time for trigger orders.
+        for queue, key in ((positions, "position_ms"), (orders, "order_ms")):
+            eligible = [a for a in queue if now_ms - (registry.wallets[a][key] or 0) >= 15 * cfg.MINUTE_MS]
+            queue.clear()
+            queue.extend(eligible)
+
     # Give the largest wallets current positions before matching their triggers.
-    for _ in range(min(cfg.ORDER_PRIORITY, len(positions))):
+    for _ in range(min(2 if live else cfg.ORDER_PRIORITY, len(positions))):
         poll("positions", positions.popleft())
         if stopped:
             break
@@ -146,17 +153,17 @@ def missing_periods(candles, start, last):
 
 
 def run(data_dir: Path, now_ms: int, max_seconds: int = 600, client=None,
-        listen=listen_trades, backfill_days: int = 0, *, seed=stream_leaderboard, clock=time.monotonic, fast=False):
+        listen=listen_trades, backfill_days: int = 0, *, seed=stream_leaderboard, clock=time.monotonic, fast=False, live=False):
     data_dir = Path(data_dir)
     with store.writer_lock(data_dir):
         return _run(data_dir, now_ms, max_seconds, client or InfoClient(clock=clock),
-                    listen, max(0, backfill_days), seed, clock, fast)
+                    listen, max(0, backfill_days), seed, clock, fast or live, live)
 
 
-def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clock, fast):
+def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clock, fast, live):
     started = clock()
     deadline = started + max_seconds
-    reserve_s = 60 if fast else PUBLISH_RESERVE_S
+    reserve_s = 30 if live else (60 if fast else PUBLISH_RESERVE_S)
     poll_until = max(started, deadline - reserve_s)
     if isinstance(client, InfoClient):
         client.deadline = deadline
@@ -202,6 +209,8 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
             errors.append(f"leaderboard unavailable: {type(exc).__name__}")
 
     wait = min(20 if fast else cfg.DISCOVERY_SECONDS, max(0, int(poll_until - clock() - 15)))
+    if live:
+        wait = min(wait, 5) if now_ms // cfg.MINUTE_MS % 5 == 0 else 0
     if wait >= 5:
         heard = set()
         try:
@@ -214,8 +223,8 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
     try:
         if isinstance(client, InfoClient):
             client.deadline = poll_until
-        budget = max(0.0, poll_until - clock()) / 60 * cfg.WEIGHT_PER_MINUTE
-        wallets_polled, orders_polled = poll_wallets(client, registry, now_ms, poll_until, clock, errors, budget)
+        budget = max(0.0, poll_until - clock()) / 60 * getattr(client, "limit", cfg.WEIGHT_PER_MINUTE)
+        wallets_polled, orders_polled = poll_wallets(client, registry, now_ms, poll_until, clock, errors, budget, live=live)
     finally:
         if isinstance(client, InfoClient):
             client.deadline = deadline

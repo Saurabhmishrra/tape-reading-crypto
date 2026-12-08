@@ -347,7 +347,7 @@ async function refreshRemote() {
   store.set({ remote });
   const gradesChanged = remote.scorecard?.generated_ms !== previous?.scorecard?.generated_ms;
   const levelsChanged = remote.levels?.generated_ms !== previous?.levels?.generated_ms;
-  if (gradesChanged) lab.setLive(remote.scorecard);
+  if (gradesChanged || remote.sourceBase !== previous?.sourceBase) lab.setLive(remote.scorecard, remote.sourceBase);
   if (levelsChanged) {
     worker?.postMessage({ kind: 'levels', levels: remote.levels?.coins[store.get().coin]?.levels ?? [] } satisfies WorkerIn);
   }
