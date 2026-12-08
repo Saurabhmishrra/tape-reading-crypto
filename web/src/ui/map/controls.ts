@@ -47,6 +47,13 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
   const status = overlay.querySelector<HTMLElement>('.map-status')!;
   const lo = overlay.querySelector<HTMLElement>('[data-legend-lo]')!;
   const hi = overlay.querySelector<HTMLElement>('[data-legend-hi]')!;
+  const head = overlay.querySelector<HTMLElement>('.map-head')!;
+  const toolbar = head.querySelector<HTMLElement>('.map-toolbar')!;
+  const toolbarLayout = new ResizeObserver(() => {
+    map.setLevelLabelTop(toolbar.getBoundingClientRect().bottom - panel.getBoundingClientRect().top);
+  });
+  toolbarLayout.observe(head);
+  toolbarLayout.observe(toolbar);
   const select = (active: HTMLButtonElement | undefined) => {
     for (const button of ranges) button.setAttribute('aria-pressed', String(button === active));
   };

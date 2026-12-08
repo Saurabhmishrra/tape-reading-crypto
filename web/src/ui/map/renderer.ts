@@ -88,6 +88,7 @@ export class MapRenderer {
   private prints: Trade[] = [];
   private liqs: Liq[] = [];
   private levels: GradedLevel[] = [];
+  private levelLabelTop = 0;
   private hits: Hit[] = [];
 
   private hooks: MapHooks = {};
@@ -315,6 +316,12 @@ export class MapRenderer {
   }
   /** Level hits from the store (any order). */
   setHits(h: Hit[]): void { this.hits = h; this.invalidate(); }
+
+  setLevelLabelTop(top: number): void {
+    if (top === this.levelLabelTop) return;
+    this.levelLabelTop = top;
+    this.invalidate();
+  }
 
   /** Window to the latest data, keeping the current time span. */
   goLive(fit = false): void {
@@ -792,12 +799,16 @@ export class MapRenderer {
     let prev = -Infinity;
     g.textBaseline = 'middle'; g.textAlign = 'left'; g.font = `500 12px ${FONT_UI}`;
     for (const tag of tags) {
-      const y = Math.max(12, tag.y, prev + 22);
+      const y = Math.max(this.levelLabelTop + 12, tag.y, prev + 22);
       if (y > p.h - 12) break;
       prev = y;
       const name = levelName(tag.level);
       const width = Math.min(g.measureText(name).width, Math.max(1, p.w - 24));
       const x = Math.max(p.l + 8, p.l + p.w - 10 - width);
+      if (y !== tag.y) {
+        g.strokeStyle = levelStyle(tag.level.grade).color; g.lineWidth = 1;
+        g.beginPath(); g.moveTo(p.w - 2.5, tag.y); g.lineTo(p.w - 2.5, y); g.stroke();
+      }
       g.fillStyle = 'rgb(10 11 13 / 0.86)'; g.fillRect(x - 6, y - 10, width + 12, 20);
       g.fillStyle = levelStyle(tag.level.grade).color; g.fillRect(x - 6, y - 10, 2, 20);
       g.fillStyle = PALETTE.text; g.fillText(name, x, y + 0.5, width);
