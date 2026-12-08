@@ -231,6 +231,10 @@ export class MapRenderer {
     const oldest = Math.min(history[0]!.t, live ? this.colT0 : cached.t);
     const { cols: capacity } = stripGeometry(last.bids.length);
     const start = Math.max(oldest, last.t - (capacity - 1) * this.colMs);
+    if (history.every(c => {
+      const i = (c.t - this.colT0) / this.colMs;
+      return c.t < start || this.cols[i] && !this.isFill(i);
+    })) return;
     const columns: Array<GridColumn | undefined> = [];
     for (const c of history) {
       if (c.t >= start) columns[(c.t - start) / this.colMs] = c;
@@ -878,6 +882,7 @@ export class MapRenderer {
       ['Price', fullPrice(price), PALETTE.text],
       ['Resting', heat, PALETTE.text],
     ];
+    if (col?.archivedVenues) rows.push(['History', `${col.archivedVenues} venue${col.archivedVenues === 1 ? '' : 's'}`, PALETTE.text]);
     if (lv) rows.push([levelName(lv), '', PALETTE.text]);
     g.font = `400 11px ${FONT_NUM}`;
     const lw = Math.max(...rows.map((r) => g.measureText(r[0]).width));

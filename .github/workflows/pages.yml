@@ -30,6 +30,7 @@ jobs:
       - run: npm --prefix web run build
         env:
           VITE_DATA_BASE: https://raw.githubusercontent.com/${{ github.repository }}/refs/heads/data
+          VITE_DEPTH_BASE: ${{ vars.VITE_DEPTH_BASE }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/dist

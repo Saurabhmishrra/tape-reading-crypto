@@ -15,7 +15,10 @@ export interface Trade { venue: VenueId; coin: Coin; t: number; px: number; usd:
 /** `side` is the liquidated position. */
 export interface Liq { venue: VenueId; coin: Coin; t: number; px: number; usd: number; side: 'long' | 'short' }
 export interface Candle { t: number; o: number; h: number; l: number; c: number; v: number }
-export interface GridColumn { t: number; p0: number; bin: number; bids: Float32Array; asks: Float32Array; reach?: [low: number, high: number] }
+export interface GridColumn {
+  t: number; p0: number; bin: number; bids: Float32Array; asks: Float32Array;
+  reach?: [low: number, high: number]; archivedVenues?: number;
+}
 
 export interface Level {
   id: string;

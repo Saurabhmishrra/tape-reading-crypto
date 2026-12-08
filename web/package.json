@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --port 5173",
     "build": "tsc --noEmit && vite build",
+    "depth:build": "vite build --ssr src/server/depthCollector.ts --target node22 --outDir dist-depth",
     "preview": "vite preview",
     "test": "vitest"
   },

@@ -6,7 +6,7 @@ import type { BookMsg } from '../src/feeds/types';
 import { PrintEpisodes } from '../src/grade/printEpisodes';
 import { summarize, scorecardFromRows } from '../src/grade/stats';
 import { DeviceStorage } from '../src/grade/storage';
-import { HeatHistory } from '../src/data/heatHistory';
+import { DEPTH_HISTORY_MS, HeatHistory } from '../src/data/heatHistory';
 import { WallRegistry, type Wall } from '../src/walls/wallRegistry';
 
 const venue = 'coinbase_spot' as const;
@@ -14,19 +14,21 @@ const t0 = 1_800_000_000_000;
 const btc = 'BTC' as const;
 const wall: Wall = { id: 'wall', venue, side: 'bid', lo: 99_975, hi: 100_000, usd: 30e6, firstSeen: t0, peakUsd: 30e6 };
 
-it('retains five minutes of observed heat per coin across cache instances', async () => {
+it('restores the full chart range per coin across cache instances and expires older depth', async () => {
   vi.stubGlobal('IDBKeyRange', IDBKeyRange);
   try {
     const factory = new IDBFactory();
     const cache = new HeatHistory(factory);
     const sample = { t: t0, p0: 47_500, bin: 10, bids: new Float32Array([20e6]), asks: new Float32Array(1) };
-    await cache.save('BTC', { ...sample, t: t0 - 301_000 });
+    await cache.save('BTC', { ...sample, t: t0 - DEPTH_HISTORY_MS - 1000 });
+    const previous = { ...sample, t: t0 - 15 * 60_000 };
+    await cache.save('BTC', previous);
     await cache.save('ETH', { ...sample, p0: 1800, bin: .5 });
     await cache.save('BTC', sample);
     const reopened = new HeatHistory(factory);
-    expect(await reopened.read('BTC', t0)).toEqual([sample]);
+    expect(await reopened.read('BTC', t0)).toEqual([previous, sample]);
     expect(await reopened.read('ETH', t0)).toMatchObject([{ p0: 1800 }]);
-    expect(await reopened.read('BTC', t0 + 301_000)).toEqual([]);
+    expect(await reopened.read('BTC', t0 + DEPTH_HISTORY_MS + 1000)).toEqual([]);
   } finally {
     vi.unstubAllGlobals();
   }

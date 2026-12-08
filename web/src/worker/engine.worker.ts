@@ -124,7 +124,8 @@ export class Market {
   /** When the page went hidden, or null while it is visible. */
   hiddenSince: number | null = null;
 
-  constructor(readonly coin: Coin, private clock: () => number = Date.now, private market?: MarketEntry) {
+  constructor(readonly coin: Coin, private clock: () => number = Date.now, private market?: MarketEntry,
+    private depthOnly = false) {
     if (market) rememberMarket(market);
     this.recorder = new MarketRecorder(coin);
     // The detector always runs in memory; only the recorder is gated by consent.
@@ -169,7 +170,7 @@ export class Market {
     const hyperliquidPerp = this.wire('hyperliquid_perp'), coinbaseSpot = this.wire('coinbase_spot');
     const krakenSpot = this.wire('kraken_spot'), bitfinexSpot = this.wire('bitfinex_spot');
     this.startupCandles = REFERENCE_ORDER.find(venue => this.hasFeed(venue));
-    if (this.startupCandles) this.fetchMinutes(this.startupCandles, this.clock());
+    if (!this.depthOnly && this.startupCandles) this.fetchMinutes(this.startupCandles, this.clock());
     this.checkpoint(Date.now());
     this.openBinance('binance_perp');
     this.openBinance('binance_spot');
@@ -246,6 +247,10 @@ export class Market {
     };
     fillOkx();
     this.every(fillOkx, 5000);
+    if (this.depthOnly) {
+      this.every(() => this.column(), 1000);
+      return;
+    }
     const readDerivatives = () => void derivativeSnapshots(this.coin, context => this.context(context), this.market);
     readDerivatives();
     this.every(readDerivatives, 60_000);
@@ -514,6 +519,7 @@ export class Market {
       const event = this.normalize(raw);
       const { venue } = event;
       if (event.kind === 'trade') {
+        if (this.depthOnly) continue;
         const gate = this.tradeGate.inspect(event, at);
         if (gate.drop) {
           this.recorder.record({ at, kind: 'rejected', venue, channel: 'trade', reason: gate.drop, exchange: event.t, id: event.id });
@@ -525,6 +531,7 @@ export class Market {
         if (this.live(venue, at)) this.study.trade(event, at);
         this.onTrade(event);
       } else if (event.kind === 'liquidation') {
+        if (this.depthOnly) continue;
         if (!recent(event.t, at, 10_000)) {
           this.recorder.record({ at, kind: 'rejected', venue, channel: 'liquidation', reason: 'late', exchange: event.t });
           continue;
@@ -553,7 +560,7 @@ export class Market {
     }
     const depth = (): [Order[], Order[]] => [book.nativeLevels('bid').slice(0, DEPTH_LEVELS),
       book.nativeLevels('ask').slice(0, DEPTH_LEVELS)];
-    const before = wasLive ? depth() : null;
+    const before = wasLive && !this.depthOnly ? depth() : null;
     const result = book.apply(event);
     if (result === 'gap' || result === 'checksum') {
       this.clear(venue, result === 'checksum' ? 'checksum' : 'sequence');
@@ -574,6 +581,7 @@ export class Market {
     this.timedOut.delete(venue);
     this.gaps.delete(venue);
     if (venue === 'okx_perp') this.updateSupplement(at);
+    if (this.depthOnly) return false;
     if (!wasLive || event.source === 'rest') this.study.reset(venue);
     const next = depth(), mid = book.mid()!;
     this.flow.book(venue, mid, at, event.source === 'rest' ? null : before, next);
@@ -764,19 +772,23 @@ export class Market {
     this.updateSupplement(now);
     this.checkpoint(now);
     const active = venues.filter(v => v.state === 'up').map(v => this.books.get(v.id)!);
-    this.setReference(pickReference(new Set(active.map(b => b.venue))), now);
+    const nextReference = pickReference(new Set(active.map(b => b.venue)));
+    if (this.depthOnly) this.reference = nextReference;
+    else this.setReference(nextReference, now);
     const reference = this.latest && recent(this.latest.t, now, BOOK_MAX_AGE) ? this.latest : null;
     const first = active.find(b => b.venue === this.reference) ?? active[0];
     const px = reference?.px ?? first?.mid();
     if (px) {
-      this.send({ kind: 'tick', coin, t, px, venue: reference?.venue ?? first!.venue });
+      if (!this.depthOnly) this.send({ kind: 'tick', coin, t, px, venue: reference?.venue ?? first!.venue });
       if (active.length) {
         const roundedLive = this.roundedBook.ready && bookIsLive(this.roundedClock, now);
         const chartBooks = active.map(b => b.venue === 'hyperliquid_perp' && roundedLive ? this.roundedBook : b);
         const col = aggregate(chartBooks, coin, px, t);
+        if (this.depthOnly) col.archivedVenues = active.length;
         if (!this.closed) worker.postMessage({ kind: 'column', coin, col }, [col.bids.buffer as ArrayBuffer, col.asks.buffer as ArrayBuffer]);
       }
     }
+    if (this.depthOnly) return;
     this.send({ kind: 'status', coin, venues, reference: this.reference });
     this.send({ kind: 'flow', coin, rows: this.flow.rows(now, first?.mid() ?? null), basisVenue: first?.venue ?? null,
       context: [...this.contexts.values()].filter(c => recent(c.at, now, 180_000) && (c.exchange === null || recent(c.exchange, now, 180_000))),

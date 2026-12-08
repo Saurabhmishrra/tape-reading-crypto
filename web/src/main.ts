@@ -9,6 +9,7 @@ import { createStore } from './app/state';
 import { detectHits } from './app/hits';
 import { DATA_POLL_MS, loadRemote } from './data/remote';
 import { HeatHistory } from './data/heatHistory';
+import { fetchSharedDepth } from './data/sharedDepth';
 import { isGraderCoin, loadMarketCatalog, MARKET_REFRESH_MS, marketFor, rememberMarket, type MarketCatalog } from './data/markets';
 import { binFor } from './book/grid';
 import { fetchVenueKlines } from './engine/candles';
@@ -88,9 +89,11 @@ const chart = mountChartControls(mapCell, map, demoMode);
 canvas.addEventListener('map:zoom', chart.clearRangeSelection);
 store.on('hits', hits => map.setHits(hits));
 document.addEventListener('visibilitychange', () => {
-  map.setPaused(document.visibilityState === 'hidden');
-  strip.setPaused(document.visibilityState === 'hidden');
-  worker?.postMessage({ kind: 'visibility', hidden: document.visibilityState === 'hidden' } satisfies WorkerIn);
+  const hidden = document.visibilityState === 'hidden';
+  map.setPaused(hidden);
+  strip.setPaused(hidden);
+  worker?.postMessage({ kind: 'visibility', hidden } satisfies WorkerIn);
+  if (!hidden && !demoMode) restoreSharedDepth(lastObservedDepth);
 });
 
 let demoLevels: Level[] = [];
@@ -99,6 +102,8 @@ let demoTimer: ReturnType<typeof setInterval> | undefined;
 let profile: number[] | null = null;
 let worker: Worker | null = null;
 let heatHistory = !demoMode && typeof indexedDB !== 'undefined' ? new HeatHistory() : null;
+let lastObservedDepth: number | null = null;
+let openedMarketAt = Date.now();
 let catalog: MarketCatalog | null = null;
 
 function tick() {
@@ -153,6 +158,13 @@ store.on('ladderVenue', venue => {
   if (demoMode && ladder) store.set({ ladder: { ...ladder, venue } });
 });
 
+function restoreSharedDepth(after: number | null = null) {
+  const { coin, epoch } = store.get();
+  void fetchSharedDepth(coin, after).then(columns => {
+    if (epoch === store.get().epoch) map.restoreColumns(columns);
+  }).catch(() => {});
+}
+
 function setCoin(next: Coin) {
   if (next === store.get().coin && store.get().epoch) return;
   const market = catalog?.markets.find(item => item.coin === next);
@@ -172,6 +184,8 @@ function setCoin(next: Coin) {
   demoLevels = [];
   profile = null;
   map.reset(binFor(coin));
+  lastObservedDepth = null;
+  openedMarketAt = Date.now();
   venues.reset();
   research.setCoin(coin);
   chart.setQuote(coin, null);
@@ -185,9 +199,12 @@ function setCoin(next: Coin) {
   worker?.postMessage({ kind: 'setCoin', coin, ...(market ? { market } : {}) } satisfies WorkerIn);
   // The worker builds a new market with the ladder on 'all'; put the user's choice back.
   worker?.postMessage({ kind: 'ladderVenue', venue: store.get().ladderVenue } satisfies WorkerIn);
-  void heatHistory?.read(coin).then(columns => {
-    if (request === store.get().epoch) map.restoreColumns(columns.filter(column => column.bin === binFor(coin)));
-  }).catch(() => { heatHistory = null; });
+  void Promise.resolve(heatHistory?.read(coin)).then(columns => {
+    if (request !== store.get().epoch) return;
+    map.restoreColumns(columns?.filter(column => column.bin === binFor(coin)) ?? []);
+  }).catch(() => { heatHistory = null; }).finally(() => {
+    if (request === store.get().epoch) restoreSharedDepth();
+  });
   const candleFeed = REFERENCE_ORDER.find(v => !market || market.feeds[v]);
   if (!candleFeed) return;
   const wire = market?.feeds[candleFeed]?.wire ?? coin;
@@ -263,11 +280,16 @@ function wireWorker() {
     const coin = store.get().coin;
     if (data.coin !== coin) return;
     switch (data.kind) {
-      case 'column':
+      case 'column': {
+        const previous = lastObservedDepth;
+        lastObservedDepth = Math.max(previous ?? 0, data.col.t);
         map.pushColumn(data.col);
         void heatHistory?.save(coin, data.col).catch(() => { heatHistory = null; });
+        // Bridge both dropped live columns and the seconds spent connecting after an initial archive load.
+        if (previous === null || data.col.t - previous > 5000) restoreSharedDepth(previous ?? openedMarketAt - 2000);
         break;
-      case 'gap': break; // The strip's fixed cadence leaves the missing interval blank.
+      }
+      case 'gap': break; // A new depth observation can identify and backfill the missing interval.
       case 'tick':
         store.set({ lastPx: data.px });
         chart.setQuote(coin, data.px);

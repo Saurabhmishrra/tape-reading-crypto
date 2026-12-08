@@ -1,6 +1,6 @@
 import type { Coin, GridColumn } from '../types';
 
-const RETAIN_MS = 5 * 60_000;
+export const DEPTH_HISTORY_MS = 30 * 60_000;
 type Sample = { coin: Coin; column: GridColumn };
 
 /** A short chart cache of observed depth, separate from the opt-in Replay recording. */
@@ -18,13 +18,13 @@ export class HeatHistory {
 
   async read(coin: Coin, now = Date.now()) {
     const rows = await this.run<Sample[]>('readonly', store =>
-      store.getAll(IDBKeyRange.bound([coin, now - RETAIN_MS], [coin, now])));
+      store.getAll(IDBKeyRange.bound([coin, now - DEPTH_HISTORY_MS], [coin, now])));
     return rows.map(row => row.column);
   }
 
   async save(coin: Coin, column: GridColumn) {
     await this.run('readwrite', store => {
-      store.delete(IDBKeyRange.bound([coin, 0], [coin, column.t - RETAIN_MS], false, true));
+      store.delete(IDBKeyRange.bound([coin, 0], [coin, column.t - DEPTH_HISTORY_MS], false, true));
       return store.put({ coin, column } satisfies Sample);
     });
   }
