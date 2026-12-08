@@ -89,6 +89,7 @@ export class Market {
   private liveAt = new Map<VenueId, number>();
   private openedAt = Date.now();
   private timers: ReturnType<typeof setInterval>[] = [];
+  private depthTimer?: ReturnType<typeof setTimeout>;
   private closed = false;
   private time = new ColumnScheduler();
   private histories = new Map<VenueId, CandleBuilder>();
@@ -248,7 +249,7 @@ export class Market {
     fillOkx();
     this.every(fillOkx, 5000);
     if (this.depthOnly) {
-      this.every(() => this.column(), 1000);
+      this.scheduleDepth();
       return;
     }
     const readDerivatives = () => void derivativeSnapshots(this.coin, context => this.context(context), this.market);
@@ -299,6 +300,7 @@ export class Market {
 
   close() {
     this.closed = true;
+    clearTimeout(this.depthTimer);
     this.timers.forEach(clearInterval);
     this.sockets.forEach(socket => socket.close());
     this.gates.forEach(({ gate }) => gate.close());
@@ -308,6 +310,14 @@ export class Market {
 
   private every(fn: () => void, ms: number) {
     this.timers.push(setInterval(fn, ms));
+  }
+
+  private scheduleDepth() {
+    // Sample away from the second boundary so timer jitter cannot put consecutive samples in the same second.
+    this.depthTimer = setTimeout(() => {
+      this.column();
+      if (!this.closed) this.scheduleDepth();
+    }, 1200 - Date.now() % 1000);
   }
 
   private send(message: WorkerOut) {

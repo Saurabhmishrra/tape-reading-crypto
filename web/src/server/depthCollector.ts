@@ -24,9 +24,13 @@ function trim(samples: Sample[], now: number) {
 function capture(samples: Sample[], col: GridColumn) {
   if (!col.archivedVenues || col.t <= (samples.at(-1)?.t ?? 0)) return;
   trim(samples, col.t);
+  samples.push(snapshot(col));
+}
+
+function snapshot(col: GridColumn): Sample {
   // Heat values are USD per bin. Integer USD keeps the public payload compact.
-  samples.push({ t: col.t, json: JSON.stringify([col.t, col.p0, col.archivedVenues,
-    Array.from(col.bids, Math.round), Array.from(col.asks, Math.round)]) });
+  return { t: col.t, json: JSON.stringify([col.t, col.p0, col.archivedVenues,
+    Array.from(col.bids, Math.round), Array.from(col.asks, Math.round)]) };
 }
 
 function publication(coin: string, after = -1) {
@@ -35,12 +39,16 @@ function publication(coin: string, after = -1) {
   return `{"version":1,"market":"${coin}","columns":[${samples.filter(row => row.t > after).map(row => row.json).join(',')}]}`;
 }
 
-async function restore(coin: Market) {
+async function restore(coin: Market, file = `${coin}.json`) {
   if (!dir) return;
   try {
-    const saved = JSON.parse(await readFile(join(dir, `${coin}.json`), 'utf8'));
+    const saved = JSON.parse(await readFile(join(dir, file), 'utf8'));
     const samples = history.get(coin)!;
-    for (const col of decodeSharedDepth(saved, coin, Date.now())) capture(samples, col);
+    const merged = new Map(samples.map(sample => [sample.t, sample]));
+    for (const col of decodeSharedDepth(saved, coin, Date.now())) {
+      if (!merged.has(col.t)) merged.set(col.t, snapshot(col));
+    }
+    history.set(coin, [...merged.values()].sort((a, b) => a.t - b.t));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error(`Unable to restore ${coin} history`, error);
   }
@@ -59,7 +67,7 @@ function checkpoint() {
 
 if (dir) {
   await mkdir(dir, { recursive: true });
-  await Promise.all(SHARED_DEPTH_COINS.map(restore));
+  await Promise.all(SHARED_DEPTH_COINS.map(coin => restore(coin)));
 }
 
 // Host the same market engine that builds the browser heatmap. Only aggregated book columns are retained.
@@ -101,6 +109,9 @@ const server = createServer(async (req, res) => {
 const port = Number(process.env.PORT || '8093');
 server.listen(port, process.env.HOST || '127.0.0.1', () => console.log(`Depth history listening on port ${port}`));
 const save = dir ? setInterval(checkpoint, saveEveryMs) : null;
+process.on('SIGHUP', () => {
+  void Promise.all(SHARED_DEPTH_COINS.map(coin => restore(coin, `${coin}.seed.json`))).then(checkpoint);
+});
 
 async function stop() {
   if (save) clearInterval(save);

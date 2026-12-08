@@ -83,12 +83,18 @@ export class ReconnectingSocket {
       this.delay = this.opts.backoffMs?.[0] ?? 1000;
       this.opts.onMessage(e.data);
     };
-    ws.onerror = () => ws.close();
-    ws.onclose = () => {
+    const disconnected = () => {
       if (this.ws !== ws) return;
       this.ws = null;
       this.clearTimers();
       this.schedule();
+    };
+    ws.onclose = disconnected;
+    ws.onerror = () => {
+      if (this.ws !== ws) return;
+      disconnected();
+      // A failed opening handshake is already being closed. Undici can emit another error synchronously from close().
+      if (ws.readyState === 1) ws.close();
     };
   }
 }

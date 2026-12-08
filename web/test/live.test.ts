@@ -64,6 +64,26 @@ describe('live feed decoding', () => {
       expect(sockets).toHaveLength(3);
     } finally { vi.useRealTimers(); }
   });
+
+  it('recovers once when a failed handshake emits error and close', () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: { readyState: number; close(): void; onerror?(): void; onclose?(): void }[] = [];
+      const feed = new ReconnectingSocket('fixture', { onMessage() {}, backoffMs: [10, 20] }, () => {
+        const socket: typeof sockets[number] = { readyState: 0, close() { this.onerror?.(); this.onclose?.(); } };
+        sockets.push(socket);
+        return socket as unknown as WebSocket;
+      });
+      const first = sockets[0]!;
+      first.onerror?.();
+      first.onclose?.();
+      vi.advanceTimersByTime(20);
+      expect(sockets).toHaveLength(2);
+      feed.close();
+      vi.advanceTimersByTime(20);
+      expect(sockets).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
 });
 
 describe('book, grid and chart', () => {
