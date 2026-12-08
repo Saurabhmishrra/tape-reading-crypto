@@ -47,7 +47,7 @@ export function renderNotes(panel: HTMLElement, ref: Scorecard | null, offline =
   panel.innerHTML = `
     <section>
       <h3>The 12 venues</h3>
-      <p>The map and the strip read public books and trades from six perpetual venues and six spot venues, in this order.</p>
+      <p>The chart reads public books and trades from six perpetual venues and six spot venues, in this order. The flow panes under it (cumulative volume delta, open interest, long vs short accounts) use the same venues for volume delta and Binance and Bybit for the rest.</p>
       ${venueList()}
       <p>USD venues are drawn at their own prices, a few bps off the USDT books. They are marked USD here and in the Venues panel.</p>
     </section>

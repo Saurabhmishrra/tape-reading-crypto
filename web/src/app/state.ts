@@ -34,7 +34,6 @@ export interface AppState {
   statuses: FeedStatus[];
   referenceVenue: VenueId | null;
   pace: Msg<'pace'> | null;
-  lanes: Msg<'lanes'> | null;
   ladder: Msg<'ladder'> | null;
   /** Survives a coin switch; the worker resets to 'all', so the wiring re-posts it. */
   ladderVenue: VenueId | 'all';
@@ -52,7 +51,7 @@ const absorbNoteUsd = (coin: Coin) => coin === 'BTC' ? 100_000 : 50_000;
 export const CAPS = { sweeps: 200, absorbs: 200, hits: 200, tapePrints: 400, bigPrints: 120, tapeNotes: 200 } as const;
 
 const perCoin = (): Partial<AppState> => ({
-  device: null, walls: [], gradedLevels: [], lastPx: 0, statuses: [], referenceVenue: null, pace: null, lanes: null,
+  device: null, walls: [], gradedLevels: [], lastPx: 0, statuses: [], referenceVenue: null, pace: null,
   ladder: null, sweeps: [], absorbs: [], hits: [], tapePrints: [], tapeNotes: [],
 });
 
@@ -62,7 +61,7 @@ const newest = <T>(items: T[], cap: number) => items.length > cap ? items.slice(
 export function createStore(coin: Coin = 'BTC') {
   let state: AppState = {
     coin, epoch: 0, reference: null, remote: undefined, ...perCoin() as Pick<AppState, 'device' | 'walls' | 'gradedLevels'
-    | 'lastPx' | 'statuses' | 'referenceVenue' | 'pace' | 'lanes' | 'ladder' | 'sweeps' | 'absorbs' | 'hits' | 'tapePrints' | 'tapeNotes'>,
+    | 'lastPx' | 'statuses' | 'referenceVenue' | 'pace' | 'ladder' | 'sweeps' | 'absorbs' | 'hits' | 'tapePrints' | 'tapeNotes'>,
     ladderVenue: 'all',
   };
   const listeners = new Map<keyof AppState, Set<(value: never) => void>>();

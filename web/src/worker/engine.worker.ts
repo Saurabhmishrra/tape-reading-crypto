@@ -640,7 +640,7 @@ export class Market {
       const candidate = this.reference ?? (this.hadReference ? null : this.startupCandles);
       let venue = candidate ?? this.displayedCandleVenue;
       if (candidate && this.displayedCandleVenue && candidate !== this.displayedCandleVenue) {
-        // Keep the displayed history until the new feed has enough recent bars for the default 5m view.
+        // Keep the displayed history until the new feed has enough recent bars for the default view.
         const minute = Math.floor(now / MINUTE_MS) * MINUTE_MS;
         const recent = this.builder(candidate).candles().slice(-6)
           .filter(bar => bar.t >= minute - 5 * MINUTE_MS && bar.t < minute);

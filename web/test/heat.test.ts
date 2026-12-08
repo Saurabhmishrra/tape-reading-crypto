@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoWindow, heatColor, visibleWindow } from '../src/ui/map/heat';
+import { autoWindow, EMPTY_WINDOW, heatColor, visibleWindow } from '../src/ui/map/heat';
 
 describe('heatColor', () => {
   it('is transparent at zero or below, on both sides', () => {
@@ -119,5 +119,20 @@ describe('visibleWindow', () => {
     expect(visibleWindow(grid, 0, 10, 5000, 6000)).toEqual({ lo: 1e4, hi: 1e7 });
     const w = visibleWindow([undefined, grid[0]], 0, 1, 0, 1e9);
     expect(w.hi).toBeGreaterThan(w.lo);
+  });
+  it('counts both sides at every sampling stride (bids 1M, asks 20M)', () => {
+    // 1000 columns x rows x 2 sides: 600k cells is stride 1, 1M is stride 2, 1.4M is stride 3
+    for (const rows of [300, 500, 700]) {
+      const bids = new Float32Array(rows).fill(1e6);
+      const asks = new Float32Array(rows).fill(2e7);
+      const big = Array.from({ length: 1000 }, () => ({ p0: 1000, bin: 1, bids, asks }));
+      const w = visibleWindow(big, 0, 999, 1000, 1000 + rows + 1);
+      expect(w).toEqual({ lo: 2e7, hi: 3e7 });
+    }
+  });
+
+  it('names the empty-window fallback', () => {
+    expect(EMPTY_WINDOW).toEqual({ lo: 1e4, hi: 1e7 });
+    expect(visibleWindow([], 0, 1, 0, 1)).toEqual(EMPTY_WINDOW);
   });
 });

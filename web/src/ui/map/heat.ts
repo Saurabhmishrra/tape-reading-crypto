@@ -33,6 +33,9 @@ export function heatColor(usd: number, lo: number, hi: number, side: 'bid' | 'as
   return [c[0], c[1], c[2], 255];
 }
 
+/** The colour window used when nothing is visible yet. */
+export const EMPTY_WINDOW: Readonly<{ lo: number; hi: number }> = { lo: 1e4, hi: 1e7 };
+
 /** The 50th and 99.5th percentiles of the non-zero cells: the colour window that keeps the map readable. */
 export function autoWindow(values: Float32Array[]): { lo: number; hi: number } {
   const nz: number[] = [];
@@ -46,7 +49,7 @@ export function autoWindow(values: Float32Array[]): { lo: number; hi: number } {
       if (x > 0 && k % stride === 0) nz.push(x);
     }
   }
-  if (nz.length === 0) return { lo: 1e4, hi: 1e7 };
+  if (nz.length === 0) return { ...EMPTY_WINDOW };
   nz.sort((a, b) => a - b);
   const q = (p: number) => nz[Math.min(nz.length - 1, Math.floor(p * nz.length))]!;
   const lo = q(0.5);
@@ -78,19 +81,19 @@ export function visibleWindow(cols: ReadonlyArray<WindowCol>, i0: number, i1: nu
   }
   const stride = Math.max(1, Math.floor(total / 400_000));
   const nz: number[] = [];
-  let n = 0;
+  let n = 0; // counts rows, so a sampled row contributes both its bid and its ask
   for (let i = a; i <= b; i++) {
     const c = cols[i];
     if (!c) continue;
     const [k0, k1] = rows(c);
-    for (let k = k0; k <= k1; k++) {
-      for (let s = 0; s < 2; s++, n++) {
-        const x = (s === 0 ? c.bids : c.asks)[k]!;
-        if (x > 0 && n % stride === 0) nz.push(x);
-      }
+    for (let k = k0; k <= k1; k++, n++) {
+      if (n % stride !== 0) continue;
+      const bid = c.bids[k]!, ask = c.asks[k]!;
+      if (bid > 0) nz.push(bid);
+      if (ask > 0) nz.push(ask);
     }
   }
-  if (nz.length === 0) return { lo: 1e4, hi: 1e7 };
+  if (nz.length === 0) return { ...EMPTY_WINDOW };
   nz.sort((x, y) => x - y);
   const q = (p: number) => nz[Math.min(nz.length - 1, Math.floor(p * nz.length))]!;
   const lo = q(0.6);

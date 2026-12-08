@@ -5,7 +5,7 @@ import { fmtUsd } from '../../util/format';
 import { sweepStep, type Sweep } from '../../engine/sweeps';
 import { noteFor } from '../rail/notes';
 import { fullPrice } from '../../app/ladderModel';
-import { autoWindow, heatColor, visibleWindow } from './heat';
+import { autoWindow, EMPTY_WINDOW, heatColor, visibleWindow } from './heat';
 import { pruneBefore, stripGeometry } from './strip';
 import { HIT_FADE_MS, hitMark, levelName, levelState, levelStyle } from './levels';
 import { mergeTags, TAG_H, type MergedTag } from './tags';
@@ -93,7 +93,7 @@ export class MapRenderer {
   private sctx: CanvasRenderingContext2D;
   private stripRows = 0;
   private stripCap = 4096; // columns held in the offscreen strip
-  private win = { lo: 1e4, hi: 1e7 };
+  private win = { ...EMPTY_WINDOW };
   private winAt = 0;
   private winTimer: ReturnType<typeof setTimeout> | null = null;
   private winView = '';
@@ -179,7 +179,7 @@ export class MapRenderer {
     if (this.winTimer) clearTimeout(this.winTimer);
     this.winTimer = null;
     this.winView = '';
-    this.win = { lo: 1e4, hi: 1e7 };
+    this.win = { ...EMPTY_WINDOW };
     this.stripRows = 0;
     this.strip.width = 0;
     this.strip.height = 0;
@@ -441,7 +441,7 @@ export class MapRenderer {
     const i1 = seen ? Math.floor((v.t1 - this.colT0 - 1) / this.colMs) : this.cols.length - 1;
     const cols = this.cols.map((c, i) => (c && !this.isFill(i) ? c : undefined));
     const w = seen ? visibleWindow(cols, i0, i1, v.p0, v.p1) : visibleWindow(cols, i0, i1, -Infinity, Infinity);
-    if (w.lo === 1e4 && w.hi === 1e7) return false; // nothing on screen yet: keep what we have
+    if (w.lo === EMPTY_WINDOW.lo && w.hi === EMPTY_WINDOW.hi) return false; // nothing on screen yet: keep what we have
     const moved = Math.abs(Math.log(w.hi / this.win.hi)) > 0.15 || Math.abs(Math.log(w.lo / this.win.lo)) > 0.15;
     if (moved) this.win = w;
     return moved;
@@ -731,7 +731,7 @@ export class MapRenderer {
     if (this.layers.levels && this.hits.some(h => now - h.t < HIT_FADE_MS)) this.invalidate();
   }
 
-  /** Tell the DOM what changed (legend, status) and the tape strip where the plot is; at most once per frame. */
+  /** Tell the DOM what changed (legend, status) and the panes where the plot is; at most once per frame. */
   private publish(): void {
     const legend = `${Math.round(this.win.lo)}|${Math.round(this.win.hi)}`;
     if (legend !== this.shownLegend) { this.shownLegend = legend; this.hooks.legend?.(this.win.lo, this.win.hi); }

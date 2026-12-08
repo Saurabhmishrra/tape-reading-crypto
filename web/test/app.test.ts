@@ -123,14 +123,14 @@ describe('store', () => {
     store.pushAbsorbs([{ t: 1, venue: 'binance_perp', side: 'bid', px: 1, refills: 2, takerUsd: 3 }]);
     store.pushHits([{ t: 1, levelId: 'a', px: 1, side: 'buy', usd: 1, sweep: false, level: level(1) }]);
     store.pushTape([trade()]);
-    store.set({ lanes: {} as never, ladder: {} as never, pace: {} as never });
+    store.set({ ladder: {} as never, pace: {} as never });
     const epoch = store.get().epoch;
     store.setCoin('ETH');
     const s = store.get();
     expect(s.coin).toBe('ETH');
     expect(s.epoch).toBe(epoch + 1);
     expect([s.sweeps, s.absorbs, s.hits, s.tapePrints, s.tapeNotes, s.walls, s.gradedLevels]).toEqual([[], [], [], [], [], [], []]);
-    expect([s.lastPx, s.lanes, s.ladder, s.pace]).toEqual([0, null, null, null]);
+    expect([s.lastPx, s.ladder, s.pace]).toEqual([0, null, null]);
     expect(s.ladderVenue).toBe('okx_perp');
   });
   it('caps hold at 200 sweeps / 200 hits / 200 absorbs / 400 prints / 200 notes', () => {

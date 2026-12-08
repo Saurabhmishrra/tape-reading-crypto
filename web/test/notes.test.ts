@@ -41,4 +41,11 @@ describe('Notes copy', () => {
   it('writes no trade calls', () => {
     expect(notes().textContent!.toLowerCase()).not.toMatch(/buy here|go long|go short|stop-loss|take profit/);
   });
+
+  it('describes the chart and its flow panes, not the removed strip', () => {
+    const text = notes().textContent!;
+    expect(text).not.toMatch(/the strip/i);
+    expect(text).toContain('The chart reads public books and trades');
+    expect(text).toContain('flow panes');
+  });
 });
