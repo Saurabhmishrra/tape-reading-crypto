@@ -8,6 +8,7 @@ import { pruneBefore, stripGeometry } from './strip';
 import { HIT_FADE_MS, hitMark, levelName, levelStyle } from './levels';
 import { FONT_NUM, FONT_UI, PALETTE } from './palette';
 import { PHONE_QUERY } from '../phone';
+import { HOVER_STROKE, currentHover, drawHoverLine, onHover, setHover } from '../crosshair';
 import { CLICK_PX, clampTime, liveWindow, type DataSpan } from './viewLimits';
 
 export interface View { t0: number; t1: number; p0: number; p1: number }
@@ -104,6 +105,7 @@ export class MapRenderer {
   private shownStatus = '';
 
   private mouse: { x: number; y: number } | null = null;
+  private paneHover = false; // the shared crosshair is currently driven by a pane
   private drag: { x: number; y: number; view: View; travel: number; moved: boolean } | null = null;
   private dirty = false;
   private raf = 0;
@@ -118,6 +120,7 @@ export class MapRenderer {
     this.strip = document.createElement('canvas');
     this.sctx = this.strip.getContext('2d')!;
     this.bindEvents();
+    onHover(h => { if (h?.source === 'pane' || this.paneHover) this.invalidate(); this.paneHover = h?.source === 'pane'; });
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
   }
@@ -600,6 +603,9 @@ export class MapRenderer {
         if (!d.moved && d.travel >= CLICK_PX) { d.moved = true; c.style.cursor = 'grabbing'; }
         if (d.moved) this.panTime(d);
       }
+      const plot = this.plot();
+      setHover(this.mouse.x >= 0 && this.mouse.x <= plot.w && this.mouse.y >= 0 && this.mouse.y <= plot.h
+        ? { t: this.tAt(this.mouse.x), source: 'map' } : null);
       this.invalidate();
     });
     const end = (e: PointerEvent) => {
@@ -611,7 +617,7 @@ export class MapRenderer {
     };
     c.addEventListener('pointerup', end);
     c.addEventListener('pointercancel', end);
-    c.addEventListener('pointerleave', () => { this.mouse = null; this.invalidate(); });
+    c.addEventListener('pointerleave', () => { this.mouse = null; setHover(null); this.invalidate(); });
     c.addEventListener('dblclick', (e) => {
       if (this.viewSet && pos(e).x > this.plot().w) this.setAutoPrice(true);
       else this.goLive(true);
@@ -706,6 +712,10 @@ export class MapRenderer {
     g.restore();
     this.drawAxes(g, p, ticks);
     if (this.mouse && !this.drag?.moved) this.drawCrosshair(g, p);
+    else {
+      const hover = currentHover();
+      if (hover?.source === 'pane' && hover.t >= this.view.t0 && hover.t <= this.view.t1) drawHoverLine(g, this.xOf(hover.t) - p.l, 0, p.h);
+    }
     this.publish();
     if (this.viewSet) this.scheduleWindow();
     // a fresh hit fades over 25 s: keep painting until the newest in view has settled
@@ -1000,10 +1010,11 @@ export class MapRenderer {
   private drawCrosshair(g: CanvasRenderingContext2D, p: Plot): void {
     const m = this.mouse!;
     if (m.x < 0 || m.x > p.w || m.y < 0 || m.y > p.h) return;
-    g.strokeStyle = 'rgb(232 234 237 / 0.35)'; g.lineWidth = 1; g.setLineDash([3, 4]);
-    g.beginPath(); g.moveTo(Math.round(m.x) + 0.5, 0); g.lineTo(Math.round(m.x) + 0.5, p.h);
-    g.moveTo(0, Math.round(m.y) + 0.5); g.lineTo(this.w, Math.round(m.y) + 0.5); g.stroke();
-    g.setLineDash([]);
+    drawHoverLine(g, m.x, 0, p.h);
+    g.save();
+    g.strokeStyle = HOVER_STROKE; g.lineWidth = 1; g.setLineDash([3, 4]);
+    g.beginPath(); g.moveTo(0, Math.round(m.y) + 0.5); g.lineTo(this.w, Math.round(m.y) + 0.5); g.stroke();
+    g.restore();
     const price = this.pAt(m.y), t = this.tAt(m.x);
     g.font = `500 11px ${FONT_NUM}`; g.textBaseline = 'middle';
     g.fillStyle = PALETTE.text; g.fillRect(p.w + 2, m.y - 10, this.axisWidth - 4, 20);

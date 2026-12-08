@@ -91,6 +91,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .pane-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .pane-title { position: absolute; left: 10px; top: 3px; font-size: 11px; color: var(--muted); pointer-events: none; white-space: nowrap; }
 .pane-title:empty { display: none; }
+.pane-value { color: var(--text); font-family: var(--num, ui-monospace, monospace); }
 .panes-axis { position: relative; min-height: 0; }
 .panes-axis-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .axis-legend-host { position: absolute; left: 8px; top: 0; bottom: 0; display: flex; align-items: center; }

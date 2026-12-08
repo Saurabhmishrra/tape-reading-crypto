@@ -1,4 +1,5 @@
 import type { MapViewDetail } from '../map/renderer';
+import { currentHover, onHover, setHover } from '../crosshair';
 import { PHONE_QUERY } from '../phone';
 import { drawTimeAxis } from './timeAxis';
 
@@ -30,7 +31,6 @@ export function mountPaneStack(cell: HTMLElement, count: number): PaneStack {
 
   const slots: PaneSlot[] = [];
   let latest: MapViewDetail | null = null;
-  let hoverT: number | null = null;
   let frame = 0;
 
   const phoneQuery = typeof matchMedia === 'function' ? matchMedia(PHONE_QUERY) : null;
@@ -48,6 +48,18 @@ export function mountPaneStack(cell: HTMLElement, count: number): PaneStack {
     }
   }
 
+  /** Pointer over a pane or the axis publishes the shared crosshair time; none on the phone. */
+  function bindHover(el: HTMLCanvasElement) {
+    el.addEventListener('pointermove', e => {
+      const v = latest;
+      if (!v || phoneQuery?.matches) return;
+      const x = e.clientX - el.getBoundingClientRect().left;
+      if (x < v.plotLeft || x > v.plotLeft + v.plotWidth) { setHover(null); return; }
+      setHover({ t: v.t0 + (x - v.plotLeft) / v.plotWidth * (v.t1 - v.t0), source: 'pane' });
+    });
+    el.addEventListener('pointerleave', () => setHover(null));
+  }
+
   function sync() {
     const n = wanted();
     let changed = false;
@@ -59,6 +71,7 @@ export function mountPaneStack(cell: HTMLElement, count: number): PaneStack {
       const canvas = document.createElement('canvas');
       canvas.className = 'pane-canvas';
       el.append(canvas, title);
+      bindHover(canvas);
       root.insertBefore(el, axisRow);
       slots.push({ el, canvas, title });
       changed = true;
@@ -80,7 +93,7 @@ export function mountPaneStack(cell: HTMLElement, count: number): PaneStack {
     if (!g || !latest) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const reserve = legendHost.childElementCount ? legendHost.offsetWidth + 14 : 0;
-    drawTimeAxis(g, latest, w, h, hoverT, reserve);
+    drawTimeAxis(g, latest, w, h, phoneQuery?.matches ? null : currentHover()?.t ?? null, reserve);
   }
   const schedule = () => {
     if (frame) return;
@@ -95,13 +108,8 @@ export function mountPaneStack(cell: HTMLElement, count: number): PaneStack {
     observer.observe(cell);
     observer.observe(legendHost);
   }
-  axis.addEventListener('pointermove', e => {
-    if (!latest) return;
-    const x = e.clientX - axis.getBoundingClientRect().left;
-    hoverT = latest.t0 + (x - latest.plotLeft) / latest.plotWidth * (latest.t1 - latest.t0);
-    schedule();
-  });
-  axis.addEventListener('pointerleave', () => { hoverT = null; schedule(); });
+  onHover(schedule);
+  bindHover(axis);
 
   sync();
   return { root, slots, axis, view: () => latest };

@@ -31,6 +31,7 @@ import { demoLadder } from './dev/demoLadder';
 import { renderNotes } from './ui/notes';
 import { mountPhone } from './ui/phone';
 import { mountPaneStack } from './ui/panes/stack';
+import { mountCvdPanes } from './ui/panes/cvdPanes';
 import { mountTopbar } from './ui/topbar';
 import { FillSound } from './sound/fills';
 import { mountVenues } from './ui/venues';
@@ -81,6 +82,7 @@ const canvas = mapCell.querySelector<HTMLCanvasElement>('canvas')!;
 canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simulated orders and trades'
   : 'Live liquidity heatmap with candles, large trades, graded levels, and level hits');
 const panes = mountPaneStack(panesCell, 4);
+const cvd = mountCvdPanes(panes, { demo: demoMode });
 phone.init();
 mountBookLadder(ladderCell, store);
 new TapeList(tapeCell, store, 'trades');
@@ -175,6 +177,7 @@ function setCoin(next: Coin) {
   if (!isGraderCoin(next) && (!market || demoMode)) return;
   if (market) rememberMarket(market);
   store.setCoin(next);
+  cvd.setCoin(next);
   if (market && store.get().ladderVenue !== 'all' && !market.feeds[store.get().ladderVenue as VenueId]) {
     store.set({ ladderVenue: 'all' });
   }
@@ -322,7 +325,7 @@ function wireWorker() {
         store.pushHits(detectHits(data.items, gradedLevels, coin, hits));
         break;
       }
-      case 'lanes': break; // The CVD panes (Task 5) consume this message; the old tape strip is gone.
+      case 'lanes': cvd.ingest(data.coin, data); break;
       case 'pace': store.set({ pace: data }); break;
       case 'ladder': store.set({ ladder: data }); break;
       case 'liqs': map.addLiqs(data.items); break;
