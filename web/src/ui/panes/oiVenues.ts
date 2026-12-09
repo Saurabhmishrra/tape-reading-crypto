@@ -4,6 +4,8 @@ import type { VenueId } from '../../types';
 import { istHm } from '../map/renderer';
 
 const DELTA_MS = 300_000; // the change is measured against a sample at least this old
+const DELTA_MAX_MS = 420_000; // ... and not older than this: REST venues refresh every 60 s, so a sample in the window normally exists
+const GAP_MS = 180_000; // a venue silent for longer starts its samples again
 const KEEP_MS = 30 * 60_000;
 const MINUS = '−';
 const PERPS = VENUES.filter(v => v.kind === 'perp').map(v => ({ id: v.id, name: v.label.replace(/ perp$/, '') }));
@@ -49,6 +51,7 @@ export class OiVenueBook {
     }
     for (const [id, c] of latest) {
       const list = this.samples.get(id) ?? [];
+      if (list.length && c.at - list[list.length - 1]!.at > GAP_MS) list.length = 0;
       if (!list.length || c.at > list[list.length - 1]!.at) list.push({ at: c.at, oi: c.oiBase });
       while (list.length && list[0]!.at < c.at - KEEP_MS) list.shift();
       this.samples.set(id, list);
@@ -60,7 +63,7 @@ export class OiVenueBook {
       total += c.oiBase;
       asOf = asOf === null ? c.at : Math.max(asOf, c.at);
       let base: Sample | null = null;
-      for (const s of this.samples.get(id) ?? []) if (s.at <= c.at - DELTA_MS) base = s;
+      for (const s of this.samples.get(id) ?? []) if (s.at <= c.at - DELTA_MS && s.at >= c.at - DELTA_MAX_MS) base = s;
       const delta = base ? c.oiBase - base.oi : null;
       if (delta !== null) { totalDelta += delta; anyDelta = true; }
       return { name, oi: c.oiBase, delta, share: null };
@@ -96,7 +99,9 @@ export function renderOiTable(host: HTMLElement, t: OiTable | null, coin: string
   head.append(el('span', `as of ${istHm(t.asOf)}`, 'oi-asof'));
   const table = el('table', undefined, 'oi-table');
   const hr = el('tr');
-  hr.append(el('td'));
+  const corner = el('th'); corner.scope = 'col';
+  corner.append(el('span', 'Metric', 'oi-sr'));
+  hr.append(corner);
   for (const c of t.cells) { const th = el('th', c.name); th.scope = 'col'; hr.append(th); }
   const tot = el('th', 'Total'); tot.scope = 'col'; hr.append(tot);
   const thead = el('thead');
@@ -132,7 +137,8 @@ export function mountOiVenues(host: HTMLElement, opts: { demo: boolean }): OiVen
     setCoin(next) { if (next === coin) return; coin = next; book.setCoin(next); table = null; draw(); },
     update(next, contexts) {
       if (opts.demo) return;
-      if (next !== coin) coin = next;
+      if (coin && next !== coin) return; // a late message for the coin we left
+      coin = next;
       table = book.update(next, contexts);
       draw();
     },

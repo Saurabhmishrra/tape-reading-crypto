@@ -16,7 +16,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 #app {
   display: grid; height: 100vh; height: 100dvh;
   grid-template-columns: minmax(0, 1fr) 396px;
-  grid-template-rows: 50px minmax(0, 1fr) clamp(240px, 32vh, 360px) auto;
+  grid-template-rows: 50px minmax(0, 1fr) clamp(300px, 36vh, 440px) auto;
 }
 
 /* Top bar */
@@ -89,8 +89,9 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .panes-stack { position: absolute; inset: 0; display: grid; grid-template-rows: repeat(var(--pane-count, 2), minmax(0, 1fr)) 22px auto; }
 .panes-stack[data-panes='2'] { grid-template-rows: minmax(0, 1.6fr) minmax(0, 1fr) 22px auto; }
 .panes-table[hidden] { display: none; }
-.oi-venues { padding: 4px 10px 6px; border-top: 1px solid var(--rule); font-size: 11px; color: var(--muted); }
+.oi-venues { position: relative; overflow-x: auto; padding: 4px 10px 6px; border-top: 1px solid var(--rule); font-size: 11px; color: var(--muted); }
 .oi-head { display: flex; justify-content: space-between; gap: 12px; white-space: nowrap; }
+.oi-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .oi-asof { color: var(--faint); font-family: var(--mono); }
 .oi-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .oi-table th, .oi-table td { text-align: right; padding: 1px 8px; font-weight: 400; white-space: nowrap; }

@@ -142,7 +142,7 @@ describe('pane stack', () => {
   const view = (plotWidth: number): MapViewDetail => ({ t0: 0, t1: 1_800_000, plotLeft: 0, plotWidth });
   const send = (detail: MapViewDetail) => window.dispatchEvent(new CustomEvent('map:view', { detail }));
 
-  it('replaces the tape strip: two time panes, the axis, and the table below it in the panes row sized by clamp(240px, 32vh, 360px)', () => {
+  it('replaces the tape strip: two time panes, the axis, and the table below it in the panes row sized by clamp(300px, 36vh, 440px)', () => {
     const c = cell();
     const stack = mountPaneStack(c, 2);
     expect(stack.slots).toHaveLength(2);
@@ -150,7 +150,7 @@ describe('pane stack', () => {
     expect(stack.axis.tagName).toBe('CANVAS');
     expect(stack.slots.every(s => s.canvas.tagName === 'CANVAS' && s.title.textContent === '')).toBe(true);
     expect(c.querySelector('.strip, .strip-canvas')).toBeNull();
-    expect(css).toContain('grid-template-rows: 50px minmax(0, 1fr) clamp(240px, 32vh, 360px) auto');
+    expect(css).toContain('grid-template-rows: 50px minmax(0, 1fr) clamp(300px, 36vh, 440px) auto');
     expect(css).toMatch(/\.panes-stack[^}]*22px auto/);
     expect(css).toContain("grid-template-rows: minmax(0, 1.6fr) minmax(0, 1fr) 22px auto");
     const kids = [...stack.root.children].map(k => k.className);

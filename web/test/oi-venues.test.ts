@@ -40,20 +40,34 @@ describe('OiVenueBook', () => {
     expect(t.cells.map(c => c.share)).toEqual([0.75, 0.25, null, null, null, null]);
     expect(t.asOf).toBe(T);
   });
-  it('Δ uses the newest sample at least 300 s old and is null before that', () => {
+  it('Δ uses the newest sample 300-420 s old and is null before that (normal 60 s sampling)', () => {
+    const b = new OiVenueBook();
+    const at = (s: number, v: number) => b.update('BTC', [ctx('binance_perp', T + s * 1000, v)]);
+    for (let s = 0; s < 300; s += 60) expect(at(s, 100 + s / 60).cells[0]!.delta).toBeNull();
+    expect(at(300, 110).cells[0]!.delta).toBe(10); // the sample at 0 s is exactly 300 s old
+    expect(at(360, 120).cells[0]!.delta).toBe(19); // newest at least 300 s old is the 60 s sample (101)
+  });
+  it('a base older than 420 s is not used', () => {
     const b = new OiVenueBook();
     b.update('BTC', [ctx('binance_perp', T, 100)]);
-    expect(b.update('BTC', [ctx('binance_perp', T + 200_000, 110)]).cells[0]!.delta).toBeNull();
-    b.update('BTC', [ctx('binance_perp', T + 250_000, 120)]);
-    const t = b.update('BTC', [ctx('binance_perp', T + 310_000, 130)]); // T is 310 s old; T+200 s is only 110 s old
-    expect(t.cells[0]!.delta).toBe(30);
-    const t2 = b.update('BTC', [ctx('binance_perp', T + 520_000, 150)]); // T+200 s is now 320 s old: newest at least 300 s old
-    expect(t2.cells[0]!.delta).toBe(40);
-    expect(t2.totalDelta).toBe(40);
+    b.update('BTC', [ctx('binance_perp', T + 120_000, 100)]);
+    b.update('BTC', [ctx('binance_perp', T + 240_000, 100)]);
+    expect(b.update('BTC', [ctx('binance_perp', T + 430_000, 100)]).cells[0]!.delta).toBeNull(); // 0 s is 430 s old, 120 s is 310 s: ok
+  });
+  it('a 20-minute gap shows "—" and does not count toward the total Δ', () => {
+    const b = new OiVenueBook();
+    for (let s = 0; s <= 600; s += 60) b.update('BTC', [ctx('binance_perp', T + s * 1000, 100), ctx('bybit_perp', T + s * 1000, 50)]);
+    for (let s = 660; s <= 1800; s += 60) b.update('BTC', [ctx('bybit_perp', T + s * 1000, 60)]); // Binance silent
+    const t = b.update('BTC', [ctx('binance_perp', T + 1860_000, 500), ctx('bybit_perp', T + 1860_000, 60)]);
+    const bin = t.cells.find(c => c.name === 'Binance')!;
+    expect(bin.delta).toBeNull();
+    expect(t.totalDelta).toBe(0); // only Bybit, flat
+    for (let s = 1920; s <= 2160; s += 60) b.update('BTC', [ctx('binance_perp', T + s * 1000, 510), ctx('bybit_perp', T + s * 1000, 60)]);
+    expect(b.update('BTC', [ctx('binance_perp', T + 2220_000, 520), ctx('bybit_perp', T + 2220_000, 60)]).cells.find(c => c.name === 'Binance')!.delta).toBe(10); // base: the 1920 s sample, exactly 300 s old
   });
   it('total Δ sums only venues that have one; none gives null', () => {
     const b = new OiVenueBook();
-    b.update('BTC', [ctx('binance_perp', T, 100)]);
+    for (const s of [0, 60, 120, 180, 240]) b.update('BTC', [ctx('binance_perp', T + s * 1000, 100)]);
     const t = b.update('BTC', [ctx('binance_perp', T + 300_000, 90), ctx('bybit_perp', T + 300_000, 50)]);
     expect(t.totalDelta).toBe(-10);
     expect(new OiVenueBook().update('BTC', [ctx('bybit_perp', T, 5)]).totalDelta).toBeNull();
@@ -70,14 +84,29 @@ describe('the table', () => {
   it('renders a real table with scoped headers, coloured Δ and an as-of time', () => {
     const host = document.createElement('div');
     const oi = mountOiVenues(host, { demo: false });
-    oi.update('BTC', [ctx('binance_perp', T, 100_000), ctx('bybit_perp', T, 50_000)]);
-    oi.update('BTC', [ctx('binance_perp', T + 310_000, 90_000), ctx('bybit_perp', T + 310_000, 60_000)]);
-    expect(host.querySelectorAll('th[scope="col"]')).toHaveLength(7);
+    for (const s of [0, 60, 120, 180, 240]) oi.update('BTC', [ctx('binance_perp', T + s * 1000, 100_000), ctx('bybit_perp', T + s * 1000, 50_000)]);
+    oi.update('BTC', [ctx('binance_perp', T + 300_000, 90_000), ctx('bybit_perp', T + 300_000, 60_000)]);
+    expect(host.querySelectorAll('th[scope="col"]')).toHaveLength(8);
     expect(host.querySelectorAll('th[scope="row"]')).toHaveLength(3);
     expect(host.textContent).toContain('Open interest by venue · BTC');
     expect(host.textContent).toMatch(/as of \d\d:\d\d/);
     expect(host.querySelector('td.oi-down')!.textContent).toBe('−10K');
     expect(host.querySelector('td.oi-up')!.textContent).toBe('+10K');
+  });
+  it('ignores a late message for another coin once a coin is set', () => {
+    const host = document.createElement('div');
+    const oi = mountOiVenues(host, { demo: false });
+    oi.setCoin('ETH');
+    oi.update('ETH', [ctx('binance_perp', T, 100)]);
+    oi.update('BTC', [ctx('binance_perp', T + 60_000, 5)]);
+    expect(host.textContent).toContain('· ETH');
+    expect(host.textContent).not.toContain('· BTC');
+  });
+  it('the corner cell is a column header with hidden text', () => {
+    const host = document.createElement('div');
+    mountOiVenues(host, { demo: false }).update('BTC', [ctx('binance_perp', T, 1)]);
+    expect(host.querySelector('thead th .oi-sr')!.textContent).toBe('Metric');
+    expect(host.querySelectorAll('thead td')).toHaveLength(0);
   });
   it('demo mode says there is no data', () => {
     const host = document.createElement('div');

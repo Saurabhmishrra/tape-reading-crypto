@@ -50,7 +50,7 @@ export function buildOiSpec(data: PositioningData | null): PaneSpec {
 export interface PositioningPanes { setCoin(coin: string): void }
 
 /**
- * Fills slot 2 of the stack (open interest). The poller runs only while those slots exist
+ * Fills the second slot of the stack (open interest). The poller runs only while that slot exists
  * (not on the phone) and never in demo, where both titles say there is no data.
  */
 export function mountPositioningPanes(
@@ -84,7 +84,7 @@ export function mountPositioningPanes(
     frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(paint) : (paint(), 0);
   };
 
-  /** Start or stop the poller to match the coin and whether the slots exist. */
+  /** Start or stop the poller to match the coin and whether the slot exists. */
   function sync() {
     const want = !opts.demo && coin && stack.slots.length >= 2 ? coin : '';
     if (want === running) return;
