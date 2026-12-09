@@ -1,7 +1,9 @@
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { CvdSeries } from '../src/data/cvd';
 import { decodeSharedCvd, fetchSharedCvd } from '../src/data/sharedCvd';
-import { cvdPayload } from '../src/server/cvdHistory';
+import { cvdPayload, restoreCvdText } from '../src/server/cvdHistory';
+
+afterEach(() => { vi.useRealTimers(); });
 
 const now = 1_800_000_100_000;
 const base = Math.floor(now / 5000) * 5000;
@@ -79,5 +81,45 @@ it('requests the cvd series and skips unsupported markets', async () => {
   expect(fetcher).toHaveBeenCalledTimes(2);
   const fail = vi.fn<typeof fetch>().mockResolvedValue(new Response('x', { status: 500 }));
   await expect(fetchSharedCvd('BTC', fail, 'https://example.test/depth')).rejects.toThrow('500');
-  vi.useRealTimers();
+});
+
+const H8 = 8 * 3_600_000;
+function savedFile(savedAt: number, newestAge = 0) {
+  const last = Math.floor((savedAt - newestAge) / 5000) * 5000;
+  const n = H8 / 5000;
+  const keys = Array.from({ length: n + 1 }, (_, i) => last - (n - i) * 5000);
+  return { version: 1, market: 'BTC', bucketMs: 5000, keys, perp: keys.map((_, i) => i), spot: keys.map((_, i) => -i),
+    breaks: [keys[10], keys[n - 5]], end: last + 5000 };
+}
+
+it('restores a file saved 10 minutes ago with a full 8 h window', () => {
+  const saved = savedFile(now - 600_000);
+  const reasons: string[] = [];
+  const s = restoreCvdText(JSON.stringify(saved), 'BTC', now, r => reasons.push(r))!;
+  expect(s).not.toBeNull();
+  expect(reasons).toEqual([]);
+  expect(s.firstT()!).toBeGreaterThanOrEqual(now - H8);
+  const j = s.toJSON() as { keys: number[]; perp: number[]; spot: number[]; breaks: number[] };
+  const n = saved.keys.length;
+  expect(j.keys.at(-1)).toBe(saved.keys[n - 1]);
+  expect(j.perp.at(-1)).toBe(n - 1);
+  expect(j.spot.at(-1)).toBe(-(n - 1));
+  expect(j.breaks).toEqual([saved.keys[n - 6]]); // the break on a dropped key is gone
+});
+
+it('treats a file whose newest key is 9 h old, or garbage, as missing', () => {
+  const why: string[] = [];
+  expect(restoreCvdText(JSON.stringify(savedFile(now - 9 * 3_600_000)), 'BTC', now, r => why.push(r))).toBeNull();
+  expect(restoreCvdText('not json {', 'BTC', now, r => why.push(r))).toBeNull();
+  expect(why[0]).toContain('too old');
+  expect(why[1]).toContain('invalid');
+});
+
+it('starts a new segment when lanes resume after downtime', () => {
+  const saved = savedFile(now - 600_000);
+  const s = restoreCvdText(JSON.stringify(saved), 'BTC', now)!;
+  const buy = new Float32Array(12).fill(10), sell = new Float32Array(12);
+  s.addLanes({ t0: s.endT()! + 600_000, dt: 1000, n: 1, buy, sell }, VENUE_KINDS);
+  const { perp } = s.lines(now - 700_000, now + 100_000);
+  expect(perp.some(p => p === null)).toBe(true);
 });

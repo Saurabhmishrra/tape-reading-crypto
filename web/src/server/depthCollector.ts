@@ -6,11 +6,10 @@ import { gzip as zip } from 'node:zlib';
 import { VENUES } from '../config';
 import { CvdSeries } from '../data/cvd';
 import { DEPTH_HISTORY_MS } from '../data/heatHistory';
-import { decodeSharedCvd } from '../data/sharedCvd';
 import { decodeSharedDepth, SHARED_DEPTH_COINS } from '../data/sharedDepth';
 import type { GridColumn } from '../types';
 import type { WorkerOut } from '../worker/protocol';
-import { cvdPayload } from './cvdHistory';
+import { cvdPayload, restoreCvdText } from './cvdHistory';
 
 type Market = typeof SHARED_DEPTH_COINS[number];
 type Sample = { t: number; json: string };
@@ -65,14 +64,16 @@ async function restore(coin: Market, file = `${coin}.json`) {
 
 async function restoreCvd(coin: Market) {
   if (!dir) return;
-  try {
-    cvd.set(coin, decodeSharedCvd(JSON.parse(await readFile(join(dir, `${coin}.cvd.json`), 'utf8')), coin, Date.now()));
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') return;
-    if (error instanceof Error && error.message === 'Invalid CVD history') console.error(`Ignoring stale or invalid ${coin} CVD file`);
-    else console.error(`Unable to restore ${coin} CVD`, error);
+  let text: string;
+  try { text = await readFile(join(dir, `${coin}.cvd.json`), 'utf8'); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') console.log(`No saved ${coin} CVD file, starting empty`);
+    else console.error(`Unable to read ${coin} CVD file`, error);
+    return;
   }
+  let reason = '';
+  const series = restoreCvdText(text, coin, Date.now(), why => { reason = why; });
+  if (series) cvd.set(coin, series);
+  else console.error(`Ignoring saved ${coin} CVD file: ${reason}`);
 }
 
 let writing: Promise<unknown> | undefined;
