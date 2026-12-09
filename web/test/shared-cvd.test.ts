@@ -28,6 +28,7 @@ it('round-trips a server series through the payload', () => {
   expect(a.perp.length).toBe(b.perp.length);
   a.perp.forEach((p, i) => { expect(p === null).toBe(b.perp[i] === null); if (p) expect(Math.abs(p.v - b.perp[i]!.v)).toBeLessThan(1.01); });
   a.spot.forEach((p, i) => { if (p) expect(Math.abs(p.v - b.spot[i]!.v)).toBeLessThan(1.01); });
+  expect(back.toJSON().coverage).toEqual(s.toJSON().coverage);
   expect(back.endT()).toBe(s.endT());
 });
 
@@ -42,6 +43,8 @@ it('accepts a good payload and drops unknown breaks', () => {
 });
 
 it('rejects bad headers and rows', () => {
+  expect(bad({ coverage: [0] })).toThrow();
+  expect(bad({ coverage: [0, 4096, null] })).toThrow();
   expect(bad({ version: 2 })).toThrow('Invalid CVD history');
   expect(() => decodeSharedCvd(good(), 'ETH', now)).toThrow('Invalid CVD history');
   expect(() => decodeSharedCvd(null, 'BTC', now)).toThrow('Invalid CVD history');

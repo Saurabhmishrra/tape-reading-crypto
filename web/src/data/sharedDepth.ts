@@ -30,10 +30,23 @@ export function decodeSharedDepth(payload: unknown, coin: Coin, now: number): Gr
   return [...observed.values()].sort((a, b) => a.t - b.t);
 }
 
-export async function fetchSharedDepth(coin: Coin, after: number | null = null, fetchFn = fetch, endpoint = base) {
+/** Newest window first, with exclusive lower and inclusive upper bounds and no overlapping seconds. */
+export function depthWindows(now: number, after: number | null) {
+  const first = Math.max(after ?? -Infinity, now - DEPTH_HISTORY_MS);
+  const windows = [];
+  for (let until = now; until > first;) {
+    const start = Math.max(first, until - 300_000);
+    windows.push({ after: start, until });
+    until = start;
+  }
+  return windows;
+}
+
+export async function fetchSharedDepth(coin: Coin, after: number | null = null, until: number | null = null, fetchFn = fetch, endpoint = base) {
   if (!endpoint || !SHARED_DEPTH_COINS.some(market => market === coin)) return [];
   const url = new URL(`${endpoint.replace(/\/$/, '')}/${coin}`);
   if (after !== null) url.searchParams.set('after', String(after));
+  if (until !== null) url.searchParams.set('until', String(until));
   const response = await fetchFn(url, { signal: AbortSignal.timeout(12_000) });
   if (!response.ok) throw new Error(`Depth history HTTP ${response.status}`);
   return decodeSharedDepth(await response.json(), coin, Date.now());

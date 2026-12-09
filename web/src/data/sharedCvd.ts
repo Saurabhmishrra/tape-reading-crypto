@@ -1,5 +1,5 @@
 import type { Coin } from '../types';
-import { CvdSeries } from './cvd';
+import { CvdSeries, validCoverage } from './cvd';
 import { SHARED_DEPTH_COINS } from './sharedDepth';
 
 const base = import.meta.env.VITE_DEPTH_BASE;
@@ -16,12 +16,13 @@ function amounts(values: unknown): values is number[] {
 /** Strictly validates a server CVD payload: any bad header, array, key, value or end rejects the whole thing. */
 export function decodeSharedCvd(payload: unknown, coin: Coin, now: number): CvdSeries {
   if (!payload || typeof payload !== 'object') return invalid();
-  const { version, market, bucketMs, keys, perp, spot, breaks, end } = payload as Record<string, unknown>;
+  const { version, market, bucketMs, keys, perp, spot, coverage, breaks, end } = payload as Record<string, unknown>;
   if (version !== 1 || market !== coin || bucketMs !== BUCKET_MS) return invalid();
   const max = KEEP_MS / BUCKET_MS + 2;
   if (!Array.isArray(keys) || keys.length > max || !Array.isArray(perp) || !Array.isArray(spot)
     || perp.length !== keys.length || spot.length !== keys.length
     || !Array.isArray(breaks) || breaks.length > max || !amounts(perp) || !amounts(spot)) return invalid();
+  if (coverage !== undefined && !validCoverage(coverage, keys.length)) return invalid();
   let prev = -Infinity;
   for (const key of keys) {
     if (!Number.isSafeInteger(key) || key % BUCKET_MS !== 0 || key <= prev
@@ -31,7 +32,7 @@ export function decodeSharedCvd(payload: unknown, coin: Coin, now: number): CvdS
   if (typeof end !== 'number' || !Number.isFinite(end) || (keys.length > 0 && end < prev)
     || end > now + SLACK_MS || (keys.length > 0 && end > prev + BUCKET_MS)) return invalid();
   const known = new Set<number>(keys);
-  return CvdSeries.fromJSON({ bucketMs: BUCKET_MS, keys, perp, spot, breaks: breaks.filter(k => known.has(k)), end });
+  return CvdSeries.fromJSON({ bucketMs: BUCKET_MS, keys, perp, spot, coverage, breaks: breaks.filter(k => known.has(k)), end });
 }
 
 export async function fetchSharedCvd(coin: Coin, fetchFn = fetch, endpoint = base): Promise<CvdSeries | null> {

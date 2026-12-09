@@ -117,8 +117,13 @@ export function renderOiTable(host: HTMLElement, t: OiTable | null, coin: string
   };
   const td = (text: string, cls = '') => el('td', text, cls);
   row('OI', c => td(c.oi === null ? '—' : fmtCoins(c.oi), c.oi === null ? 'oi-flat' : ''), td(t.total === null ? '—' : fmtCoins(t.total)));
+  const contributors = t.cells.filter(c => c.delta !== null).length;
+  const deltaText = t.totalDelta === null ? '—' : fmtDelta(t.totalDelta);
+  const deltaTotal = td(deltaText, tone(t.totalDelta));
+  deltaTotal.append(el('small', ` · ${contributors}/${t.cells.length}`));
+  deltaTotal.title = `${contributors} of ${t.cells.length} venues have a five-minute comparison`;
   row('Δ 5m', c => td(c.delta === null ? '—' : fmtDelta(c.delta), tone(c.delta)),
-    td(t.totalDelta === null ? '—' : fmtDelta(t.totalDelta), tone(t.totalDelta)));
+    deltaTotal);
   row('Share', c => td(c.share === null ? '—' : `${Math.round(c.share * 100)}%`, c.share === null ? 'oi-flat' : ''), td(''));
   table.append(body);
   host.append(head, table);

@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { DEPTH_HISTORY_MS } from '../src/data/heatHistory';
-import { decodeSharedDepth, fetchSharedDepth } from '../src/data/sharedDepth';
+import { decodeSharedDepth, depthWindows, fetchSharedDepth } from '../src/data/sharedDepth';
 
 it('restores only observed, in-range seconds for the requested market', () => {
   const now = 1_800_000_100_000;
@@ -16,8 +16,21 @@ it('requests only the gap after the last observed column and skips unsupported m
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ version: 1, market: 'BTC', columns: [] }));
   const endpoint = 'https://example.test/depth/';
   const after = 1_800_000_100_000;
-  await expect(fetchSharedDepth('BTC', after, fetcher, endpoint)).resolves.toEqual([]);
+  await expect(fetchSharedDepth('BTC', after, null, fetcher, endpoint)).resolves.toEqual([]);
   expect(String(fetcher.mock.calls[0]?.[0])).toBe(`https://example.test/depth/BTC?after=${after}`);
-  await expect(fetchSharedDepth('SOL', null, fetcher, endpoint)).resolves.toEqual([]);
+  await expect(fetchSharedDepth('SOL', null, null, fetcher, endpoint)).resolves.toEqual([]);
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('restores the recent five minutes first, then pages backwards without holes or overlap', async () => {
+  const now = 1_800_000_100_000;
+  const pages = depthWindows(now, null);
+  expect(pages[0]).toEqual({ after: now - 300_000, until: now });
+  expect(pages.at(-1)!.after).toBe(now - DEPTH_HISTORY_MS);
+  pages.slice(1).forEach((page, i) => expect(page.until).toBe(pages[i]!.after));
+  expect(depthWindows(now, now - 4200)).toEqual([{ after: now - 4200, until: now }]);
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ version: 1, market: 'BTC', columns: [] }));
+  const page = pages[1]!;
+  await fetchSharedDepth('BTC', page.after, page.until, fetcher, 'https://example.test');
+  expect(new URL(String(fetcher.mock.calls[0]![0])).search).toBe(`?after=${page.after}&until=${page.until}`);
 });

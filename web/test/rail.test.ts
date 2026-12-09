@@ -170,8 +170,8 @@ describe('estimated orders in the bars', () => {
     const bi = VENUES.findIndex(v => v.id === 'binance_perp');
     const s = withOrders({ 39: bo([[2_100_000, bi]]) }, { 41: bo([[900_000, -1]]) });
     const body = draw(s);
-    expect(cellAt(body, 44_990, 'bid').dataset.tip).toBe('Biggest order $2.1M on Binance perp');
-    expect(cellAt(body, 45_010, 'ask').dataset.tip).toBe('Biggest order $900K');
+    expect(cellAt(body, 44_990, 'bid').dataset.tip).toBe('Biggest order $2.1M on Binance perp · estimated age unknown');
+    expect(cellAt(body, 45_010, 'ask').dataset.tip).toBe('Biggest order $900K · estimated age unknown');
     expect(body.querySelector('.cell[title]')).toBeNull();
   });
   it('draws one plain sliver and no title without orders', () => {
@@ -190,7 +190,7 @@ describe('estimated orders in the bars', () => {
   it('draws a plain sliver for a drawn bin below the orders window', () => {
     // The window starts at bin 30 (44,900); the 23-row view reaches bin 29 (44,890), which has bars but no detail.
     const body = draw(withOrders({ 30: bo([[2_100_000, 0]]) }, {}));
-    expect(cellAt(body, 44_900, 'bid').dataset.tip).toBe('Biggest order $2.1M on Binance perp'); // venue index 0
+    expect(cellAt(body, 44_900, 'bid').dataset.tip).toBe('Biggest order $2.1M on Binance perp · estimated age unknown'); // venue index 0
     const below = cellAt(body, 44_890, 'bid');
     expect(below.querySelector('em')).not.toBeNull();
     expect(below.querySelectorAll('.bar i')).toHaveLength(1);

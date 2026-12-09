@@ -61,7 +61,7 @@ export function ladderBins(books: Iterable<VenueBook>, coin: Coin, mid: number):
         const sizes = book.orders(side, px), stamps = book.orderStamps(side, px);
         for (let k = 0; k < sizes.length; k++) {
           const st = stamps?.[k];
-          accept(list, px * sizes[k]!, v, st === undefined ? null : Math.abs(st), st !== undefined && st < 0);
+          accept(list, px * sizes[k]!, v, st ? Math.abs(st) : null, st !== undefined && st < 0);
         }
       }
     }

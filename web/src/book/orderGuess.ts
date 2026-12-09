@@ -22,7 +22,7 @@ interface Queue { u: number[]; s: number[] }
  *
  * Each order also carries when it was first seen. That stamp is `since` (ms, positive) when the order was seen
  * being placed, and `-since` when its true start is unknown ("early": it was there when the guess started, or its
- * price came into view from beyond the previously visible edge). Times passed in must be positive.
+ * price came into view from beyond the previously visible edge). A zero stamp means the reconstructed order has no identifiable start time. Times passed in must be positive.
  */
 export class OrderGuess {
   private books: Record<BookSide, Map<number, Queue>> = { bid: new Map(), ask: new Map() };
@@ -149,7 +149,7 @@ function decrease(q: Queue, diff: number, eps: number): void {
   }
 }
 
-/** Merge the two smallest orders into one, at the earlier one's position; the earlier since (and its early flag) wins. */
+/** Merge the two smallest orders into one, at the earlier one's position; keep an age only when both input stamps agree. */
 function mergeSmallest(q: Queue): void {
   const at = (i: number): number => q.u[i] ?? 0;
   let a = 0;
@@ -160,11 +160,11 @@ function mergeSmallest(q: Queue): void {
   const hi = Math.max(a, b);
   const sa = q.s[lo] ?? 0, sb = q.s[hi] ?? 0;
   q.u[lo] = at(lo) + at(hi);
-  q.s[lo] = Math.abs(sb) < Math.abs(sa) ? sb : sa;
+  q.s[lo] = sa === sb ? sa : 0;
   removeAt(q, hi);
 }
 
-/** Split the largest order into two equal halves that keep its since. False when none is big enough to split. */
+/** Split the largest order into two halves with unknown age. False when none is big enough to split. */
 function splitLargest(q: Queue): boolean {
   let big = 0;
   for (let i = 1; i < q.u.length; i++) if ((q.u[i] ?? 0) > (q.u[big] ?? 0)) big = i;
@@ -173,6 +173,6 @@ function splitLargest(q: Queue): boolean {
   const half = Math.floor(size / 2);
   q.u[big] = size - half;
   q.u.splice(big + 1, 0, half);
-  q.s.splice(big + 1, 0, q.s[big] ?? 0);
+  q.s.splice(big, 1, 0, 0); // A higher count cannot identify which half was already resting.
   return true;
 }

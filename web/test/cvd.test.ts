@@ -21,6 +21,17 @@ function chunk(t0: number, n: number, fill: (i: number, v: number) => [number, n
 const last = <T,>(a: T[]) => a[a.length - 1];
 
 describe('CvdSeries', () => {
+  it('preserves measured flat flow and breaks only sides without observed trades, including after restore', () => {
+    const s = new CvdSeries();
+    s.addLanes(chunk(T, 20, (_, v) => v === 0 || v === 6 ? [2, 2] : [0, 0]), kinds);
+    s.addLanes(chunk(T + 5000, 20, (_, v) => v === 0 ? [1, 0] : [0, 0]), kinds);
+    s.addLanes(chunk(T + 10_000, 20, () => [0, 0]), kinds);
+    const restored = CvdSeries.stitch(CvdSeries.fromJSON(s.toJSON()), new CvdSeries(), T + 15_000);
+    expect(restored.lines(0, Infinity).spot).toEqual([{ t: T + 5000, v: 0 }, null, null]);
+    expect(restored.lines(0, Infinity).perp).toEqual([{ t: T + 5000, v: 0 }, { t: T + 10_000, v: 20 }, null]);
+    expect(restored.toJSON().coverage).toEqual([65, 1, 0]);
+  });
+
   it('perp and spot CVD sum lanes by venue kind', () => {
     const s = new CvdSeries();
     // venue 0 (perp): buy 100 sell 40; venue 1 (perp): buy 10 sell 30; venue 6 (spot): buy 5 sell 25; venue 9 (spot): buy 50 sell 0

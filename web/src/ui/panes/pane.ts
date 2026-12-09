@@ -33,6 +33,8 @@ export interface PaneSpec {
   bars?: Array<{ t: number; v: number }>;
   /** `grey`: light grey up, dark grey down (default: green up, red down). */
   barTone?: 'grey';
+  /** Time covered by a single bar, even when some bars are missing. */
+  barStepMs?: number;
   /** Share of the plot height (0..1) at the bottom given to the bars, with their own scale; the lines use the rest. */
   barBand?: number;
   /** Draw a faint line at this value when it is inside the scale. */
@@ -73,7 +75,7 @@ export function valueAt(series: PaneSeries | undefined, t: number | null): numbe
   let latest: number | null = null;
   let atOrBefore: number | null = null;
   for (const p of series.points) {
-    if (!p) continue;
+    if (!p) { latest = null; continue; }
     latest = p.v;
     if (t === null) continue;
     if (series.snapshot) { if (p.t <= t) atOrBefore = p.v; continue; }
@@ -156,7 +158,7 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, ho
   }
   if (spec.bars?.length) {
     // A bar spans its own step (it ends at `b.t`), with a 2 px gap to the next one.
-    const step = barStep(spec.bars);
+    const step = spec.barStepMs ?? barStep(spec.bars);
     const bw = Math.max(1, view.plotWidth / Math.max(1, span / step) - BAR_GAP);
     for (const b of spec.bars) {
       if (b.t < view.t0 - span * .02 || b.t > view.t1 + span * .02 || b.v === 0) continue;

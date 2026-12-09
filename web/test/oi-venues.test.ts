@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
-import { fmtCoins, fmtDelta, mountOiVenues, OiVenueBook } from '../src/ui/panes/oiVenues';
+import { fmtCoins, fmtDelta, renderOiTable, mountOiVenues, OiVenueBook } from '../src/ui/panes/oiVenues';
 import type { DerivativeContext } from '../src/research/types';
 
 const T = 1_796_755_800_000;
@@ -70,6 +70,9 @@ describe('OiVenueBook', () => {
     for (const s of [0, 60, 120, 180, 240]) b.update('BTC', [ctx('binance_perp', T + s * 1000, 100)]);
     const t = b.update('BTC', [ctx('binance_perp', T + 300_000, 90), ctx('bybit_perp', T + 300_000, 50)]);
     expect(t.totalDelta).toBe(-10);
+    const host = document.createElement('div');
+    renderOiTable(host, t, 'BTC');
+    expect(host.querySelector('tbody tr:nth-child(2) td:last-child')?.textContent).toBe('−10 · 1/6');
     expect(new OiVenueBook().update('BTC', [ctx('bybit_perp', T, 5)]).totalDelta).toBeNull();
   });
   it('a coin switch resets the samples', () => {

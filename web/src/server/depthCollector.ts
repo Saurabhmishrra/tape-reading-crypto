@@ -41,10 +41,10 @@ function snapshot(col: GridColumn): Sample {
     Array.from(col.bids, Math.round), Array.from(col.asks, Math.round)]) };
 }
 
-function publication(coin: string, after = -1) {
+function publication(coin: string, after = -1, until = Infinity) {
   const samples = history.get(coin)!;
   trim(samples, Date.now());
-  return `{"version":1,"market":"${coin}","columns":[${samples.filter(row => row.t > after).map(row => row.json).join(',')}]}`;
+  return `{"version":1,"market":"${coin}","columns":[${samples.filter(row => row.t > after && row.t <= until).map(row => row.json).join(',')}]}`;
 }
 
 async function restore(coin: Market, file = `${coin}.json`) {
@@ -122,8 +122,9 @@ const server = createServer(async (req, res) => {
   if (series !== null && series !== 'cvd') { res.writeHead(400).end(); return; }
   const requestedAfter = params.get('after');
   const after = requestedAfter === null ? -1 : Number(requestedAfter);
-  if (!Number.isSafeInteger(after)) { res.writeHead(400).end(); return; }
-  const body = series === 'cvd' ? cvdPayload(coin, cvd.get(coin)!) : publication(coin, after);
+  const until = params.has('until') ? Number(params.get('until')) : Number.MAX_SAFE_INTEGER;
+  if (!Number.isSafeInteger(after) || !Number.isSafeInteger(until) || until < after) { res.writeHead(400).end(); return; }
+  const body = series === 'cvd' ? cvdPayload(coin, cvd.get(coin)!) : publication(coin, after, until);
   const headers: Record<string, string> = {
     'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3',
     'Vary': 'Accept-Encoding', 'X-Content-Type-Options': 'nosniff',

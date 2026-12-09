@@ -9,7 +9,7 @@ import { createStore } from './app/state';
 import { detectHits } from './app/hits';
 import { DATA_POLL_MS, loadRemote } from './data/remote';
 import { HeatHistory } from './data/heatHistory';
-import { fetchSharedDepth } from './data/sharedDepth';
+import { depthWindows, fetchSharedDepth, SHARED_DEPTH_COINS } from './data/sharedDepth';
 import { isGraderCoin, loadMarketCatalog, MARKET_REFRESH_MS, marketFor, rememberMarket, type MarketCatalog } from './data/markets';
 import { binFor } from './book/grid';
 import { fetchVenueKlines } from './engine/candles';
@@ -172,15 +172,22 @@ store.on('ladderVenue', venue => {
   if (demoMode && ladder) store.set({ ladder: { ...ladder, venue } });
 });
 
-function restoreSharedDepth(after: number | null = null, retry = true) {
+async function restoreSharedDepth(after: number | null = null) {
   const { coin, epoch } = store.get();
-  void fetchSharedDepth(coin, after).then(columns => {
-    if (epoch === store.get().epoch) map.restoreColumns(columns);
-  }).catch(() => {
-    if (retry) setTimeout(() => {
-      if (epoch === store.get().epoch) restoreSharedDepth(after, false);
-    }, 4000);
-  });
+  if (!SHARED_DEPTH_COINS.some(market => market === coin)) return;
+  for (const range of depthWindows(Date.now(), after)) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (store.get().epoch !== epoch) return;
+      try {
+        const columns = await fetchSharedDepth(coin, range.after, range.until);
+        if (store.get().epoch !== epoch) return;
+        map.restoreColumns(columns);
+        break;
+      } catch {
+        if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 4000));
+      }
+    }
+  }
 }
 
 function setCoin(next: Coin) {
@@ -221,12 +228,11 @@ function setCoin(next: Coin) {
   worker?.postMessage({ kind: 'setCoin', coin, ...(market ? { market } : {}) } satisfies WorkerIn);
   // The worker builds a new market with the ladder on 'all'; put the user's choice back.
   worker?.postMessage({ kind: 'ladderVenue', venue: store.get().ladderVenue } satisfies WorkerIn);
+  void restoreSharedDepth();
   void Promise.resolve(heatHistory?.read(coin)).then(columns => {
     if (request !== store.get().epoch) return;
     map.restoreColumns(columns?.filter(column => column.bin === binFor(coin)) ?? []);
-  }).catch(() => { heatHistory = null; }).finally(() => {
-    if (request === store.get().epoch) restoreSharedDepth();
-  });
+  }).catch(() => { heatHistory = null; });
   const candleFeed = REFERENCE_ORDER.find(v => !market || market.feeds[v]);
   if (!candleFeed) return;
   const wire = market?.feeds[candleFeed]?.wire ?? coin;

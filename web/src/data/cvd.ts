@@ -3,15 +3,26 @@
  * the last 8 h; the line is the running sum from the first kept bucket. A stretch with no lanes for more than 15 s
  * is a break (the level carries over, the line does not join across it).
  */
+import { VENUES } from '../config';
+
+const maskFor = (kind: 'perp' | 'spot') => VENUES.reduce((mask, venue, i) => venue.kind === kind ? mask | (1 << i) : mask, 0);
+const PERPS = maskFor('perp'), SPOTS = maskFor('spot');
+type Coverage = number | null; // bit i = venue i reported trade volume in this bucket; null = legacy archive
+export function validCoverage(value: unknown, length: number): value is Coverage[] {
+  return Array.isArray(value) && value.length === length && value.every(m =>
+    m === null || (Number.isInteger(m) && m >= 0 && m < 2 ** VENUES.length));
+}
+
 export type CvdPoint = { t: number; v: number } | null;
 export const GAP_MS = 15_000;
 
-interface Saved { bucketMs: number; keepMs: number; keys: number[]; perp: number[]; spot: number[]; breaks: number[]; end: number | null }
+interface Saved { bucketMs: number; keepMs: number; keys: number[]; perp: number[]; spot: number[]; coverage: Coverage[]; breaks: number[]; end: number | null }
 
 export class CvdSeries {
   private keys: number[] = [];
   private perp: number[] = [];
   private spot: number[] = [];
+  private coverage: Coverage[] = [];
   private breaks = new Set<number>(); // bucket keys that start a new segment
   private end: number | null = null; // end of the newest lanes coverage
   private breakAtNext = false; // the next lanes chunk starts a new segment whatever the gap
@@ -24,15 +35,18 @@ export class CvdSeries {
     if (this.end !== null && (this.breakAtNext || m.t0 - this.end > GAP_MS)) this.breaks.add(this.keyOf(m.t0));
     this.breakAtNext = false;
     for (let i = 0; i < m.n; i++) {
-      let p = 0, s = 0;
+      let p = 0, s = 0, observed = 0;
       for (let v = 0; v < k; v++) {
-        const net = (m.buy[i * k + v] ?? 0) - (m.sell[i * k + v] ?? 0);
+        const buy = m.buy[i * k + v] ?? 0, sell = m.sell[i * k + v] ?? 0;
+        if (buy > 0 || sell > 0) observed |= 1 << v;
+        const net = buy - sell;
         if (kinds[v] === 'perp') p += net; else s += net;
       }
       const key = this.keyOf(m.t0 + i * m.dt);
       let at = this.keys.length - 1;
       if (at >= 0 && key < this.keys[at]!) continue; // late: the newest bucket is already past it
-      if (at < 0 || key > this.keys[at]!) { this.keys.push(key); this.perp.push(0); this.spot.push(0); at++; }
+      if (at < 0 || key > this.keys[at]!) { this.keys.push(key); this.perp.push(0); this.spot.push(0); this.coverage.push(0); at++; }
+      if (this.coverage[at] !== null) this.coverage[at] = this.coverage[at]! | observed;
       this.perp[at]! += p;
       this.spot[at]! += s;
     }
@@ -56,8 +70,9 @@ export class CvdSeries {
       if (i < lo) continue;
       const key = this.keys[i]!;
       if (i > lo && this.breaks.has(key)) { perp.push(null); spot.push(null); }
-      perp.push({ t: key + this.bucketMs, v: p });
-      spot.push({ t: key + this.bucketMs, v: s });
+      const coverage = this.coverage[i]!;
+      perp.push(coverage === null || (coverage & PERPS) ? { t: key + this.bucketMs, v: p } : null);
+      spot.push(coverage === null || (coverage & SPOTS) ? { t: key + this.bucketMs, v: s } : null);
     }
     return { perp, spot };
   }
@@ -69,10 +84,16 @@ export class CvdSeries {
 
   endT(): number | null { return this.end; }
 
-  toJSON(): unknown {
+  /** Bucket ending at the cursor, or the latest bucket for the live legend. */
+  coverageAt(t: number | null) {
+    const i = t === null ? this.keys.length - 1 : this.keys.indexOf(this.keyOf(t - 1));
+    return i < 0 ? undefined : this.coverage[i];
+  }
+
+  toJSON(): Saved {
     const saved: Saved = {
       bucketMs: this.bucketMs, keepMs: this.keepMs, keys: this.keys, perp: this.perp, spot: this.spot,
-      breaks: [...this.breaks], end: this.end,
+      coverage: this.coverage, breaks: [...this.breaks], end: this.end,
     };
     return saved;
   }
@@ -82,8 +103,10 @@ export class CvdSeries {
     const { keys, perp, spot } = o;
     if (!Array.isArray(keys) || !Array.isArray(perp) || !Array.isArray(spot)
       || keys.length !== perp.length || keys.length !== spot.length || !keys.every(n => Number.isFinite(n))) return new CvdSeries();
+    if (o.coverage !== undefined && !validCoverage(o.coverage, keys.length)) return new CvdSeries();
     const s = new CvdSeries(o.bucketMs, o.keepMs);
     s.keys = [...keys]; s.perp = [...perp]; s.spot = [...spot];
+    s.coverage = o.coverage ? [...o.coverage] : keys.map(() => null);
     s.breaks = new Set(Array.isArray(o.breaks) ? o.breaks : []);
     s.end = typeof o.end === 'number' ? o.end : null;
     s.prune();
@@ -99,19 +122,19 @@ export class CvdSeries {
     const sEnd = server.end;
     if (sEnd === null || server.bucketMs !== local.bucketMs) {
       out.keys = [...local.keys]; out.perp = [...local.perp]; out.spot = [...local.spot];
-      out.breaks = new Set(local.breaks); out.end = local.end;
+      out.coverage = [...local.coverage]; out.breaks = new Set(local.breaks); out.end = local.end;
       return out;
     }
     const X = Math.min(Math.floor(sEnd / server.bucketMs), Math.floor(now / server.bucketMs)) * server.bucketMs; // never past now
     for (let i = 0; i < server.keys.length && server.keys[i]! < X; i++) {
-      out.keys.push(server.keys[i]!); out.perp.push(server.perp[i]!); out.spot.push(server.spot[i]!);
+      out.keys.push(server.keys[i]!); out.perp.push(server.perp[i]!); out.spot.push(server.spot[i]!); out.coverage.push(server.coverage[i]!);
     }
     for (const b of server.breaks) if (b < X) out.breaks.add(b);
     let firstLocal = -1;
     for (let i = 0; i < local.keys.length; i++) {
       if (local.keys[i]! < X) continue;
       if (firstLocal < 0) firstLocal = i;
-      out.keys.push(local.keys[i]!); out.perp.push(local.perp[i]!); out.spot.push(local.spot[i]!);
+      out.keys.push(local.keys[i]!); out.perp.push(local.perp[i]!); out.spot.push(local.spot[i]!); out.coverage.push(local.coverage[i]!);
     }
     // The server covers up to X, so a break the local series put at its first key at or after X is not a real hole.
     const firstKey = firstLocal >= 0 ? local.keys[firstLocal]! : null;
@@ -131,7 +154,7 @@ export class CvdSeries {
     while (n < this.keys.length && this.keys[n]! < cutoff) n++;
     if (!n) return;
     for (const key of this.keys.slice(0, n)) this.breaks.delete(key);
-    this.keys.splice(0, n); this.perp.splice(0, n); this.spot.splice(0, n);
+    this.keys.splice(0, n); this.perp.splice(0, n); this.spot.splice(0, n); this.coverage.splice(0, n);
     if (this.keys.length) this.breaks.delete(this.keys[0]!); // the first kept bucket starts the line anyway
   }
 }

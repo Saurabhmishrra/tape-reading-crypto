@@ -29,21 +29,27 @@ function failureNote(binance: Series<unknown> | null, bybit: Series<unknown> | n
 export function buildOiSpec(data: PositioningData | null): PaneSpec {
   if (!data) return { title: OI_TITLE, note: 'Loading', format: oiFormat, series: [{ points: [] }] };
   const sum = sumOi(data.oi);
-  const bars = sum.slice(1).map((p, i) => ({ t: p.t, v: p.usd - sum[i]!.usd }));
+  const venues = [data.oi.binance, data.oi.bybit].flatMap(rows => Array.isArray(rows) ? [new Set(rows.map(p => p.t))] : []);
+  const bars = sum.flatMap((p, i) => {
+    const prev = sum[i - 1];
+    if (!prev || p.t - prev.t !== 300_000 || !venues.every(times => times.has(prev.t) && times.has(p.t))) return [];
+    return [{ t: p.t, v: p.usd - prev.usd }];
+  });
+  const deltaAt = new Map(bars.map(bar => [bar.t, bar.v]));
   /** The total at the last sample at or before t (the latest for null), and that sample's 5-minute change. */
   const hoverText = (t: number | null) => {
     let at = sum.length - 1;
     if (t !== null) while (at >= 0 && sum[at]!.t > t) at--;
     if (at < 0) return '';
-    const bar = at > 0 ? bars[at - 1] : undefined;
-    return bar ? `${oiFormat(sum[at]!.usd)} · ${signedUsd(bar.v)} 5m` : oiFormat(sum[at]!.usd);
+    const delta = deltaAt.get(sum[at]!.t);
+    return delta !== undefined ? `${oiFormat(sum[at]!.usd)} · ${signedUsd(delta)} 5m` : oiFormat(sum[at]!.usd);
   };
   return {
     title: OI_TITLE,
     note: failureNote(data.oi.binance, data.oi.bybit),
     format: oiFormat,
     series: [{ snapshot: true, points: sum.map(p => ({ t: p.t, v: p.usd })) }],
-    bars, barBand: BARS_SHARE, barTone: 'grey', hoverText,
+    bars, barStepMs: 300_000, barBand: BARS_SHARE, barTone: 'grey', hoverText,
   };
 }
 

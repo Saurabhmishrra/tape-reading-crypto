@@ -7,7 +7,6 @@ import { VENUES } from '../src/config';
 import { ageAlpha, drawLadder, fmtAge, ladderView, orderTip, ORDERS_NOTE, slivers } from '../src/ui/rail/bookLadder';
 import type { LadderSnapshot } from '../src/ui/rail/bookLadder';
 import type { BinOrders, LadderOrders } from '../src/engine/ladder';
-import { istHm } from '../src/ui/map/renderer';
 import type { BookMsg } from '../src/feeds/types';
 
 describe('Hyperliquid parse: order counts', () => {
@@ -83,13 +82,13 @@ describe('order tip', () => {
     expect(fmtAge(59_999)).toBe('59s');
     expect(fmtAge(3_599_000)).toBe('59m 59s');
   });
-  it('shows resting time, since-before for early, and omits unknown age', () => {
+  it('distinguishes estimated age, lower bounds and unknown age', () => {
     const now = 1_700_000_000_000;
-    expect(orderTip([1_900_000, venue, now - 400_000, false], now)).toBe(`Biggest order $1.9M on ${label} · resting 6m 40s`);
+    expect(orderTip([1_900_000, venue, now - 400_000, false], now)).toBe(`Biggest order $1.9M on ${label} · estimated age 6m 40s`);
     expect(orderTip([1_900_000, venue, now - 400_000, true], now))
-      .toBe(`Biggest order $1.9M on ${label} · resting since before ${istHm(now - 400_000)}`);
-    expect(orderTip([1_900_000, venue, null, false], now)).toBe(`Biggest order $1.9M on ${label}`);
-    expect(orderTip([1_900_000, venue], now)).toBe(`Biggest order $1.9M on ${label}`);
+      .toBe(`Biggest order $1.9M on ${label} · estimated age at least 6m 40s`);
+    expect(orderTip([1_900_000, venue, null, false], now)).toBe(`Biggest order $1.9M on ${label} · estimated age unknown`);
+    expect(orderTip([1_900_000, venue], now)).toBe(`Biggest order $1.9M on ${label} · estimated age unknown`);
   });
   it('the note explains shading and Hyperliquid counts', () => {
     expect(ORDERS_NOTE).not.toContain('Hyperliquid counts each price as one order');
@@ -126,6 +125,6 @@ describe('slivers shade by age', () => {
     const body = document.createElement('div');
     drawLadder(body, ladderView(s, [], 45_005, new Map(), 5), { coin: 'BTC', refTitle: '' });
     const tip = (body.querySelector('.cell.bid[data-tip]') as HTMLElement).dataset.tip!;
-    expect(tip).toMatch(/^Biggest order \$1\.9M on .+ · resting 6m 4\ds$/);
+    expect(tip).toMatch(/^Biggest order \$1\.9M on .+ · estimated age 6m 4\ds$/);
   });
 });

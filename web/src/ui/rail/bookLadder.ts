@@ -9,12 +9,11 @@ import type { GradedLevel } from '../map/renderer';
 import { fmtPx } from './format';
 import { gradeLine } from './notes';
 import type { BinOrders } from '../../engine/ladder';
-import { istHm } from '../map/renderer';
 
 export type LadderSnapshot = Msg<'ladder'>;
 const MINUS = '−';
 /** Shown on hover over "Orders estimated". */
-export const ORDERS_NOTE = "Each exchange's orders are guessed from changes in its book, then pooled. Checked for an hour against real orders on Bitfinex and Bitstamp (8 Dec 2026): it found each side's biggest order about 98% of the time; splitting rows by exact price alone found it about 94%. Binance doesn't publish its orders, so its guess can't be checked. Busy books are guessed less well. Shading shows how long each guessed order has rested: faint just placed, solid at 5 minutes or more. Orders already there when the page opened, or that came into view as price moved, count from when they were first seen. Hyperliquid reports how many orders sit at each price, and their sizes are still guessed.";
+export const ORDERS_NOTE = "Each exchange's orders are guessed from changes in its book, then pooled. Checked for an hour against real orders on Bitfinex and Bitstamp (8 Dec 2026): it found each side's biggest order about 98% of the time; splitting rows by exact price alone found it about 94%. Binance doesn't publish its orders, so its guess can't be checked. Busy books are guessed less well. Shading shows estimated order age: faint just placed, solid at 5 minutes or more. Orders already there when the page opened, or that came into view as price moved, count from when they were first seen. Hyperliquid reports how many orders sit at each price, and their sizes are still guessed.";
 /** An order narrower than this share (percent of the cell) merges into the rest sliver. */
 const MIN_SLIVER_PCT = 2;
 const HALF = 40;
@@ -140,13 +139,13 @@ export function fmtAge(ageMs: number): string {
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
-/** Tooltip for a cell's biggest order. Age is left out when unknown (since null). */
+/** Tooltip for a cell's biggest order. A split inferred only from a count has unknown age. */
 export function orderTip(big: BinOrders['top'][number], now: number): string {
   const venue = VENUES[big[1]]?.label;
   const base = `Biggest order ${fmtUsd(big[0])}${venue ? ` on ${venue}` : ''}`;
   const since = big[2];
-  if (since === null || since === undefined) return base;
-  return big[3] ? `${base} · resting since before ${istHm(since)}` : `${base} · resting ${fmtAge(now - since)}`;
+  if (since === null || since === undefined) return base + ' · estimated age unknown';
+  return `${base} · estimated age ${big[3] ? 'at least ' : ''}${fmtAge(now - since)}`;
 }
 
 /** One sliver per order (biggest first), then the rest; orders under MIN_SLIVER_PCT of the cell merge into it. */

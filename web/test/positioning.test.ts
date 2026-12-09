@@ -139,6 +139,15 @@ describe('open interest pane', () => {
     const dropped = sumOi({ binance: [b[0]!, b[3]!], bybit: y });
     expect(dropped.map(p => p.t)).toEqual([T0, T0 + STEP, T0 + 5 * STEP]);
   });
+  it('requires two observed endpoints five minutes apart for each delta and its hover label', () => {
+    const rows = [{ t: T0, usd: 100 }, { t: T0 + STEP * 6, usd: 150 }, { t: T0 + STEP * 7, usd: 155 }];
+    const spec = buildOiSpec({ ...data(), oi: { binance: rows, bybit: 'unreachable' } });
+    expect(spec.bars).toEqual([{ t: T0 + STEP * 7, v: 5 }]);
+    expect(spec.hoverText!(T0 + STEP * 6)).toBe('$150');
+    expect(spec.hoverText!(null)).toContain('+$5 5m');
+    const sparse = buildOiSpec({ ...data(), oi: { binance: pts(10, 11, 12), bybit: [rows[0]!, { t: T0 + STEP * 2, usd: 110 }] } });
+    expect(sparse.bars).toEqual([]);
+  });
   it('one venue alone is plotted as is', () => {
     expect(sumOi({ binance: pts(1, 2), bybit: 'unreachable' })).toEqual(pts(1, 2));
   });

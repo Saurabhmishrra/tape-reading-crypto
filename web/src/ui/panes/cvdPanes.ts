@@ -31,7 +31,7 @@ const FOLLOW_UP_MS = 45_000; // the page's own sockets need a few seconds to com
 const PERIODIC_MS = 5 * 60_000;
 const signed = (v: number) => `${v >= 0 ? '+' : ''}${fmtUsd(v)}`;
 const COMBINED_TITLE = 'CVD · spot vs perp';
-const COMBINED_HINT = 'Both lines start at zero at the left edge. Each is scaled to its own range in view so you can compare timing; the numbers are real dollars.';
+const COMBINED_HINT = 'Both lines start at zero at the left edge. Each is scaled to its own range in view so you can compare timing; the numbers are real dollars. Venue counts show trades observed per five-second bucket. A gap means no trades were observed for that side.';
 const KINDS = VENUES.map(v => v.kind);
 
 /**
@@ -95,8 +95,11 @@ export function mountCvdPanes(stack: PaneStack, opts: { demo: boolean; now?: () 
       const real = netSince(lines[kind], v.t0);
       return { label, color, ...scaled(real, v.t0, v.t1), step: series.bucketMs };
     };
+    const mask = series.coverageAt(hoverT());
+    const count = (kind: 'perp' | 'spot') => VENUES.filter((v, i) => v.kind === kind && ((mask ?? 0) & (1 << i))).length;
+    const note = mask === undefined ? undefined : mask === null ? 'Coverage unrecorded' : `${count('perp')} perp · ${count('spot')} spot venues traded`;
     return {
-      ...base,
+      ...base, note,
       title: first === null ? COMBINED_TITLE : `${COMBINED_TITLE} · net since ${istHm(Math.max(v.t0, first))}`,
       series: [line('perp', 'Perp', PALETTE.text), line('spot', 'Spot', PALETTE.spot)],
     };

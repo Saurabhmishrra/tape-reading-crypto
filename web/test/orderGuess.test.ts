@@ -265,7 +265,7 @@ describe('OrderGuess age', () => {
     expect(stampsOf(g)).toEqual([-1000]);
   });
 
-  it('a merge keeps the earlier since and its early flag', () => {
+  it('a merge of different ages has unknown age', () => {
     const g = new OrderGuess();
     g.sync('bid', new Map([[100, 1]]), 500);
     let total = 1;
@@ -275,7 +275,7 @@ describe('OrderGuess age', () => {
     }
     const s = stampsOf(g)!;
     expect(s).toHaveLength(GUESS_CAP);
-    expect(s[0]).toBe(-500); // the 1 and the 10 merged: the early 500 wins
+    expect(s[0]).toBe(0); // the 1 and the 10 had different start times
     expect(s[1]).toBe(1001);
   });
 
@@ -348,23 +348,23 @@ describe('OrderGuess counts', () => {
     expect(stampsOf(g)).toEqual([-1000, 2000]);
   });
 
-  it('count below the guess merges the two smallest, the earlier since wins', () => {
+  it('count below the guess merges the two smallest, the reconstructed order has unknown age', () => {
     const g = new OrderGuess();
     g.sync('bid', new Map([[100, 3]]), 1000);
     g.set('bid', 100, 4, 2000);
     g.set('bid', 100, 9, 3000); // [3, 1, 5]
     g.sync('bid', new Map([[100, 9]]), 4000, new Map([[100, 2]]));
     expect(g.orders('bid', 100)).toEqual([4, 5]); // 3 + 1 merged at the earlier position
-    expect(stampsOf(g)).toEqual([-1000, 3000]);
+    expect(stampsOf(g)).toEqual([0, 3000]);
   });
 
-  it('count above the guess splits the largest into equal halves that keep its since', () => {
+  it('count above the guess splits the largest into equal halves with unknown ages', () => {
     const g = new OrderGuess();
     g.sync('bid', new Map([[100, 4]]), 1000);
     g.set('bid', 100, 6, 2000); // [4, 2]
     g.sync('bid', new Map([[100, 6]]), 3000, new Map([[100, 3]]));
     expect(g.orders('bid', 100)).toEqual([2, 2, 2]);
-    expect(stampsOf(g)).toEqual([-1000, -1000, 2000]);
+    expect(stampsOf(g)).toEqual([0, 0, 2000]);
   });
 
   it('a missing, zero or non-finite n applies the normal rule only', () => {
