@@ -713,6 +713,7 @@ export class MapRenderer {
     g.save();
     g.beginPath(); g.rect(p.l, p.t, p.w, p.h); g.clip();
     this.drawHeat(g, p);
+    this.drawBookGap(g, p);
     this.drawHistoryStart(g, p);
     this.drawGrid(g, p, ticks);
     this.drawCandles(g, p);
@@ -790,6 +791,35 @@ export class MapRenderer {
     g.drawImage(this.strip, cx0, cy0, cx1 - cx0, cy1 - cy0,
       p.l + (cx0 - sx0) * fx, p.t + (cy0 - sy0) * fy, (cx1 - cx0) * fx, (cy1 - cy0) * fy);
     g.globalAlpha = 1;
+  }
+
+  /**
+   * The live margin (and any view panned past the data) shows the newest book: the newest heat column stretched from
+   * its right edge to the plot's right edge, dimmer than the heat, with a 1 px divider where the real data ends.
+   */
+  private drawBookGap(g: CanvasRenderingContext2D, p: Plot): void {
+    const last = this.lastColumn();
+    if (!last || !this.stripRows) return;
+    const v = this.view;
+    const x = this.xOf(last.t + this.colMs);
+    const right = p.l + p.w;
+    const from = Math.max(x, p.l);
+    if (right - from < 1) return;
+    const idx = Math.round((last.t - this.colT0) / this.colMs);
+    if (idx < 0 || idx >= this.cols.length) return;
+    const sy0 = (this.stripTop - v.p1) / this.bin;
+    const sy1 = (this.stripTop - v.p0) / this.bin;
+    const fy = p.h / (sy1 - sy0);
+    const cy0 = Math.max(0, sy0), cy1 = Math.min(this.stripRows, sy1);
+    if (cy1 <= cy0) return;
+    g.imageSmoothingEnabled = fy < 1;
+    g.globalAlpha = 0.55;
+    g.drawImage(this.strip, idx, cy0, 1, cy1 - cy0, from, p.t + (cy0 - sy0) * fy, right - from, (cy1 - cy0) * fy);
+    g.globalAlpha = 1;
+    if (x >= p.l) {
+      g.fillStyle = PALETTE.rule2;
+      g.fillRect(Math.floor(x), p.t, 1, p.h);
+    }
   }
 
   /** Hatch the plot left of the oldest heat column and say when book history starts. */
