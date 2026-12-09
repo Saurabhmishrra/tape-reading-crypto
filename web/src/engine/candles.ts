@@ -35,8 +35,15 @@ export function mergeCandles(bars: readonly Candle[], ms: number): Candle[] {
   return out;
 }
 
+/** A late trade is accepted by the gate up to 10 s old plus 2 s of skew; older than that, a bar can no longer change. */
+const CORRECTABLE_MS = 12_000;
+
+/** Exchange times of the first and last tick folded into a tick-built bar. Seeded (REST) bars have none and stay untouched. */
+interface Span { bar: Candle; first: number; last: number }
+
 export class CandleBuilder {
   private series: Candle[] = [];
+  private spans = new Map<number, Span>();
   private lastPriceTime = 0;
 
   constructor(private readonly bucket = MINUTE, private readonly limit = LIMIT) {}
@@ -53,17 +60,57 @@ export class CandleBuilder {
   onTick(t: number, px: number, usd: number) {
     const minute = Math.floor(t / this.bucket) * this.bucket;
     const last = this.series.at(-1);
-    if (last && minute < last.t) return;
-    if (last?.t === minute) {
+    if (!last || minute > last.t) {
+      const bar = { t: minute, o: px, h: px, l: px, c: px, v: usd };
+      this.series.push(bar);
+      this.spans.set(minute, { bar, first: t, last: t });
+      if (this.series.length > this.limit) this.series.shift();
+      this.lastPriceTime = Math.max(this.lastPriceTime, t);
+      this.prune();
+      return;
+    }
+    if (minute === last.t) {
       last.h = Math.max(last.h, px);
       last.l = Math.min(last.l, px);
-      if (t >= this.lastPriceTime) last.c = px;
       last.v += usd;
-    } else {
-      this.series.push({ t: minute, o: px, h: px, l: px, c: px, v: usd });
-      if (this.series.length > this.limit) this.series.shift();
+      const span = this.spans.get(minute);
+      if (span?.bar === last) {
+        if (t < span.first) { span.first = t; last.o = px; }
+        if (t >= span.last) { span.last = t; last.c = px; }
+      } else if (t >= this.lastPriceTime) last.c = px; // a seeded bar: no tick times, close follows the newest tick
+      this.lastPriceTime = Math.max(this.lastPriceTime, t);
+      return;
     }
-    this.lastPriceTime = Math.max(this.lastPriceTime, t);
+    this.late(minute, t, px, usd);
+  }
+
+  /** A trade for an earlier bucket than the newest: fold it into its own bar while the gate could still accept one. */
+  private late(minute: number, t: number, px: number, usd: number) {
+    if (t < this.lastPriceTime - CORRECTABLE_MS) return;
+    const series = this.series;
+    let i = series.length - 1;
+    while (i >= 0 && series[i]!.t > minute) i--;
+    const bar = series[i];
+    if (bar?.t === minute) {
+      const span = this.spans.get(minute);
+      if (span?.bar !== bar) return; // exchange-reconciled history wins
+      bar.h = Math.max(bar.h, px);
+      bar.l = Math.min(bar.l, px);
+      bar.v += usd;
+      if (t < span.first) { span.first = t; bar.o = px; }
+      if (t >= span.last) { span.last = t; bar.c = px; }
+      return;
+    }
+    if (i < 0 && series.length >= this.limit) return;
+    const fresh = { t: minute, o: px, h: px, l: px, c: px, v: usd };
+    series.splice(i + 1, 0, fresh);
+    this.spans.set(minute, { bar: fresh, first: t, last: t });
+    if (series.length > this.limit) series.shift();
+  }
+
+  private prune() {
+    const cut = this.lastPriceTime - CORRECTABLE_MS - this.bucket;
+    for (const k of this.spans.keys()) if (k < cut) this.spans.delete(k);
   }
 
   candles(tf: 1 | 5 | 15 | 60 = 1) {
