@@ -78,6 +78,7 @@ export function mountPaneStack(cell: HTMLElement, count: number): PaneStack {
     }
     while (slots.length > n) { slots.pop()!.el.remove(); changed = true; }
     root.style.setProperty('--pane-count', String(slots.length));
+    root.dataset.panes = String(slots.length);
     if (changed) { place(); root.dispatchEvent(new CustomEvent('panes:change')); }
   }
 

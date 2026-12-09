@@ -35,12 +35,12 @@ const COMBINED_HINT = 'Both lines start at zero at the left edge. Each is scaled
 const KINDS = VENUES.map(v => v.kind);
 
 /**
- * For drawing only: each point divided by the series' largest |value| (0 stays 0), so a series always spans [-1, 1]
+ * For drawing only: each point divided by the largest |value| among points with t in [t0, t1] (0 stays 0), so a series always spans [-1, 1]
  * whatever its size. `real` keeps the dollars for the legend and the gutter tag.
  */
-export function scaled(real: CvdPoint[]): { points: PaneSeries['points']; real: PaneSeries['points'] } {
+export function scaled(real: CvdPoint[], t0 = -Infinity, t1 = Infinity): { points: PaneSeries['points']; real: PaneSeries['points'] } {
   let m = 0;
-  for (const p of real) if (p) m = Math.max(m, Math.abs(p.v));
+  for (const p of real) if (p && p.t >= t0 && p.t <= t1) m = Math.max(m, Math.abs(p.v));
   return { points: real.map(p => (p ? { t: p.t, v: m === 0 ? 0 : p.v / m } : null)), real };
 }
 
@@ -86,14 +86,14 @@ export function mountCvdPanes(stack: PaneStack, opts: { demo: boolean; now?: () 
 
   function spec(v: MapViewDetail): PaneSpec {
     const base = {
-      format: signed, zero: true, legend: true, ticks: false, seriesTags: true, symmetric: true, hint: COMBINED_HINT,
+      format: signed, zero: true, legend: true, ticks: false, seriesTags: true, includeZero: true, hint: COMBINED_HINT,
     } as const;
     if (opts.demo) return { ...base, title: COMBINED_TITLE, note: 'No data in demo', series: [{ points: [] }] };
     const first = series.firstT();
     const lines = series.lines(v.t0, v.t1);
     const line = (kind: 'perp' | 'spot', label: string, color: string): PaneSeries => {
       const real = netSince(lines[kind], v.t0);
-      return { label, color, ...scaled(real), step: series.bucketMs };
+      return { label, color, ...scaled(real, v.t0, v.t1), step: series.bucketMs };
     };
     return {
       ...base,

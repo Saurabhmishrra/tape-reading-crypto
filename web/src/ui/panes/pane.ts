@@ -45,8 +45,8 @@ export interface PaneSpec {
   ticks?: boolean;
   /** Gutter: one value tag per labelled series at its latest y (swatch, real value), pushed apart when they would overlap. */
   seriesTags?: boolean;
-  /** Scale symmetric about zero: the same distance above and below. */
-  symmetric?: boolean;
+  /** Scale fitted to the values in view and always including zero (instead of the data's own min and max). */
+  includeZero?: boolean;
   /** Tooltip on the title row (DOM `title` attribute). */
   hint?: string;
 }
@@ -122,7 +122,7 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, ho
   if (spec.bars?.length && !banded) take(0);
   if (banded) { lo = Infinity; hi = -Infinity; for (const s of spec.series) for (const p of s.points) if (p && p.t >= view.t0 && p.t <= view.t1) take(p.v); }
   if (lo === Infinity) { drawHover(g, x, h, view, hoverT); return; }
-  if (spec.symmetric) { const m = Math.max(Math.abs(lo), Math.abs(hi)); lo = -m; hi = m; }
+  if (spec.includeZero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
   if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
   const pad = (hi - lo) * .08;
   lo -= pad; hi += pad;
@@ -206,9 +206,9 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, ho
   }), top + 8, lineBottom - 8);
   for (const tag of tags) {
     g.fillStyle = tag.color;
-    g.fillRect(right + 3, tag.y - 4, 8, 8);
+    g.fillRect(right + 3, tag.y - 6, 2, 12); // a thin bar, so the number keeps its natural width (no maxWidth squeeze)
     g.fillStyle = PALETTE.text;
-    g.fillText(tag.text, right + 15, tag.y + .5, Math.max(0, w - right - 18));
+    g.fillText(tag.text, right + 9, tag.y + .5);
   }
   drawHover(g, x, h, view, hoverT);
 }
