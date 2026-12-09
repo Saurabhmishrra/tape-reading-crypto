@@ -7,6 +7,8 @@ export const PALETTE = {
   rule2: '#2A2F36',
   text: '#E8EAED',
   muted: '#8B929A',
+  /** Spot CVD line. */
+  spot: '#FFA94D',
   faint: '#555C64',
   buy: '#1FCB7A',
   sell: '#F2475B',

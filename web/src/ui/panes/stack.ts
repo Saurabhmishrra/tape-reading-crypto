@@ -7,12 +7,12 @@ export interface PaneSlot { el: HTMLElement; canvas: HTMLCanvasElement; title: H
 export interface PaneStack { root: HTMLElement; slots: PaneSlot[]; axis: HTMLCanvasElement; view(): MapViewDetail | null }
 
 export const AXIS_HEIGHT = 22;
-const PHONE_PANES = 2;
+const PHONE_PANES = 1;
 
 /**
  * Builds the stack in `cell` with `count` equal panes and a 22 px time axis; tracks `map:view`. Each slot gets the
  * map's plot edges as CSS variables (`--plot-left`, `--plot-width`, `--gutter`, in px) so every pane's plot lines up
- * with the chart's. On the phone only the first two slots exist; they change in place (and `root` fires
+ * with the chart's. On the phone only the first slot (the combined CVD) exists; they change in place (and `root` fires
  * `panes:change`) when the layout crosses the breakpoint.
  */
 export function mountPaneStack(cell: HTMLElement, count: number): PaneStack {

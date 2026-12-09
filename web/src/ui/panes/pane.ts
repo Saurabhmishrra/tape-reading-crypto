@@ -15,6 +15,10 @@ export interface PaneSeries {
   step?: number;
   /** Why this series has nothing to draw ("unreachable", "not listed"); its legend entry says so. */
   missing?: string;
+  /** Line colour (default: text ink for the first series, muted for the others). */
+  color?: string;
+  /** Real-valued twin of `points` (same times) when `points` hold scaled numbers: the legend and gutter tag show these. */
+  real?: PaneSeries['points'];
 }
 export interface PaneSpec {
   title: string;
@@ -37,6 +41,14 @@ export interface PaneSpec {
   hoverText?: (t: number | null) => string;
   /** Title row legend: a line sample, name and value (at the crosshair, else latest) for every labelled series. */
   legend?: boolean;
+  /** `false`: no scale ticks in the gutter (the plotted numbers are not in the pane's unit). */
+  ticks?: boolean;
+  /** Gutter: one value tag per labelled series at its latest y (swatch, real value), pushed apart when they would overlap. */
+  seriesTags?: boolean;
+  /** Scale symmetric about zero: the same distance above and below. */
+  symmetric?: boolean;
+  /** Tooltip on the title row (DOM `title` attribute). */
+  hint?: string;
 }
 
 const TITLE_H = 20; // the title row sits above the plot
@@ -110,6 +122,7 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, ho
   if (spec.bars?.length && !banded) take(0);
   if (banded) { lo = Infinity; hi = -Infinity; for (const s of spec.series) for (const p of s.points) if (p && p.t >= view.t0 && p.t <= view.t1) take(p.v); }
   if (lo === Infinity) { drawHover(g, x, h, view, hoverT); return; }
+  if (spec.symmetric) { const m = Math.max(Math.abs(lo), Math.abs(hi)); lo = -m; hi = m; }
   if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
   const pad = (hi - lo) * .08;
   lo -= pad; hi += pad;
@@ -155,7 +168,7 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, ho
   spec.series.forEach((s, i) => {
     for (const seg of segments(s.points)) {
       if (i === 0 && spec.fill === 'signed' && seg.length > 1) fillSegment(g, seg, x, y, zeroY, left, right, top, bottom);
-      g.strokeStyle = i === 0 ? PALETTE.text : PALETTE.muted;
+      g.strokeStyle = seriesColor(s, i);
       g.lineWidth = 1.25;
       g.setLineDash(s.dash ?? []);
       g.beginPath();
@@ -171,9 +184,10 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, ho
   g.textBaseline = 'middle';
   g.textAlign = 'left';
   const step = niceStep((hi - lo) / 3);
-  const lastV = valueAt(spec.series[0], null);
+  const tagged = spec.seriesTags ? spec.series.map((s, i) => ({ s, i })).filter(({ s }) => s.label) : [];
+  const lastV = spec.ticks === false ? null : valueAt(spec.series[0], null);
   const tagY = lastV === null ? null : Math.min(lineBottom - 8, Math.max(top + 8, y(lastV)));
-  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+  for (let v = Math.ceil(lo / step) * step; spec.ticks !== false && v <= hi; v += step) {
     const yy = Math.round(y(v)) + .5;
     if (yy < top + 6 || yy > lineBottom - 6 || (tagY !== null && Math.abs(yy - tagY) < 12)) continue;
     g.fillStyle = PALETTE.faint;
@@ -186,8 +200,34 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, ho
     g.fillStyle = PALETTE.ink;
     g.fillText(spec.format(lastV), right + 6, yy + .5, Math.max(0, w - right - 10));
   }
+  const tags = spreadTags(tagged.flatMap(({ s, i }) => {
+    const shown = valueAt(s, null), real = valueAt(realOf(s), null);
+    return shown === null || real === null ? [] : [{ y: y(shown), text: spec.format(real), color: seriesColor(s, i) }];
+  }), top + 8, lineBottom - 8);
+  for (const tag of tags) {
+    g.fillStyle = tag.color;
+    g.fillRect(right + 3, tag.y - 4, 8, 8);
+    g.fillStyle = PALETTE.text;
+    g.fillText(tag.text, right + 15, tag.y + .5, Math.max(0, w - right - 18));
+  }
   drawHover(g, x, h, view, hoverT);
 }
+
+const TAG_GAP = 16;
+/** Tag positions clamped into [min, max] and at least TAG_GAP apart, keeping their order (top to bottom). */
+export function spreadTags<T extends { y: number }>(tags: T[], min: number, max: number): T[] {
+  const out = tags.map(t => ({ ...t, y: Math.min(max, Math.max(min, t.y)) })).sort((a, b) => a.y - b.y);
+  for (let i = 1; i < out.length; i++) if (out[i]!.y - out[i - 1]!.y < TAG_GAP) out[i]!.y = out[i - 1]!.y + TAG_GAP;
+  for (let i = out.length - 1; i >= 0; i--) {
+    const cap = i === out.length - 1 ? max : out[i + 1]!.y - TAG_GAP;
+    if (out[i]!.y > cap) out[i]!.y = cap;
+  }
+  return out;
+}
+
+const seriesColor = (s: PaneSeries, i: number) => s.color ?? (i === 0 ? PALETTE.text : PALETTE.muted);
+/** The series whose numbers are real (the scaled drawing twin aside). */
+const realOf = (s: PaneSeries): PaneSeries => (s.real ? { ...s, points: s.real } : s);
 
 function drawHover(g: CanvasRenderingContext2D, x: (t: number) => number, h: number, view: MapViewDetail, hoverT: number | null) {
   if (hoverT !== null && hoverT >= view.t0 && hoverT <= view.t1) drawHoverLine(g, x(hoverT), 0, h);
@@ -235,15 +275,16 @@ function fillSegment(
 function setTitle(slot: PaneSlot, spec: PaneSpec, hoverT: number | null | undefined) {
   const head = `${spec.title}${spec.note ? ` · ${spec.note}` : ''}`;
   const keys = spec.legend ? spec.series.filter(s => s.label).map(s => ({
-    s, value: s.missing || hoverT === undefined ? null : valueAt(s, hoverT),
+    s, value: s.missing || hoverT === undefined ? null : valueAt(realOf(s), hoverT),
   })) : [];
   const tail = spec.legend || hoverT === undefined ? '' : spec.hoverText
     ? spec.hoverText(hoverT)
     : (v => (v === null ? '' : spec.format(v)))(valueAt(spec.series[0], hoverT));
-  const key = [head, tail, ...keys.map(k => `${k.s.label}|${k.s.dash?.join(',') ?? ''}|${k.s.missing ?? ''}|${k.value ?? ''}`)].join('\u0000');
+  const key = [head, spec.hint ?? '', tail, ...keys.map(k => `${k.s.label}|${k.s.color ?? ''}|${k.s.dash?.join(',') ?? ''}|${k.s.missing ?? ''}|${k.value ?? ''}`)].join('\u0000');
   if (slot.title.dataset.key === key) return;
   slot.title.dataset.key = key;
   slot.title.textContent = head;
+  if (spec.hint) slot.title.title = spec.hint; else slot.title.removeAttribute('title');
   if (tail) {
     const span = document.createElement('span');
     span.className = 'pane-value';
@@ -253,7 +294,7 @@ function setTitle(slot: PaneSlot, spec: PaneSpec, hoverT: number | null | undefi
   keys.forEach(({ s, value }, i) => {
     const entry = document.createElement('span');
     entry.className = s.missing ? 'pane-key missing' : 'pane-key';
-    entry.append(swatch(s.dash ?? [], i === 0));
+    entry.append(swatch(s.dash ?? [], seriesColor(s, i)));
     entry.append(` ${s.label}`);
     if (s.missing) entry.append(` ${s.missing}`);
     else if (value !== null) {
@@ -268,7 +309,7 @@ function setTitle(slot: PaneSlot, spec: PaneSpec, hoverT: number | null | undefi
 
 const SVG_NS = ['http:', '', 'www.w3.org', '2000', 'svg'].join('/'); // built up, as in the forest chart: the host check scans for URLs
 /** A short line in the series' dash pattern and colour, so the legend matches the plot. */
-function swatch(dash: number[], first: boolean): SVGElement {
+function swatch(dash: number[], color: string): SVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg') as SVGElement;
   svg.setAttribute('class', 'pane-swatch');
   svg.setAttribute('width', '22');
@@ -276,7 +317,7 @@ function swatch(dash: number[], first: boolean): SVGElement {
   svg.setAttribute('aria-hidden', 'true');
   const line = document.createElementNS(SVG_NS, 'line');
   line.setAttribute('x1', '0'); line.setAttribute('x2', '22'); line.setAttribute('y1', '4'); line.setAttribute('y2', '4');
-  line.setAttribute('stroke', first ? PALETTE.text : PALETTE.muted);
+  line.setAttribute('stroke', color);
   line.setAttribute('stroke-width', '1.5');
   if (dash.length) line.setAttribute('stroke-dasharray', dash.join(' '));
   svg.append(line);

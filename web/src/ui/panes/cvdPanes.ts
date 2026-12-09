@@ -7,7 +7,8 @@ import { fmtUsd } from '../../util/format';
 import { currentHover, onHover } from '../crosshair';
 import { istHm, type MapViewDetail } from '../map/renderer';
 import { PHONE_QUERY } from '../phone';
-import { drawPane, type PaneSpec } from './pane';
+import { PALETTE } from '../map/palette';
+import { drawPane, type PaneSeries, type PaneSpec } from './pane';
 import type { PaneStack } from './stack';
 
 export type LanesChunk = { t0: number; dt: number; n: number; buy: Float32Array; sell: Float32Array };
@@ -29,7 +30,19 @@ const BACKOFF_MS = [5_000, 10_000, 20_000, 40_000, 60_000]; // then every 60 s
 const FOLLOW_UP_MS = 45_000; // the page's own sockets need a few seconds to come back after a wake
 const PERIODIC_MS = 5 * 60_000;
 const signed = (v: number) => `${v >= 0 ? '+' : ''}${fmtUsd(v)}`;
+const COMBINED_TITLE = 'CVD · spot vs perp';
+const COMBINED_HINT = 'Both lines start at zero at the left edge. Each is scaled to its own range in view so you can compare timing; the numbers are real dollars.';
 const KINDS = VENUES.map(v => v.kind);
+
+/**
+ * For drawing only: each point divided by the series' largest |value| (0 stays 0), so a series always spans [-1, 1]
+ * whatever its size. `real` keeps the dollars for the legend and the gutter tag.
+ */
+export function scaled(real: CvdPoint[]): { points: PaneSeries['points']; real: PaneSeries['points'] } {
+  let m = 0;
+  for (const p of real) if (p) m = Math.max(m, Math.abs(p.v));
+  return { points: real.map(p => (p ? { t: p.t, v: m === 0 ? 0 : p.v / m } : null)), real };
+}
 
 /**
  * Net flow since the left edge of the view: every point minus the cumulative value at the first plotted point (the
@@ -47,7 +60,7 @@ export function netSince(points: CvdPoint[], t0: number): CvdPoint[] {
   return points.map(p => (p ? { t: p.t, v: p.v - b } : null));
 }
 
-/** Fills the first two slots of the stack with the perp and spot CVD panes. */
+/** Fills the first slot of the stack with the combined spot-vs-perp CVD pane. */
 export function mountCvdPanes(stack: PaneStack, opts: { demo: boolean; now?: () => number; fetchHistory?: (coin: string) => Promise<CvdSeries | null> }): CvdPanes {
   const now = opts.now ?? Date.now;
   const fetchHistory = opts.fetchHistory ?? ((c: string) => fetchSharedCvd(c as never));
@@ -71,16 +84,21 @@ export function mountCvdPanes(stack: PaneStack, opts: { demo: boolean; now?: () 
   const phone = typeof matchMedia === 'function' ? matchMedia(PHONE_QUERY) : null;
   const hoverT = () => (phone?.matches ? null : currentHover()?.t ?? null);
 
-  function spec(kind: 'perp' | 'spot', v: MapViewDetail): PaneSpec {
-    const name = kind === 'perp' ? 'Perp CVD' : 'Spot CVD';
-    const title = `${name} · all ${kind} venues`;
-    if (opts.demo) return { title: name, note: 'No data in demo', format: signed, zero: true, fill: 'signed', series: [{ points: [] }] };
+  function spec(v: MapViewDetail): PaneSpec {
+    const base = {
+      format: signed, zero: true, legend: true, ticks: false, seriesTags: true, symmetric: true, hint: COMBINED_HINT,
+    } as const;
+    if (opts.demo) return { ...base, title: COMBINED_TITLE, note: 'No data in demo', series: [{ points: [] }] };
     const first = series.firstT();
     const lines = series.lines(v.t0, v.t1);
+    const line = (kind: 'perp' | 'spot', label: string, color: string): PaneSeries => {
+      const real = netSince(lines[kind], v.t0);
+      return { label, color, ...scaled(real), step: series.bucketMs };
+    };
     return {
-      title: first === null ? title : `${title} · net since ${istHm(Math.max(v.t0, first))}`,
-      format: signed, zero: true, fill: 'signed',
-      series: [{ points: netSince(lines[kind], v.t0), step: series.bucketMs }],
+      ...base,
+      title: first === null ? COMBINED_TITLE : `${COMBINED_TITLE} · net since ${istHm(Math.max(v.t0, first))}`,
+      series: [line('perp', 'Perp', PALETTE.text), line('spot', 'Spot', PALETTE.spot)],
     };
   }
 
@@ -89,10 +107,8 @@ export function mountCvdPanes(stack: PaneStack, opts: { demo: boolean; now?: () 
     const v = view ?? stack.view();
     if (!v) return;
     const t = hoverT();
-    (['perp', 'spot'] as const).forEach((kind, i) => {
-      const slot = stack.slots[i];
-      if (slot) drawPane(slot, v, spec(kind, v), t);
-    });
+    const slot = stack.slots[0];
+    if (slot) drawPane(slot, v, spec(v), t);
   }
   const schedule = () => {
     if (frame) return;

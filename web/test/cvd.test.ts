@@ -136,7 +136,7 @@ describe('CVD panes', () => {
     const cell = document.createElement('section');
     cell.getBoundingClientRect = () => ({ left: 0, top: 0, right: 980, bottom: 300, width: 980, height: 300, x: 0, y: 0, toJSON() {} }) as DOMRect;
     document.body.append(cell);
-    const stack = mountPaneStack(cell, 4);
+    const stack = mountPaneStack(cell, 3);
     const panes = mountCvdPanes(stack, { demo });
     window.dispatchEvent(new CustomEvent('map:view', { detail: { t0: T - 60_000, t1: T + 60_000, plotLeft: 0, plotWidth: 900 } }));
     flush();
@@ -199,18 +199,19 @@ describe('CVD panes', () => {
     panes.ingest('DBTC', chunk(T + 5000, 20, () => [0, 30]));
     flush();
     const since = istHm(T);
-    expect(stack.slots[0]!.title.textContent).toContain(`Perp CVD · all perp venues · net since ${since}`);
-    expect(stack.slots[1]!.title.textContent).toContain(`Spot CVD · all spot venues · net since ${since}`);
-    // cumulative: +1200 then -2400; re-based on the first plotted point (+1200) the latest is -3600 => −$4K
-    expect(stack.slots[0]!.title.textContent).toContain('−$4K');
+    expect(stack.slots[0]!.title.textContent).toContain(`CVD · spot vs perp · net since ${since}`);
+    // perp: +1200 then -2400; re-based on the first plotted point (+1200) the latest is -3600 => −$4K
+    expect(stack.slots[0]!.title.textContent).toContain('Perp −$4K');
+    // spot: only the second chunk sells, so it ends negative
+    expect(stack.slots[0]!.title.textContent).toMatch(/Spot −\$/);
     // hovering inside the first bucket shows the re-based start, zero
     const { setHover } = await import('../src/ui/crosshair');
     setHover({ t: T + 2000, source: 'pane' });
     flush();
-    expect(stack.slots[0]!.title.textContent).toContain('+$0');
+    expect(stack.slots[0]!.title.textContent).toContain('Perp +$0');
     setHover(null);
     flush();
-    expect(stack.slots[0]!.title.textContent).toContain('−$4K');
+    expect(stack.slots[0]!.title.textContent).toContain('Perp −$4K');
   });
 
   it('shows no value, not zero, before the data starts or inside a gap', async () => {
@@ -238,7 +239,7 @@ describe('CVD panes', () => {
 
   it('demo mode says there is no data', () => {
     const { stack } = mount(true);
-    expect(stack.slots[0]!.title.textContent).toContain('Perp CVD · No data in demo');
-    expect(stack.slots[1]!.title.textContent).toContain('Spot CVD · No data in demo');
+    expect(stack.slots[0]!.title.textContent).toContain('CVD · spot vs perp · No data in demo');
+    expect(stack.slots[0]!.title.title).toContain('Both lines start at zero');
   });
 });

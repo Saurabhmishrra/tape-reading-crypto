@@ -48,6 +48,7 @@ export function renderNotes(panel: HTMLElement, ref: Scorecard | null, offline =
     <section>
       <h3>The 12 venues</h3>
       <p>The chart reads public books and trades from six perpetual venues and six spot venues, in this order. The flow panes under it (cumulative volume delta, open interest, long vs short accounts) use the same venues for volume delta and Binance and Bybit for the rest.</p>
+      <p>The first pane draws spot and perp cumulative volume delta on one chart: perp in white, spot in orange. Both lines start at zero at the left edge of the view. Perp is usually about ten times spot, so each line is scaled to its own range in view; the shapes and timing compare, while the tags beside the lines and the numbers in the title row are real dollars. When one line turns first and the other follows, the first one is leading.</p>
       ${venueList()}
       <p>USD venues are drawn at their own prices, a few bps off the USDT books. They are marked USD here and in the Venues panel.</p>
     </section>

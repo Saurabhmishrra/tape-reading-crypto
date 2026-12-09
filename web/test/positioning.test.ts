@@ -311,7 +311,7 @@ describe('positioning panes wiring', () => {
     const cell = document.createElement('section');
     cell.getBoundingClientRect = () => ({ left: 0, top: 0, right: 980, bottom: 300, width: 980, height: 300, x: 0, y: 0, toJSON() {} }) as DOMRect;
     document.body.append(cell);
-    const stack = mountPaneStack(cell, 4);
+    const stack = mountPaneStack(cell, 3);
     const panes = mountPositioningPanes(stack, { demo, fetchFn: asFetch(f) });
     window.dispatchEvent(new CustomEvent('map:view', { detail: { t0: T0, t1: T0 + 2 * STEP, plotLeft: 0, plotWidth: 900 } }));
     flush();
@@ -324,23 +324,24 @@ describe('positioning panes wiring', () => {
     panes.setCoin('BTC');
     flush();
     expect(f).not.toHaveBeenCalled();
+    expect(stack.slots[1]!.title.textContent).toContain('No data in demo');
     expect(stack.slots[2]!.title.textContent).toContain('No data in demo');
-    expect(stack.slots[3]!.title.textContent).toContain('No data in demo');
   });
-  it('phone: no poller while slots 2-3 do not exist; starts when they appear and stops when they go', async () => {
+  it('phone: no poller while slots 1-2 do not exist; starts when they appear and stops when they go', async () => {
     phone = true;
     const f = routes();
     const { stack, panes } = mount(false, f);
     panes.setCoin('BTC');
     await new Promise(r => setTimeout(r, 20));
-    expect(stack.slots.length).toBe(2);
+    expect(stack.slots.length).toBe(1);
     expect(f).not.toHaveBeenCalled();
     phone = false; phoneCb!();
     await new Promise(r => setTimeout(r, 50));
-    expect(stack.slots.length).toBe(4);
+    expect(stack.slots.length).toBe(3);
     expect(f).toHaveBeenCalled();
     flush();
-    expect(stack.slots[2]!.title.textContent).toContain('Open interest');
+    expect(stack.slots[1]!.title.textContent).toContain('Open interest');
+    expect(stack.slots[2]!.title.textContent).toContain('Long vs short');
     phone = true; phoneCb!();
     const n = f.mock.calls.length;
     await new Promise(r => setTimeout(r, 50));

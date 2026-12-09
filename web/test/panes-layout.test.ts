@@ -83,7 +83,7 @@ describe('chart header', () => {
   });
 
   it('at 1280 px drops the legend into the time axis row instead of overlapping the plot', () => {
-    const stack = mountPaneStack(document.createElement('section'), 4);
+    const stack = mountPaneStack(document.createElement('section'), 3);
     const host = stack.root.querySelector<HTMLElement>('.axis-legend-host')!;
     const { header } = mountMap(host);
     const legend = header.querySelector<HTMLElement>('.legend')!;
@@ -101,7 +101,7 @@ describe('chart header', () => {
   });
 
   it('refits when the source or status text changes after mount', async () => {
-    const stack = mountPaneStack(document.createElement('section'), 4);
+    const stack = mountPaneStack(document.createElement('section'), 3);
     const host = stack.root.querySelector<HTMLElement>('.axis-legend-host')!;
     const { header, controls } = mountMap(host);
     const legend = header.querySelector<HTMLElement>('.legend')!;
@@ -142,11 +142,11 @@ describe('pane stack', () => {
   const view = (plotWidth: number): MapViewDetail => ({ t0: 0, t1: 1_800_000, plotLeft: 0, plotWidth });
   const send = (detail: MapViewDetail) => window.dispatchEvent(new CustomEvent('map:view', { detail }));
 
-  it('replaces the tape strip: four slots and an axis in the panes row sized by clamp(240px, 32vh, 360px)', () => {
+  it('replaces the tape strip: three slots and an axis in the panes row sized by clamp(240px, 32vh, 360px)', () => {
     const c = cell();
-    const stack = mountPaneStack(c, 4);
-    expect(stack.slots).toHaveLength(4);
-    expect(stack.root.querySelectorAll('.pane')).toHaveLength(4);
+    const stack = mountPaneStack(c, 3);
+    expect(stack.slots).toHaveLength(3);
+    expect(stack.root.querySelectorAll('.pane')).toHaveLength(3);
     expect(stack.axis.tagName).toBe('CANVAS');
     expect(stack.slots.every(s => s.canvas.tagName === 'CANVAS' && s.title.textContent === '')).toBe(true);
     expect(c.querySelector('.strip, .strip-canvas')).toBeNull();
@@ -156,7 +156,7 @@ describe('pane stack', () => {
   });
 
   it('follows map:view for the plot edges and the gutter', () => {
-    const stack = mountPaneStack(cell(), 4);
+    const stack = mountPaneStack(cell(), 3);
     expect(stack.view()).toBeNull();
     send(view(900));
     for (const slot of stack.slots) {
@@ -165,16 +165,16 @@ describe('pane stack', () => {
       expect(slot.el.style.getPropertyValue('--gutter')).toBe('80px');
     }
     send(view(905));
-    expect(stack.slots[3]!.el.style.getPropertyValue('--plot-width')).toBe('905px');
-    expect(stack.slots[3]!.el.style.getPropertyValue('--gutter')).toBe('75px');
+    expect(stack.slots[2]!.el.style.getPropertyValue('--plot-width')).toBe('905px');
+    expect(stack.slots[2]!.el.style.getPropertyValue('--gutter')).toBe('75px');
     expect(stack.view()!.plotWidth).toBe(905);
   });
 
-  it('shows only two panes on the phone', () => {
+  it('shows only the combined CVD pane on the phone', () => {
     phone = true;
-    const stack = mountPaneStack(cell(), 4);
-    expect(stack.slots).toHaveLength(2);
-    expect(stack.root.querySelectorAll('.pane')).toHaveLength(2);
+    const stack = mountPaneStack(cell(), 3);
+    expect(stack.slots).toHaveLength(1);
+    expect(stack.root.querySelectorAll('.pane')).toHaveLength(1);
     expect(css).toMatch(/@media \(max-width: 899px\)[\s\S]*\.panes \{ height: 200px/);
     expect(css).toMatch(/\.chart-header \{[^}]*flex-wrap: wrap/);
   });
@@ -197,7 +197,7 @@ describe('pane stack resize', () => {
     const cell = document.createElement('section');
     cell.getBoundingClientRect = () => rect(900);
     document.body.append(cell);
-    const stack = mountPaneStack(cell, 4);
+    const stack = mountPaneStack(cell, 3);
     const seen = vi.fn();
     stack.root.addEventListener('panes:change', seen);
     observers.forEach(fit => fit());

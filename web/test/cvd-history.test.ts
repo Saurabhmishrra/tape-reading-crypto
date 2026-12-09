@@ -111,7 +111,7 @@ describe('cvd panes server history', () => {
     const cell = document.createElement('section');
     cell.getBoundingClientRect = () => ({ left: 0, top: 0, right: 980, bottom: 300, width: 980, height: 300, x: 0, y: 0, toJSON() {} }) as DOMRect;
     document.body.append(cell);
-    const stack = mountPaneStack(cell, 4);
+    const stack = mountPaneStack(cell, 3);
     const panes = mountCvdPanes(stack, { demo, now: () => t, fetchHistory });
     window.dispatchEvent(new CustomEvent('map:view', { detail: { t0: T - 3_600_000, t1: T + 60_000, plotLeft: 0, plotWidth: 900 } }));
     return { stack, panes };
@@ -312,7 +312,7 @@ describe('cvd panes server history', () => {
     const b = mount(later);
     b.panes.setCoin('ETH');
     await flush(); await flush();
-    expect(b.stack.slots[0]!.title.textContent).toContain(`Perp CVD · all perp venues · net since ${istHm(T - 600_000)}`);
+    expect(b.stack.slots[0]!.title.textContent).toContain(`CVD · spot vs perp · net since ${istHm(T - 600_000)}`);
   });
 
   it('netSince re-bases to the point at or just before the view start and keeps breaks', async () => {

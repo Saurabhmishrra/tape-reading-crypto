@@ -77,7 +77,7 @@ export function buildLsSpec(data: PositioningData | null): PaneSpec {
 export interface PositioningPanes { setCoin(coin: string): void }
 
 /**
- * Fills slots 3 and 4 of the stack (open interest, long vs short). The poller runs only while those slots exist
+ * Fills slots 2 and 3 of the stack (open interest, long vs short). The poller runs only while those slots exist
  * (not on the phone) and never in demo, where both titles say there is no data.
  */
 export function mountPositioningPanes(
@@ -91,12 +91,12 @@ export function mountPositioningPanes(
   let view: MapViewDetail | null = stack.view();
   let frame = 0;
 
-  const hoverT = () => (stack.slots.length >= 4 ? currentHover()?.t ?? null : null);
+  const hoverT = () => (stack.slots.length >= 3 ? currentHover()?.t ?? null : null);
 
   function paint() {
     frame = 0;
     const v = view ?? stack.view();
-    const [oi, ls] = [stack.slots[2], stack.slots[3]];
+    const [oi, ls] = [stack.slots[1], stack.slots[2]];
     if (!v || !oi || !ls) return;
     const t = hoverT();
     if (opts.demo) {
@@ -115,7 +115,7 @@ export function mountPositioningPanes(
 
   /** Start or stop the poller to match the coin and whether the slots exist. */
   function sync() {
-    const want = !opts.demo && coin && stack.slots.length >= 4 ? coin : '';
+    const want = !opts.demo && coin && stack.slots.length >= 3 ? coin : '';
     if (want === running) return;
     poller?.stop();
     poller = null;

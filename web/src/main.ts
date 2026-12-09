@@ -51,7 +51,7 @@ const venues = mountVenues(drawer.panel('venues'), store);
 const research = mountResearch(drawer.panel('flow'), drawer.panel('replay'), drawer.panel('study'), demoMode,
   on => worker?.postMessage({ kind: 'record', on } satisfies WorkerIn));
 drawer.el.addEventListener('research:change', event => research.show((event as CustomEvent<string>).detail));
-// Under 900 px the drawer gives way to the nearest-levels block and the Panels select (the pane stack shows two panes).
+// Under 900 px the drawer gives way to the nearest-levels block and the Panels select (the pane stack shows one pane).
 const nearest = mountNearest(store);
 const phone = mountPhone({ drawer, onShow: id => research.show(id) });
 // Layout A grid cells.
@@ -82,7 +82,7 @@ app.append(top.el, nearest, mapCell, panesCell, rail, phone.el, bottomBar);
 const canvas = mapCell.querySelector<HTMLCanvasElement>('canvas')!;
 canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simulated orders and trades'
   : 'Live liquidity heatmap with candles, large trades, graded levels, and level hits');
-const panes = mountPaneStack(panesCell, 4);
+const panes = mountPaneStack(panesCell, 3);
 const cvd = mountCvdPanes(panes, { demo: demoMode });
 let recentCandles: Candle[] = []; // 1-minute closes price Bybit's open interest when Binance's own price is missing
 const positioning = mountPositioningPanes(panes, {

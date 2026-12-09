@@ -89,7 +89,7 @@ describe('crosshair across chart and panes', () => {
     const cell = document.createElement('section');
     cell.getBoundingClientRect = () => ({ left: 0, top: 0, right: 980, bottom: 300, width: 980, height: 300, x: 0, y: 0, toJSON() {} }) as DOMRect;
     document.body.append(cell);
-    const stack = mountPaneStack(cell, 4);
+    const stack = mountPaneStack(cell, 3);
     const v = (map as unknown as { view: { t0: number; t1: number } }).view;
     window.dispatchEvent(new CustomEvent('map:view', { detail: { t0: v.t0, t1: v.t1, plotLeft: 0, plotWidth: 700 } }));
     const slot = stack.slots[0]!;
@@ -108,7 +108,7 @@ describe('crosshair across chart and panes', () => {
     const cell = document.createElement('section');
     cell.getBoundingClientRect = () => ({ left: 0, top: 0, right: 980, bottom: 300, width: 980, height: 300, x: 0, y: 0, toJSON() {} }) as DOMRect;
     document.body.append(cell);
-    mountPaneStack(cell, 4);
+    mountPaneStack(cell, 3);
     const t0 = Date.UTC(2026, 11, 7, 17, 30);
     window.dispatchEvent(new CustomEvent('map:view', { detail: { t0, t1: t0 + 30 * MIN, plotLeft: 0, plotWidth: 900 } }));
     flush();
