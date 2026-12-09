@@ -86,8 +86,20 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .map-plot { position: relative; flex: 1 1 0; min-height: 0; }
 .map-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .panes { grid-column: 1; grid-row: 3; position: relative; min-width: 0; min-height: 0; background: var(--deck); border-right: 1px solid var(--rule); border-top: 1px solid var(--rule-2); }
-.panes-stack { position: absolute; inset: 0; display: grid; grid-template-rows: repeat(var(--pane-count, 3), minmax(0, 1fr)) 22px; }
-.panes-stack[data-panes='3'] { grid-template-rows: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr) 22px; }
+.panes-stack { position: absolute; inset: 0; display: grid; grid-template-rows: repeat(var(--pane-count, 2), minmax(0, 1fr)) 22px auto; }
+.panes-stack[data-panes='2'] { grid-template-rows: minmax(0, 1.6fr) minmax(0, 1fr) 22px auto; }
+.panes-table[hidden] { display: none; }
+.oi-venues { padding: 4px 10px 6px; border-top: 1px solid var(--rule); font-size: 11px; color: var(--muted); }
+.oi-head { display: flex; justify-content: space-between; gap: 12px; white-space: nowrap; }
+.oi-asof { color: var(--faint); font-family: var(--mono); }
+.oi-table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.oi-table th, .oi-table td { text-align: right; padding: 1px 8px; font-weight: 400; white-space: nowrap; }
+.oi-table thead th { color: var(--muted); font-family: var(--sans); }
+.oi-table tbody th { text-align: left; padding-left: 0; color: var(--muted); font-family: var(--sans); }
+.oi-table td { color: var(--text); }
+.oi-table td.oi-up { color: var(--buy-text); }
+.oi-table td.oi-down { color: var(--sell-text); }
+.oi-table td.oi-flat { color: var(--faint); }
 .pane { position: relative; min-height: 0; border-bottom: 1px solid var(--rule); }
 .pane-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .pane-title { position: absolute; left: 10px; top: 3px; font-size: 11px; color: var(--muted); pointer-events: none; white-space: nowrap; }

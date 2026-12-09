@@ -47,13 +47,17 @@ export function renderNotes(panel: HTMLElement, ref: Scorecard | null, offline =
   panel.innerHTML = `
     <section>
       <h3>The 12 venues</h3>
-      <p>The chart reads public books and trades from six perpetual venues and six spot venues, in this order. The flow panes under it (cumulative volume delta, open interest, long vs short accounts) use the same venues for volume delta and Binance and Bybit for the rest.</p>
+      <p>The chart reads public books and trades from six perpetual venues and six spot venues, in this order. The flow panes under it (cumulative volume delta, open interest line) use the same venues for volume delta and Binance and Bybit for the open interest line.</p>
       ${venueList()}
       <p>USD venues are drawn at their own prices, a few bps off the USDT books. They are marked USD here and in the Venues panel.</p>
     </section>
     <section>
       <h3>The CVD pane</h3>
       <p>The first pane draws spot and perp cumulative volume delta on one chart: perp in white, spot in orange. Both lines start at zero at the left edge of the view. Perp is usually about ten times spot, so each line is scaled to its own range in view; the shapes and timing compare, while the tags beside the lines and the numbers in the title row are real dollars. When one line turns first and the other follows, the first one is leading.</p>
+    </section>
+    <section>
+      <h3>Open interest by venue</h3>
+      <p>The table under the time axis is a snapshot, not part of the time scale. It lists the open interest of each perpetual venue in coins, largest first, with each venue's share of the total. The 5-minute change compares the latest figure with one at least five minutes older, taken since this page opened, so it reads a dash for the first five minutes. A venue that has not reported lately shows dashes and is left out of the share and the total. Open interest is the amount of contracts still open, not a count of buyers or sellers.</p>
     </section>
     <section>
       <h3>Reference sample</h3>

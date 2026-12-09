@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
 import type { PositioningData } from '../src/data/positioning';
-import { buildLsSpec, buildOiSpec } from '../src/ui/panes/positioningPanes';
+import { buildOiSpec } from '../src/ui/panes/positioningPanes';
 import { drawPane, valueAt, type PaneSeries, type PaneSpec } from '../src/ui/panes/pane';
 
 const STEP = 300_000;
@@ -64,7 +64,6 @@ describe('open interest hover', () => {
       binance: [100, 110, 105].map((x, i) => ({ t: T0 + i * STEP, usd: x * 1e6 })),
       bybit: [50, 55, 60].map((x, i) => ({ t: T0 + i * STEP, usd: x * 1e6 })),
     },
-    ls: { binanceAccounts: [], binanceTop: [], bybitAccounts: [] },
   });
   it('shows the total and that 5-minute bar\'s change at the hover time', () => {
     const spec = buildOiSpec(data());
@@ -85,67 +84,41 @@ describe('open interest hover', () => {
   });
 });
 
-describe('long vs short legend', () => {
-  const ls = (...v: number[]) => v.map((long, i) => ({ t: T0 + i * STEP, long }));
-  const data = (over: Partial<PositioningData['ls']> = {}): PositioningData => ({
-    oi: { binance: [], bybit: [] },
-    ls: { binanceAccounts: ls(.7, .71, .72), binanceTop: ls(.6, .62, .64), bybitAccounts: ls(.69, .68, .66), ...over },
+describe('title legend', () => {
+  const ls = (...v: number[]) => v.map((x, i) => ({ t: T0 + i * STEP, v: x }));
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+  const spec = (missing?: string): PaneSpec => ({
+    title: 'Three lines', legend: true, format: pct,
+    series: [
+      { label: 'A', points: ls(.7, .71, .72), snapshot: true, missing },
+      { label: 'B', dash: [4, 3], points: ls(.6, .62, .64), snapshot: true },
+      { label: 'C', dash: [1, 3], points: ls(.69, .68, .66), snapshot: true },
+    ],
   });
-
-  it('puts all three names with their latest share in the title, and draws no in-plot labels', () => {
+  it('puts every name with its latest value in the title and draws no in-plot labels', () => {
     const { slot: s, calls } = slot();
-    drawPane(s, view(), buildLsSpec(data()), null);
-    const text = s.title.textContent!;
-    for (const [name, v] of [['Binance accounts', '72%'], ['Binance top traders', '64%'], ['Bybit accounts', '66%']]) {
-      expect(text).toContain(name);
-      expect(text).toContain(v);
-    }
-    expect(calls.texts.some(t => /Binance|Bybit/.test(t))).toBe(false);
+    drawPane(s, view(), spec(), null);
+    for (const v of ['A', '72%', 'B', '64%', 'C', '66%']) expect(s.title.textContent).toContain(v);
+    expect(calls.texts.some(t => /^[ABC]$/.test(t))).toBe(false);
   });
   it('each entry carries a line sample in its series dash pattern', () => {
     const { slot: s } = slot();
-    drawPane(s, view(), buildLsSpec(data()), null);
-    const lines = [...s.title.querySelectorAll('svg line')].map(l => l.getAttribute('stroke-dasharray'));
-    expect(lines).toEqual([null, '4 3', '1 3']);
+    drawPane(s, view(), spec(), null);
+    expect([...s.title.querySelectorAll('svg line')].map(l => l.getAttribute('stroke-dasharray'))).toEqual([null, '4 3', '1 3']);
   });
   it('on hover the entries show the values at the hover time', () => {
     const { slot: s } = slot();
-    drawPane(s, view(), buildLsSpec(data()), T0 + STEP + 1000);
+    drawPane(s, view(), spec(), T0 + STEP + 1000);
     const text = s.title.textContent!;
-    expect(text).toContain('71%');
-    expect(text).toContain('62%');
-    expect(text).toContain('68%');
+    for (const v of ['71%', '62%', '68%']) expect(text).toContain(v);
     expect(text).not.toContain('72%');
   });
-  it('a venue that is unreachable is named in its entry, in a muted tone, while the others keep their values', () => {
+  it('a missing series is named in its entry, muted', () => {
     const { slot: s } = slot();
-    drawPane(s, view(), buildLsSpec(data({ binanceAccounts: 'unreachable', binanceTop: 'unreachable' })), T0 + STEP);
+    drawPane(s, view(), spec('unreachable'), T0 + STEP);
     const keys = [...s.title.querySelectorAll('.pane-key')];
-    expect(keys.map(k => k.classList.contains('missing'))).toEqual([true, true, false]);
-    expect(keys[0]!.textContent).toContain('Binance accounts');
+    expect(keys.map(k => k.classList.contains('missing'))).toEqual([true, false, false]);
     expect(keys[0]!.textContent).toContain('unreachable');
-    expect(keys[2]!.textContent).toContain('68%'); // Bybit still answers at the hover time
-  });
-});
-
-describe('open interest bars', () => {
-  it('leave a 2 px gap between bars and give every non-zero bar at least 1 px of height', () => {
-    const spec: PaneSpec = {
-      title: 'x', format: v => String(v), series: [{ points: pts(10, 11, 12, 13, 14) }],
-      bars: [{ t: T0 + STEP, v: 1e-6 }, { t: T0 + 2 * STEP, v: 5 }, { t: T0 + 3 * STEP, v: 0 }, { t: T0 + 4 * STEP, v: -3 }],
-      barBand: .35, barTone: 'grey',
-    };
-    const { slot: s, calls } = slot();
-    drawPane(s, view(), spec, null);
-    // bars are the filled rectangles that are not the full-pane background
-    const bars = calls.rects.filter(r => r[2] < 400 && r[0] < 400 && r[3] > 0);
-    expect(bars.length).toBe(3); // the zero bar draws nothing
-    for (const r of bars) expect(r[3]).toBeGreaterThanOrEqual(1);
-    const sorted = [...bars].sort((a, b) => a[0] - b[0]);
-    for (let i = 1; i < sorted.length; i++) {
-      const gap = sorted[i]![0] - (sorted[i - 1]![0] + sorted[i - 1]![2]);
-      expect(gap).toBeGreaterThanOrEqual(2 - 1e-6);
-    }
   });
 });
 
@@ -163,21 +136,12 @@ describe('a view holding no data', () => {
     drawPane(s, before(), spec, T0 - 15 * STEP); // hovering the empty window too
     expect(values(s.title)).toEqual([]);
   });
-  it('open interest and long vs short show no values either', () => {
+  it('open interest shows no value either', () => {
     const oi = buildOiSpec({
       oi: { binance: [100, 110].map((x, i) => ({ t: T0 + i * STEP, usd: x * 1e6 })), bybit: 'unlisted' },
-      ls: { binanceAccounts: [], binanceTop: [], bybitAccounts: [] },
     });
     const a = slot();
     drawPane(a.slot, before(), oi, null);
     expect(values(a.slot.title)).toEqual([]);
-    const ls = buildLsSpec({
-      oi: { binance: [], bybit: [] },
-      ls: { binanceAccounts: [{ t: T0, long: .7 }], binanceTop: [{ t: T0, long: .6 }], bybitAccounts: [{ t: T0, long: .65 }] },
-    });
-    const b = slot();
-    drawPane(b.slot, before(), ls, null);
-    expect(b.slot.title.textContent).toContain('Binance accounts');
-    expect(values(b.slot.title)).toEqual([]);
   });
 });

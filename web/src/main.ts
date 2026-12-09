@@ -33,6 +33,7 @@ import { mountPhone } from './ui/phone';
 import { mountPaneStack } from './ui/panes/stack';
 import { mountCvdPanes } from './ui/panes/cvdPanes';
 import { mountPositioningPanes } from './ui/panes/positioningPanes';
+import { mountOiVenues } from './ui/panes/oiVenues';
 import { mountTopbar } from './ui/topbar';
 import { FillSound } from './sound/fills';
 import { mountVenues } from './ui/venues';
@@ -82,8 +83,9 @@ app.append(top.el, nearest, mapCell, panesCell, rail, phone.el, bottomBar);
 const canvas = mapCell.querySelector<HTMLCanvasElement>('canvas')!;
 canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simulated orders and trades'
   : 'Live liquidity heatmap with candles, large trades, graded levels, and level hits');
-const panes = mountPaneStack(panesCell, 3);
+const panes = mountPaneStack(panesCell, 2);
 const cvd = mountCvdPanes(panes, { demo: demoMode });
+const oiVenues = mountOiVenues(panes.tableHost, { demo: demoMode });
 let recentCandles: Candle[] = []; // 1-minute closes price Bybit's open interest when Binance's own price is missing
 const positioning = mountPositioningPanes(panes, {
   demo: demoMode,
@@ -190,6 +192,7 @@ function setCoin(next: Coin) {
   cvd.setCoin(next);
   recentCandles = [];
   positioning.setCoin(next);
+  oiVenues.setCoin(next);
   if (market && store.get().ladderVenue !== 'all' && !market.feeds[store.get().ladderVenue as VenueId]) {
     store.set({ ladderVenue: 'all' });
   }
@@ -349,7 +352,7 @@ function wireWorker() {
         map.setFeedAvailable(data.venues.some(v => v.state === 'up'));
         break;
       }
-      case 'flow': research.update(data); break;
+      case 'flow': research.update(data); oiVenues.update(data.coin, data.context); break;
       case 'quality': venues.setRows(data.rows); break;
       case 'walls': store.set({ walls: data.walls }); gradeLevels(); break;
       case 'device': store.set({ device: data.scorecard }); lab.setDevice(data.scorecard); gradeLevels(); break;

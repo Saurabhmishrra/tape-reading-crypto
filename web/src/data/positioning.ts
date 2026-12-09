@@ -1,12 +1,10 @@
-// Open interest and long/short account shares from public Binance and Bybit endpoints (all send CORS headers).
+// Open interest history from public Binance and Bybit endpoints (all send CORS headers).
 // Nothing here throws: a venue that cannot be read becomes 'unreachable', one that does not list the coin 'unlisted'.
 
 export interface OiPoint { t: number; usd: number }
-export interface ShareLong { t: number; long: number } // 0..1
 export type Series<T> = T[] | 'unreachable' | 'unlisted';
 export interface PositioningData {
   oi: { binance: Series<OiPoint>; bybit: Series<OiPoint> };
-  ls: { binanceAccounts: Series<ShareLong>; binanceTop: Series<ShareLong>; bybitAccounts: Series<ShareLong> };
 }
 
 export const STEP_MS = 300_000;
@@ -52,20 +50,6 @@ export function parseBybitOi(json: unknown, priceAt: (t: number) => number | nul
     const coins = num(r.singleOpenInterest) ?? (num(r.openInterest) !== null ? num(r.openInterest)! / 2 : null);
     const price = t === null ? null : priceAt(t);
     return t === null || coins === null || price === null ? null : { t, usd: coins * price };
-  }));
-}
-
-export function parseBinanceLs(json: unknown): ShareLong[] {
-  return keep(rows(json).map(r => {
-    const t = num(r.timestamp), long = num(r.longAccount);
-    return t === null || long === null ? null : { t, long };
-  }));
-}
-
-export function parseBybitLs(json: unknown): ShareLong[] {
-  return keep(bybitRows(json).map(r => {
-    const t = num(r.timestamp), long = num(r.buyRatio);
-    return t === null || long === null ? null : { t, long };
   }));
 }
 
@@ -125,13 +109,7 @@ export async function fetchPositioning(
     const bybit = bybitSeries(bybRaw, j => parseBybitOi(j, t => prices.get(t) ?? fallbackPrice?.(t) ?? null));
     return { binance, bybit };
   })();
-  const [oi, binanceAccounts, binanceTop, bybitAccounts] = await Promise.all([
-    oiChain,
-    get(`${bn}/globalLongShortAccountRatio?symbol=${sym}&period=5m&limit=${n}`).then(r => binanceSeries(r, parseBinanceLs)),
-    get(`${bn}/topLongShortPositionRatio?symbol=${sym}&period=5m&limit=${n}`).then(r => binanceSeries(r, parseBinanceLs)),
-    get(`${by}/account-ratio?category=linear&symbol=${sym}&period=5min&limit=${n}`).then(r => bybitSeries(r, parseBybitLs)),
-  ]);
-  return { oi, ls: { binanceAccounts, binanceTop, bybitAccounts } };
+  return { oi: await oiChain };
 }
 
 /**
@@ -170,11 +148,6 @@ function mergeSeries<T extends { t: number }>(old: Series<T>, next: Series<T>): 
 export function mergePositioning(old: PositioningData, next: PositioningData): PositioningData {
   return {
     oi: { binance: mergeSeries(old.oi.binance, next.oi.binance), bybit: mergeSeries(old.oi.bybit, next.oi.bybit) },
-    ls: {
-      binanceAccounts: mergeSeries(old.ls.binanceAccounts, next.ls.binanceAccounts),
-      binanceTop: mergeSeries(old.ls.binanceTop, next.ls.binanceTop),
-      bybitAccounts: mergeSeries(old.ls.bybitAccounts, next.ls.bybitAccounts),
-    },
   };
 }
 
@@ -210,7 +183,7 @@ export class PositioningPoller {
   private needsHistory(): boolean {
     const d = this.data;
     if (!d) return true;
-    const all: Array<Series<unknown>> = [d.oi.binance, d.oi.bybit, d.ls.binanceAccounts, d.ls.binanceTop, d.ls.bybitAccounts];
+    const all: Array<Series<unknown>> = [d.oi.binance, d.oi.bybit];
     return all.some(s => s === 'unreachable' || (Array.isArray(s) && s.length < HISTORY_POINTS / 2));
   }
 

@@ -4,7 +4,12 @@ import { PHONE_QUERY } from '../phone';
 import { drawTimeAxis } from './timeAxis';
 
 export interface PaneSlot { el: HTMLElement; canvas: HTMLCanvasElement; title: HTMLElement }
-export interface PaneStack { root: HTMLElement; slots: PaneSlot[]; axis: HTMLCanvasElement; view(): MapViewDetail | null }
+export interface PaneStack {
+  root: HTMLElement; slots: PaneSlot[]; axis: HTMLCanvasElement;
+  /** Below the time axis: a snapshot block off the time clock; hidden on the phone. */
+  tableHost: HTMLElement;
+  view(): MapViewDetail | null;
+}
 
 export const AXIS_HEIGHT = 22;
 const PHONE_PANES = 1;
@@ -26,7 +31,9 @@ export function mountPaneStack(cell: HTMLElement, count: number): PaneStack {
   axis.className = 'panes-axis-canvas';
   axis.setAttribute('aria-hidden', 'true');
   axisRow.append(axis, legendHost);
-  root.append(axisRow);
+  const tableHost = document.createElement('div');
+  tableHost.className = 'panes-table';
+  root.append(axisRow, tableHost);
   cell.append(root);
 
   const slots: PaneSlot[] = [];
@@ -79,6 +86,7 @@ export function mountPaneStack(cell: HTMLElement, count: number): PaneStack {
     while (slots.length > n) { slots.pop()!.el.remove(); changed = true; }
     root.style.setProperty('--pane-count', String(slots.length));
     root.dataset.panes = String(slots.length);
+    tableHost.hidden = !!phoneQuery?.matches;
     if (changed) { place(); root.dispatchEvent(new CustomEvent('panes:change')); }
   }
 
@@ -117,5 +125,5 @@ export function mountPaneStack(cell: HTMLElement, count: number): PaneStack {
   bindHover(axis);
 
   sync();
-  return { root, slots, axis, view: () => latest };
+  return { root, slots, axis, tableHost, view: () => latest };
 }
