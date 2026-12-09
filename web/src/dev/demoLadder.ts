@@ -1,14 +1,14 @@
-import { binFor } from '../book/grid';
+import { binFor, binIndex } from '../book/grid';
 import type { Coin, GridColumn, VenueId } from '../types';
 import type { WorkerOut } from '../worker/protocol';
 
 /** The demo's ladder snapshot. Stamped with the current time: the ladder panel treats an old `t` as stale. */
 export function demoLadder(col: GridColumn, px: number, coin: Coin, venue: VenueId | 'all'): Extract<WorkerOut, { kind: 'ladder' }> {
-  const bin = binFor(coin), p0 = Math.floor(px / bin) * bin - 40 * bin;
+  const bin = binFor(coin), base = binIndex(px, bin) - 40, p0 = base * bin;
   const bids = new Array<number>(81).fill(0), asks = new Array<number>(81).fill(0);
   for (const [cells, out] of [[col.bids, bids], [col.asks, asks]] as const) {
     for (let i = 0; i < cells.length; i++) {
-      const k = Math.floor((col.p0 + i * col.bin - p0) / bin);
+      const k = binIndex(col.p0 + i * col.bin, bin) - base;
       if (cells[i]! > 0 && k >= 0 && k < 81) out[k]! += cells[i]!;
     }
   }

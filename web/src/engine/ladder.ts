@@ -1,6 +1,6 @@
 import type { Coin, Trade, VenueId } from '../types';
 import type { VenueBook } from '../book/venueBook';
-import { binFor } from '../book/grid';
+import { binFor, binIndex } from '../book/grid';
 import { VENUES } from '../config';
 
 export const LADDER_HALF = 40;
@@ -39,10 +39,10 @@ function summarise(a: Acc): BinOrders | null {
 
 /** ±40 bins around mid, USD per bin, summed over the given books. Same bin size and flooring as the heat grid. */
 export function ladderBins(books: Iterable<VenueBook>, coin: Coin, mid: number): LadderBins {
-  const bin = binFor(coin), p0 = Math.floor(mid / bin) * bin - LADDER_HALF * bin;
+  const bin = binFor(coin), mid0 = binIndex(mid, bin), base = mid0 - LADDER_HALF, p0 = base * bin;
   const bids = new Array<number>(LADDER_SIZE).fill(0), asks = new Array<number>(LADDER_SIZE).fill(0);
   // Detail bins c-ORDER_HALF .. c+ORDER_HALF around the bin holding mid, clipped to the ladder.
-  const c = Math.floor((mid - p0) / bin);
+  const c = mid0 - base;
   const lo = Math.max(0, c - ORDER_HALF), hi = Math.min(LADDER_SIZE - 1, c + ORDER_HALF);
   const n = Math.max(0, hi - lo + 1);
   const fresh = (): Acc[] => Array.from({ length: n }, () => ({ top: [], total: 0, n: 0 }));
@@ -53,7 +53,7 @@ export function ladderBins(books: Iterable<VenueBook>, coin: Coin, mid: number):
     for (const [side, cells] of [['bid', bids], ['ask', asks]] as const) {
       const into = found[side];
       for (const [px, size] of book.levels(side)) {
-        const i = Math.floor((px - p0) / bin);
+        const i = binIndex(px, bin) - base;
         if (i < 0 || i >= LADDER_SIZE) continue;
         cells[i]! += px * size;
         if (i < lo || i > hi) continue;
@@ -84,7 +84,7 @@ export class TradedRing {
     if (!slot) this.slots.set(s, slot = new Map());
     let venue = slot.get(trade.venue);
     if (!venue) slot.set(trade.venue, venue = new Map());
-    const key = Math.floor(trade.px / this.bin);
+    const key = binIndex(trade.px, this.bin);
     let cell = venue.get(key);
     if (!cell) venue.set(key, cell = [0, 0]);
     cell[trade.side === 'buy' ? 0 : 1] += trade.usd;

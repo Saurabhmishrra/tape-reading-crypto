@@ -12,9 +12,15 @@ export function binFor(coin: Coin) {
   return step * Math.max(1, Math.round(mark * .0003 / step));
 }
 
+/**
+ * The one price-to-row rule for the grid, ladder and traded ring. The 1e-9 absorbs floating-point error at an exact decimal
+ * boundary (151.25 / 0.05 can land a hair under 3025); row indices stay below ~1e5, where that error is ~1e-11.
+ */
+export const binIndex = (px: number, bin: number) => Math.floor(px / bin + 1e-9);
+
 export function aggregate(books: Iterable<VenueBook>, coin: Coin, mid: number, t: number): GridColumn {
   const bin = binFor(coin);
-  const p0 = Math.floor(mid * .95 / bin) * bin;
+  const base = binIndex(mid * .95, bin), p0 = base * bin;
   const size = Math.ceil((mid * 1.05 - p0) / bin);
   const bids = new Float32Array(size), asks = new Float32Array(size);
   const sigFigs = nSigFigsFor(coin);
@@ -33,7 +39,7 @@ export function aggregate(books: Iterable<VenueBook>, coin: Coin, mid: number, t
       for (const [px, size] of levels) {
         const step = rounded ? bucketStep(px, sigFigs) : 0;
         if (step === 0 || !spread(cells, px, size, side === 'bid', step, mid, p0, bin)) {
-          const idx = Math.floor((px - p0) / bin);
+          const idx = binIndex(px, bin) - base;
           if (idx >= 0 && idx < cells.length) cells[idx] = cells[idx]! + px * size;
         }
       }
@@ -55,7 +61,7 @@ function spread(cells: Float32Array, px: number, size: number, bid: boolean, ste
   const span = hi - lo;
   if (!(span > 0)) return false;
   const usd = px * size / span;
-  const first = Math.max(0, Math.floor((lo - p0) / bin + 1e-9));
+  const first = Math.max(0, binIndex(lo, bin) - Math.round(p0 / bin));
   const last = Math.min(cells.length - 1, Math.ceil((hi - p0) / bin - 1e-9) - 1);
   for (let i = first; i <= last; i++) {
     const a = Math.max(lo, p0 + i * bin), b = Math.min(hi, p0 + (i + 1) * bin);
