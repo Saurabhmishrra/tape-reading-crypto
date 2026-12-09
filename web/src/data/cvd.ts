@@ -85,6 +85,36 @@ export class CvdSeries {
     return s;
   }
 
+  /**
+   * Server history up to the last complete 5 s bucket before its end, then this page's own buckets from there on.
+   * The server's last, partial bucket is never used. A gap between the two becomes a break.
+   */
+  static stitch(server: CvdSeries, local: CvdSeries): CvdSeries {
+    const out = new CvdSeries(local.bucketMs, local.keepMs);
+    const sEnd = server.end;
+    if (sEnd === null || server.bucketMs !== local.bucketMs) {
+      out.keys = [...local.keys]; out.perp = [...local.perp]; out.spot = [...local.spot];
+      out.breaks = new Set(local.breaks); out.end = local.end;
+      return out;
+    }
+    const X = Math.floor(sEnd / server.bucketMs) * server.bucketMs;
+    for (let i = 0; i < server.keys.length && server.keys[i]! < X; i++) {
+      out.keys.push(server.keys[i]!); out.perp.push(server.perp[i]!); out.spot.push(server.spot[i]!);
+    }
+    for (const b of server.breaks) if (b < X) out.breaks.add(b);
+    let firstLocal = -1;
+    for (let i = 0; i < local.keys.length; i++) {
+      if (local.keys[i]! < X) continue;
+      if (firstLocal < 0) firstLocal = i;
+      out.keys.push(local.keys[i]!); out.perp.push(local.perp[i]!); out.spot.push(local.spot[i]!);
+    }
+    for (const b of local.breaks) if (b >= X) out.breaks.add(b);
+    if (firstLocal >= 0 && local.keys[firstLocal]! - X > GAP_MS) out.breaks.add(local.keys[firstLocal]!);
+    out.end = firstLocal >= 0 ? Math.max(local.end ?? 0, X) : X;
+    out.prune();
+    return out;
+  }
+
   private keyOf(t: number) { return Math.floor(t / this.bucketMs) * this.bucketMs; }
 
   private prune(): void {

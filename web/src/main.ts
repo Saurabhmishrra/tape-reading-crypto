@@ -105,7 +105,7 @@ document.addEventListener('visibilitychange', () => {
   const hidden = document.visibilityState === 'hidden';
   map.setPaused(hidden);
   worker?.postMessage({ kind: 'visibility', hidden } satisfies WorkerIn);
-  if (!hidden && !demoMode) restoreSharedDepth(lastObservedDepth);
+  if (!hidden && !demoMode) { restoreSharedDepth(lastObservedDepth); void cvd.refresh(); }
 });
 
 let demoLevels: Level[] = [];
