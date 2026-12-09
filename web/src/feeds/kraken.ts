@@ -1,5 +1,5 @@
 import type { Coin } from '../types';
-import { decode, positive, trade, type BookMsg, type FeedEvent, type Order } from './types';
+import { decode, positive, trade, type BookMsg, type Channels, type FeedEvent, type Order } from './types';
 
 const venue = 'kraken_spot';
 const symbol = (coin: Coin) => `${coin}/USD`;
@@ -7,9 +7,9 @@ export const BOOK_DEPTH = 1000;
 export const urls = () => 'wss://ws.kraken.com/v2';
 export const ping = () => '{"method":"ping"}';
 
-export function subscribe(ws: WebSocket, coin: Coin, booksOnly = false) {
-  ws.send(JSON.stringify({ method: 'subscribe', params: { channel: 'book', symbol: [symbol(coin)], depth: BOOK_DEPTH } }));
-  if (!booksOnly) ws.send(JSON.stringify({ method: 'subscribe', params: { channel: 'trade', symbol: [symbol(coin)], snapshot: false } }));
+export function subscribe(ws: WebSocket, coin: Coin, channels: Channels = 'all') {
+  if (channels !== 'trades') ws.send(JSON.stringify({ method: 'subscribe', params: { channel: 'book', symbol: [symbol(coin)], depth: BOOK_DEPTH } }));
+  if (channels !== 'books') ws.send(JSON.stringify({ method: 'subscribe', params: { channel: 'trade', symbol: [symbol(coin)], snapshot: false } }));
 }
 
 // Quote the decimal tokens before JSON.parse can erase trailing zeroes. Consume entire strings

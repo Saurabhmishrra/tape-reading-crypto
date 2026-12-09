@@ -1,14 +1,15 @@
 import type { Coin } from '../types';
-import { decode, orders, trade, type BookMsg, type FeedEvent } from './types';
+import { decode, orders, trade, type BookMsg, type Channels, type FeedEvent } from './types';
 
 const venue = 'bitget_perp';
 const instType = 'USDT-FUTURES';
 export const urls = () => 'wss://ws.bitget.com/v2/ws/public';
 
-export function subscribe(ws: WebSocket, coin: Coin, booksOnly = false) {
+export function subscribe(ws: WebSocket, coin: Coin, channels: Channels = 'all') {
   const instId = `${coin}USDT`;
-  const args = [{ instType, channel: 'books', instId }];
-  if (!booksOnly) args.push({ instType, channel: 'trade', instId });
+  const args: { instType: string; channel: string; instId: string }[] = [];
+  if (channels !== 'trades') args.push({ instType, channel: 'books', instId });
+  if (channels !== 'books') args.push({ instType, channel: 'trade', instId });
   ws.send(JSON.stringify({ op: 'subscribe', args }));
 }
 

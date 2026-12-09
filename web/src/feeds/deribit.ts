@@ -1,16 +1,17 @@
 import type { Coin } from '../types';
-import { decode, liq, trade, positive, type BookMsg, type FeedEvent, type Order, type Wire } from './types';
+import { decode, liq, trade, positive, type BookMsg, type Channels, type FeedEvent, type Order, type Wire } from './types';
 
 const venue = 'deribit_perp';
 const instrument = (coin: Coin) => `${coin}-PERPETUAL`;
 export const urls = () => 'wss://www.deribit.com/ws/api/v2';
 
-export function subscribe(ws: WebSocket, coin: Coin, booksOnly = false) {
+export function subscribe(ws: WebSocket, coin: Coin, channels: Channels = 'all') {
   // The server asks for a public/test every 30 s; reply() answers it.
   ws.send(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'public/set_heartbeat', params: { interval: 30 } }));
-  const channels = [`book.${instrument(coin)}.100ms`];
-  if (!booksOnly) channels.unshift(`trades.${instrument(coin)}.100ms`);
-  ws.send(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'public/subscribe', params: { channels } }));
+  const names: string[] = [];
+  if (channels !== 'books') names.push(`trades.${instrument(coin)}.100ms`);
+  if (channels !== 'trades') names.push(`book.${instrument(coin)}.100ms`);
+  ws.send(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'public/subscribe', params: { channels: names } }));
 }
 
 /** The reply a message needs, if any: a heartbeat test_request is answered with public/test. */

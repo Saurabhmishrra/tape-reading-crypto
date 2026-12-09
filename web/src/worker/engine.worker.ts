@@ -12,7 +12,7 @@ import * as hyperliquid from '../feeds/hyperliquid';
 import * as kraken from '../feeds/kraken';
 import * as okx from '../feeds/okx';
 import { ReconnectingSocket } from '../feeds/socket';
-import { decode, type BookMsg, type FeedEvent, type Order } from '../feeds/types';
+import { decode, type BookMsg, type Channels, type FeedEvent, type Order } from '../feeds/types';
 import { VenueBook } from '../book/venueBook';
 import { aggregate, binFor } from '../book/grid';
 import { SweepDetector, type Sweep } from '../engine/sweeps';
@@ -126,7 +126,7 @@ export class Market {
   hiddenSince: number | null = null;
 
   constructor(readonly coin: Coin, private clock: () => number = Date.now, private market?: MarketEntry,
-    private archiveVenues?: ReadonlySet<VenueId>) {
+    private archiveVenues?: ReadonlySet<VenueId>, private mode: 'full' | 'trades' = 'full') {
     this.books = new Map(VENUES.map(v => [v.id, new VenueBook(v.id, { guess: !this.depthOnly })]));
     if (market) rememberMarket(market);
     this.recorder = new MarketRecorder(coin);
@@ -149,6 +149,9 @@ export class Market {
   }
 
   private get depthOnly() { return this.archiveVenues !== undefined; }
+  /** Trades mode: trade sockets and lanes only, no books, so a small server can record volume delta cheaply. */
+  private get tradesOnly() { return this.mode === 'trades' && !this.depthOnly; }
+  private get channels(): Channels { return this.depthOnly ? 'books' : this.tradesOnly ? 'trades' : 'all'; }
   private hasFeed(venue: VenueId) {
     return (!this.archiveVenues || this.archiveVenues.has(venue)) && (!this.market || this.market.feeds[venue] !== undefined);
   }
@@ -175,25 +178,25 @@ export class Market {
     const hyperliquidPerp = this.wire('hyperliquid_perp'), coinbaseSpot = this.wire('coinbase_spot');
     const krakenSpot = this.wire('kraken_spot'), bitfinexSpot = this.wire('bitfinex_spot');
     this.startupCandles = REFERENCE_ORDER.find(venue => this.hasFeed(venue));
-    if (!this.depthOnly && this.startupCandles) this.fetchMinutes(this.startupCandles, this.clock());
+    if (!this.depthOnly && !this.tradesOnly && this.startupCandles) this.fetchMinutes(this.startupCandles, this.clock());
     this.checkpoint(Date.now());
     this.openBinance('binance_perp');
     this.openBinance('binance_spot');
-    this.openOther('bybit_perp', bybit.urls(), ws => bybit.subscribe(ws, bybitPerp, 'bybit_perp', this.depthOnly),
+    this.openOther('bybit_perp', bybit.urls(), ws => bybit.subscribe(ws, bybitPerp, 'bybit_perp', this.channels),
       raw => bybit.parse(raw, { coin: bybitPerp }), 20_000, () => '{"op":"ping"}');
-    this.openOther('okx_perp', okx.urls(), ws => okx.subscribe(ws, okxPerp, 'okx_perp', this.depthOnly),
+    this.openOther('okx_perp', okx.urls(), ws => okx.subscribe(ws, okxPerp, 'okx_perp', this.channels),
       raw => this.okxScale > 0 ? okx.parse(raw, { coin: okxPerp, scale: this.okxScale }) : [], 20_000, () => 'ping');
-    this.openOther('bybit_spot', bybit.urls('bybit_spot'), ws => bybit.subscribe(ws, bybitSpot, 'bybit_spot', this.depthOnly),
+    this.openOther('bybit_spot', bybit.urls('bybit_spot'), ws => bybit.subscribe(ws, bybitSpot, 'bybit_spot', this.channels),
       raw => bybit.parse(raw, { coin: bybitSpot, venue: 'bybit_spot' }), 20_000, () => '{"op":"ping"}');
     // OKX spot sizes are base coin already, so there is no contract multiplier to wait for.
-    this.openOther('okx_spot', okx.urls(), ws => okx.subscribe(ws, okxSpot, 'okx_spot', this.depthOnly),
+    this.openOther('okx_spot', okx.urls(), ws => okx.subscribe(ws, okxSpot, 'okx_spot', this.channels),
       raw => okx.parse(raw, { coin: okxSpot, scale: 1, venue: 'okx_spot' }), 20_000, () => 'ping');
-    this.openOther('bitget_perp', bitget.urls(), ws => bitget.subscribe(ws, bitgetPerp, this.depthOnly),
+    this.openOther('bitget_perp', bitget.urls(), ws => bitget.subscribe(ws, bitgetPerp, this.channels),
       raw => bitget.parse(raw, { coin: bitgetPerp }), 30_000, () => 'ping');
-    this.openOther('deribit_perp', deribit.urls(), ws => deribit.subscribe(ws, deribitPerp, this.depthOnly),
+    this.openOther('deribit_perp', deribit.urls(), ws => deribit.subscribe(ws, deribitPerp, this.channels),
       raw => deribit.parse(raw, { coin: deribitPerp, linear: this.market?.feeds.deribit_perp?.linear }),
       undefined, undefined, { reply: deribit.reply });
-    this.openOther('hyperliquid_perp', hyperliquid.urls(), ws => hyperliquid.subscribe(ws, hyperliquidPerp, this.depthOnly),
+    this.openOther('hyperliquid_perp', hyperliquid.urls(), ws => hyperliquid.subscribe(ws, hyperliquidPerp, this.channels),
       raw => {
         const m = decode(raw);
         if (m?.channel === 'activeAssetCtx' && m.data?.coin === hyperliquidPerp && m.data.ctx) {
@@ -206,23 +209,23 @@ export class Market {
         }
         return hyperliquid.parse(raw, { coin: hyperliquidPerp });
       }, 30_000, () => '{"method":"ping"}');
-    if (this.hasFeed('hyperliquid_perp')) this.openRoundedHyperliquid();
+    if (!this.tradesOnly && this.hasFeed('hyperliquid_perp')) this.openRoundedHyperliquid();
     let useRest = false;
-    this.openOther('coinbase_spot', coinbase.urls(), ws => coinbase.subscribe(ws, coinbaseSpot, !useRest, this.depthOnly), raw => {
+    this.openOther('coinbase_spot', coinbase.urls(), ws => coinbase.subscribe(ws, coinbaseSpot, !useRest, this.channels), raw => {
       if (decode(raw)?.type === 'error') useRest = true;
       return coinbase.parse(raw, { coin: coinbaseSpot });
     });
 
-    this.openOther('kraken_spot', kraken.urls(), ws => kraken.subscribe(ws, krakenSpot, this.depthOnly),
+    this.openOther('kraken_spot', kraken.urls(), ws => kraken.subscribe(ws, krakenSpot, this.channels),
       raw => kraken.parse(raw, { coin: krakenSpot }), 30_000, kraken.ping);
     // The chanId map belongs to one connection, so every (re)connect starts a new session.
     let bitfinexSession = bitfinex.session();
-    this.openOther('bitfinex_spot', bitfinex.urls(), ws => { bitfinexSession = bitfinex.session(); bitfinex.subscribe(ws, bitfinexSpot, this.depthOnly); },
+    this.openOther('bitfinex_spot', bitfinex.urls(), ws => { bitfinexSession = bitfinex.session(); bitfinex.subscribe(ws, bitfinexSpot, this.channels); },
       raw => bitfinex.parse(raw, { coin: bitfinexSpot, session: bitfinexSession }), undefined, undefined, { wantsReconnect: bitfinex.wantsReconnect });
 
     const coinbasePoll = new SteadyPoll(10_000);
     const readCoinbase = () => {
-      if (!this.hasFeed('coinbase_spot')) return;
+      if (this.tradesOnly || !this.hasFeed('coinbase_spot')) return;
       if (this.books.get('coinbase_spot')!.ready && !useRest) return;
       if (!coinbasePoll.due(Date.now())) return;
       void coinbase.fetchSnapshot(coinbaseSpot).then(book => {
@@ -231,7 +234,7 @@ export class Market {
         this.events([book]);
       }).catch(() => coinbasePoll.fail(Date.now()));
     };
-    this.every(readCoinbase, 10_000);
+    if (!this.tradesOnly) this.every(readCoinbase, 10_000);
     if (this.hasFeed('okx_perp')) void okx.multiplier(okxPerp).then(scale => {
       if (this.closed || scale === this.okxScale) return;
       this.okxScale = scale;
@@ -241,7 +244,7 @@ export class Market {
     }).catch(() => {});
     const okxPoll = new SteadyPoll(60_000);
     const fillOkx = () => {
-      if (!this.hasFeed('okx_perp') || this.okxScale <= 0) return;
+      if (this.tradesOnly || !this.hasFeed('okx_perp') || this.okxScale <= 0) return;
       if (!okxPoll.due(Date.now())) return;
       void okx.fullBook(okxPerp, this.okxScale).then(snapshot => {
         okxPoll.ok(Date.now());
@@ -250,6 +253,10 @@ export class Market {
         this.updateSupplement(Date.now());
       }).catch(() => okxPoll.fail(Date.now()));
     };
+    if (this.tradesOnly) {
+      this.every(() => this.laneChunk(), 1000);
+      return;
+    }
     fillOkx();
     this.every(fillOkx, 5000);
     if (this.depthOnly) {
@@ -343,6 +350,7 @@ export class Market {
         }
       },
     }));
+    if (this.tradesOnly) return;
     const book = this.books.get(venue)!;
     let buffer: BookMsg[] = [], revision = 0, connected = false, fetching = false, drifting = false, driftAt = 0;
     const backoff = new SnapshotBackoff();
@@ -476,6 +484,7 @@ export class Market {
   }
 
   private checkpoint(at: number) {
+    if (this.tradesOnly) return;
     this.recorder.checkpoint(at, () => [...this.books.values()].map(book => ({
       state: book.snapshot(), clock: this.clocks.get(book.venue) ?? null,
     })), () => ({ state: this.roundedBook.snapshot(), clock: this.roundedClock ?? null }));
@@ -532,6 +541,14 @@ export class Market {
       if (raw.coin !== this.wire(raw.venue)) continue;
       const event = this.normalize(raw);
       const { venue } = event;
+      if (this.tradesOnly) {
+        if (event.kind !== 'trade') continue;
+        const gate = this.tradeGate.inspect(event, at);
+        if (gate.drop) continue;
+        if (gate.jump) this.tradeBoundary(venue, 'sequence', gate.jump, at);
+        this.lanes.add(event);
+        continue;
+      }
       if (event.kind === 'trade') {
         if (this.depthOnly) continue;
         const gate = this.tradeGate.inspect(event, at);

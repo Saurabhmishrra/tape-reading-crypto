@@ -1,6 +1,6 @@
 // Adapted from tape_reader/normalize.py
 import type { Coin } from '../types';
-import { decode, orders, trade, type FeedEvent } from './types';
+import { decode, orders, trade, type Channels, type FeedEvent } from './types';
 
 const venue = 'hyperliquid_perp';
 export const urls = () => 'wss://api.hyperliquid.xyz/ws';
@@ -11,10 +11,10 @@ export const urls = () => 'wss://api.hyperliquid.xyz/ws';
  */
 export const nSigFigsFor = (coin: Coin) => coin === 'BTC' ? 3 : 4;
 
-export function subscribe(ws: WebSocket, coin: Coin, booksOnly = false) {
-  if (!booksOnly) ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'trades', coin } }));
-  ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'l2Book', coin } }));
-  if (!booksOnly) ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'activeAssetCtx', coin } }));
+export function subscribe(ws: WebSocket, coin: Coin, channels: Channels = 'all') {
+  if (channels !== 'books') ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'trades', coin } }));
+  if (channels !== 'trades') ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'l2Book', coin } }));
+  if (channels === 'all') ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'activeAssetCtx', coin } }));
 }
 
 export function subscribeRounded(ws: WebSocket, coin: Coin) {

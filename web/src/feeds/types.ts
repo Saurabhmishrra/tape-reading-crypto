@@ -1,5 +1,6 @@
 import type { Coin, Liq, Trade, VenueId } from '../types';
 
+export type Channels = 'all' | 'books' | 'trades';
 export type Order = [price: number, size: number];
 export interface BookMsg {
   kind: 'snapshot' | 'delta';

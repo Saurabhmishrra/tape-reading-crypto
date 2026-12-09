@@ -1,12 +1,13 @@
 // Adapted from tape_reader/normalize.py
 import type { Coin } from '../types';
-import { decode, liq, orders, trade, type FeedEvent } from './types';
+import { decode, liq, orders, trade, type Channels, type FeedEvent } from './types';
 
 export type BybitVenue = 'bybit_perp' | 'bybit_spot';
 export const urls = (venue: BybitVenue = 'bybit_perp') =>
   `wss://stream.bybit.com/v5/public/${venue === 'bybit_spot' ? 'spot' : 'linear'}`;
-export function subscribe(ws: WebSocket, coin: Coin, venue: BybitVenue = 'bybit_perp', booksOnly = false) {
-  const args = booksOnly ? [`orderbook.${venue === 'bybit_spot' ? 200 : 1000}.${coin}USDT`] : venue === 'bybit_spot'
+export function subscribe(ws: WebSocket, coin: Coin, venue: BybitVenue = 'bybit_perp', channels: Channels = 'all') {
+  const args = channels === 'books' ? [`orderbook.${venue === 'bybit_spot' ? 200 : 1000}.${coin}USDT`]
+    : channels === 'trades' ? [`publicTrade.${coin}USDT`] : venue === 'bybit_spot'
     ? [`publicTrade.${coin}USDT`, `orderbook.200.${coin}USDT`]
     : [`publicTrade.${coin}USDT`, `allLiquidation.${coin}USDT`, `orderbook.1000.${coin}USDT`];
   ws.send(JSON.stringify({ op: 'subscribe', args }));
