@@ -1,0 +1,83 @@
+import { expect, it, vi } from 'vitest';
+import { CvdSeries } from '../src/data/cvd';
+import { decodeSharedCvd, fetchSharedCvd } from '../src/data/sharedCvd';
+import { cvdPayload } from '../src/server/cvdHistory';
+
+const now = 1_800_000_100_000;
+const base = Math.floor(now / 5000) * 5000;
+const good = () => ({ version: 1, market: 'BTC', bucketMs: 5000, keys: [base - 10_000, base - 5000, base],
+  perp: [1, 2, 3], spot: [4, 5, 6], breaks: [base], end: base + 5000 });
+const bad = (patch: Record<string, unknown>) => () => decodeSharedCvd({ ...good(), ...patch }, 'BTC', now);
+
+function series() {
+  const s = new CvdSeries();
+  const buy = new Float32Array(24), sell = new Float32Array(24);
+  buy[0] = 1234.6; sell[1] = 99.2; buy[13] = 777.7; sell[14] = 5000.4;
+  s.addLanes({ t0: base - 60_000, dt: 1000, n: 2, buy, sell }, VENUE_KINDS);
+  s.addLanes({ t0: base - 20_000, dt: 1000, n: 2, buy, sell }, VENUE_KINDS);
+  return s;
+}
+const VENUE_KINDS = [...Array(6).fill('perp'), ...Array(6).fill('spot')] as ('perp' | 'spot')[];
+
+it('round-trips a server series through the payload', () => {
+  const s = series();
+  const back = decodeSharedCvd(JSON.parse(cvdPayload('BTC', s)), 'BTC', now);
+  const a = back.lines(base - 100_000, base), b = s.lines(base - 100_000, base);
+  expect(a.perp.length).toBe(b.perp.length);
+  a.perp.forEach((p, i) => { expect(p === null).toBe(b.perp[i] === null); if (p) expect(Math.abs(p.v - b.perp[i]!.v)).toBeLessThan(1.01); });
+  a.spot.forEach((p, i) => { if (p) expect(Math.abs(p.v - b.spot[i]!.v)).toBeLessThan(1.01); });
+  expect(back.endT()).toBe(s.endT());
+});
+
+it('accepts an empty series', () => {
+  expect(decodeSharedCvd(JSON.parse(cvdPayload('ETH', new CvdSeries())), 'ETH', now).firstT()).toBeNull();
+});
+
+it('accepts a good payload and drops unknown breaks', () => {
+  const s = decodeSharedCvd({ ...good(), breaks: [base, 42] }, 'BTC', now);
+  expect(s.firstT()).toBe(base - 10_000);
+  expect((s.toJSON() as { breaks: number[] }).breaks).toEqual([base]);
+});
+
+it('rejects bad headers and rows', () => {
+  expect(bad({ version: 2 })).toThrow('Invalid CVD history');
+  expect(() => decodeSharedCvd(good(), 'ETH', now)).toThrow('Invalid CVD history');
+  expect(() => decodeSharedCvd(null, 'BTC', now)).toThrow('Invalid CVD history');
+  expect(bad({ bucketMs: 1000 })).toThrow();
+  expect(bad({ perp: [1, 2] })).toThrow();
+  expect(bad({ spot: [4, 5] })).toThrow();
+  expect(bad({ keys: 'x' })).toThrow();
+  expect(bad({ keys: [base - 5000, base - 10_000, base] })).toThrow();
+  expect(bad({ keys: [base - 5000, base - 5000, base] })).toThrow();
+  expect(bad({ keys: [base - 10_000, base - 5000, base + 1] })).toThrow();
+  expect(bad({ keys: [base - 10_000.5, base - 5000, base] })).toThrow();
+  expect(bad({ keys: [base - 9 * 3_600_000, base - 5000, base] })).toThrow();
+  expect(bad({ keys: [base - 10_000, base - 5000, base + 120_000] })).toThrow();
+  expect(bad({ perp: [1, 2, NaN] })).toThrow();
+  expect(bad({ perp: [1, 2, null] })).toThrow();
+  expect(bad({ spot: [1, 2, 2e12] })).toThrow();
+  expect(bad({ perp: [1, 2, '3'] })).toThrow();
+  expect(bad({ breaks: 'x' })).toThrow();
+  expect(bad({ end: 'x' })).toThrow();
+  expect(bad({ end: base - 1 })).toThrow();
+  expect(bad({ end: null })).toThrow();
+  const n = 8 * 3600 / 5 + 3;
+  expect(bad({ keys: Array.from({ length: n }, (_, i) => base - (n - 1 - i) * 5000), perp: Array(n).fill(0), spot: Array(n).fill(0) })).toThrow();
+});
+
+it('requests the cvd series and skips unsupported markets', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(now);
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(good()));
+  const s = await fetchSharedCvd('BTC', fetcher, 'https://example.test/depth/');
+  expect(s?.firstT()).toBe(base - 10_000);
+  await fetchSharedCvd('BTC', fetcher, 'https://example.test/depth');
+  expect(String(fetcher.mock.calls[0]?.[0])).toBe('https://example.test/depth/BTC?series=cvd');
+  expect(String(fetcher.mock.calls[1]?.[0])).toBe('https://example.test/depth/BTC?series=cvd');
+  await expect(fetchSharedCvd('SOL', fetcher, 'https://example.test/depth')).resolves.toBeNull();
+  await expect(fetchSharedCvd('BTC', fetcher, '')).resolves.toBeNull();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  const fail = vi.fn<typeof fetch>().mockResolvedValue(new Response('x', { status: 500 }));
+  await expect(fetchSharedCvd('BTC', fail, 'https://example.test/depth')).rejects.toThrow('500');
+  vi.useRealTimers();
+});

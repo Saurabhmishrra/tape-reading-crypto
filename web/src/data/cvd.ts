@@ -62,6 +62,8 @@ export class CvdSeries {
 
   firstT(): number | null { return this.keys.length ? this.keys[0]! : null; }
 
+  endT(): number | null { return this.end; }
+
   toJSON(): unknown {
     const saved: Saved = {
       bucketMs: this.bucketMs, keepMs: this.keepMs, keys: this.keys, perp: this.perp, spot: this.spot,
