@@ -85,10 +85,37 @@ export function valueAt(series: PaneSeries | undefined, t: number | null): numbe
 }
 
 /**
+ * Snapshot series sampled more coarsely than the view (open interest every 5 minutes in a 1m view) have no or one
+ * point inside it. Carry the last point before the view forward as a flat line across it, so the line draws and the
+ * title shows the latest value. A view with two or more points is returned unchanged.
+ */
+export function carrySnapshots(spec: PaneSpec, view: { t0: number; t1: number }): PaneSpec {
+  let changed = false;
+  const series = spec.series.map(sr => {
+    if (!sr.snapshot || sr.real) return sr;
+    let before: { t: number; v: number } | null = null;
+    const inside: Array<{ t: number; v: number }> = [];
+    for (const p of sr.points) {
+      if (!p) continue;
+      if (p.t < view.t0) before = p;
+      else if (p.t <= view.t1) inside.push(p);
+    }
+    if (inside.length >= 2) return sr;
+    const first = before ?? inside[0];
+    if (!first) return sr;
+    changed = true;
+    const last = inside.at(-1) ?? first;
+    return { ...sr, points: [{ t: view.t0, v: first.v }, ...inside, { t: view.t1, v: last.v }] };
+  });
+  return changed ? { ...spec, series } : spec;
+}
+
+/**
  * Draws one pane into its slot: the title row (name, source and the value at the crosshair or the latest), the plot
  * on the map's time clock, scale ticks and a latest-value tag in the gutter, a zero line, the crosshair and breaks.
  */
-export function drawPane(slot: PaneSlot, view: MapViewDetail, spec: PaneSpec, hoverT: number | null): void {
+export function drawPane(slot: PaneSlot, view: MapViewDetail, rawSpec: PaneSpec, hoverT: number | null): void {
+  const spec = carrySnapshots(rawSpec, view);
   const rect = slot.el.getBoundingClientRect();
   const w = Math.max(1, Math.round(rect.width || slot.el.clientWidth));
   const h = Math.max(1, Math.round(rect.height || slot.el.clientHeight));

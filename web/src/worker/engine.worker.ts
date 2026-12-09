@@ -47,6 +47,7 @@ const MAX_PENDING_ABSORBS = 200;
 /** Venues with no sequence number: a book that stays stale this long is resubscribed (through the gap throttle). */
 const REFERENCE_HOLD_TICKS = 3;
 const CHART_CANDLE_LIMIT = 300;
+const SHORT_KEEP_MS = SHORT_CANDLE_LIMIT * SHORT_CANDLE_MS; // 15 minutes: older short bars are never sent
 const MINUTE_MS = 60_000;
 const MAX_PENDING_SWEEPS = 200;
 const STALE_RESUBSCRIBE = new Set<VenueId>(['kraken_spot', 'bitfinex_spot']);
@@ -671,10 +672,11 @@ export class Market {
       this.prints.push(event);
       if (this.prints.length > 1000) this.prints.shift();
     }
-    if (event.venue !== this.reference && event.venue !== this.displayedCandleVenue) return;
+    // Every venue keeps 5-second bars, so a reference handover shows the new venue's full short history.
     if (Date.now() - event.t > 10_000) return;
-    this.builder(event.venue).onTick(event.t, event.px, event.usd);
     this.shortBuilder(event.venue).onTick(event.t, event.px, event.usd);
+    if (event.venue !== this.reference && event.venue !== this.displayedCandleVenue) return;
+    this.builder(event.venue).onTick(event.t, event.px, event.usd);
     this.candleDirty = true;
     if (event.venue !== this.reference) return;
     if (!this.latest || event.t >= this.latest.t) this.latest = event;
@@ -706,7 +708,7 @@ export class Market {
         const candles = this.builder(venue).candles().slice(-CHART_CANDLE_LIMIT);
         if (candles.length) {
           this.displayedCandleVenue = venue;
-          this.send({ kind: 'candles', coin, venue, candles, short: this.shortBuilder(venue).raw().map(c => ({ ...c })) });
+          this.send({ kind: 'candles', coin, venue, candles, short: this.shortBuilder(venue).raw().filter(c => c.t >= now - SHORT_KEEP_MS) });
         }
       }
       this.candleDirty = false;

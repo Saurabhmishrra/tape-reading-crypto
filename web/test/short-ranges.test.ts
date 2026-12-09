@@ -191,3 +191,44 @@ describe('range buttons and short-candle drawing', () => {
     expect(spanOf()).toBeGreaterThanOrEqual(60_000); // never below the 1m floor
   });
 });
+
+import { carrySnapshots, type PaneSpec } from '../src/ui/panes/pane';
+
+describe('snapshot panes in short views', () => {
+  const spec = (pts: Array<{ t: number; v: number }>): PaneSpec =>
+    ({ title: 'OI', format: String, series: [{ snapshot: true, points: pts }] });
+  it('carries the last earlier point flat across a view with no points', () => {
+    const out = carrySnapshots(spec([{ t: 0, v: 5 }, { t: 300_000, v: 7 }]), { t0: 400_000, t1: 460_000 });
+    expect(out.series[0]!.points).toEqual([{ t: 400_000, v: 7 }, { t: 460_000, v: 7 }]);
+  });
+  it('leaves views with two or more points, and views before the data, unchanged', () => {
+    const s = spec([{ t: 0, v: 5 }, { t: 300_000, v: 7 }, { t: 600_000, v: 8 }]);
+    expect(carrySnapshots(s, { t0: -10, t1: 700_000 })).toBe(s);
+    expect(carrySnapshots(s, { t0: -100_000, t1: -50_000 })).toBe(s);
+  });
+});
+
+describe('price floors in short windows', () => {
+  it('a 1m window auto-fits to at least 8 bins but no tighter, and 30m keeps its old floor', () => {
+    const col = (t: number) => ({ t, p0: 76_000, bin: 10, bids: new Float32Array(4).fill(5), asks: new Float32Array(4).fill(5) }) as never;
+    const make = (windowMs: number) => {
+      vi.stubGlobal('requestAnimationFrame', () => 1);
+      vi.stubGlobal('cancelAnimationFrame', () => {});
+      vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+      const canvas = document.createElement('canvas');
+      canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 400, width: 800, height: 400, x: 0, y: 0, toJSON() {} });
+      const map = new MapRenderer(canvas, 'live');
+      map.setTimeWindow(windowMs);
+      map.pushColumn(col(Date.now()));
+      map.setPrice(77_000);
+      map.setCandles([{ t: Math.floor(Date.now() / MIN) * MIN, o: 77_000, h: 77_005, l: 76_995, c: 77_000, v: 1 }]);
+      const v = (map as unknown as { view: View }).view;
+      return v.p1 - v.p0;
+    };
+    const short = make(MIN), long = make(30 * MIN);
+    expect(short).toBeGreaterThanOrEqual(80);
+    expect(short).toBeLessThan(120);
+    expect(long).toBeGreaterThan(400); // mid * .003 * 2 for BTC, unchanged
+    vi.unstubAllGlobals();
+  });
+});

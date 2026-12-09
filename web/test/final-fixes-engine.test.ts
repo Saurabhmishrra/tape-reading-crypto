@@ -248,3 +248,48 @@ describe('A7: a malformed scorecard row cannot reach gradeLevels', () => {
     expect(result.scorecard!.rows.every(r => r && typeof r === 'object')).toBe(true);
   });
 });
+
+it('keeps 5 s candles for every venue: a handover sends the new venue its full short history, and no stale bars', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.UTC(2026, 11, 7, 12));
+  vi.stubGlobal('WebSocket', FakeSocket);
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
+  posted.length = 0;
+  const market = new Market('BTC') as any;
+  try {
+    const trade = (venue: VenueId, t: number, px: number) =>
+      ({ venue, coin: 'BTC', t, px, usd: 100, side: 'buy' }) as Trade;
+    market.reference = 'okx_perp';
+    market.hadReference = true;
+    market.displayedCandleVenue = 'okx_perp';
+    // 60 s of ticks, one a second, on both venues, with the clock following.
+    for (let i = 0; i < 60; i++) {
+      const now = Date.now();
+      market.onTrade(trade('okx_perp', now, 100 + i));
+      market.onTrade(trade('bitget_perp', now, 200 + i));
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    market.builder('bitget_perp').seed([{ t: Date.now() - 120_000, o: 200, h: 201, l: 199, c: 200, v: 1 }]); // its 1m klines
+    // Hand over: bitget becomes the displayed venue.
+    market.reference = 'bitget_perp';
+    market.displayedCandleVenue = 'bitget_perp';
+    market.candleDirty = true;
+    posted.length = 0;
+    market.flush();
+    const msg = posted.find((m: any) => m.kind === 'candles') as any;
+    expect(msg.venue).toBe('bitget_perp');
+    expect(msg.short.length).toBeGreaterThanOrEqual(12);
+    expect(msg.short[0].o).toBe(200);
+    // A venue that went quiet sends nothing older than 15 minutes.
+    await vi.advanceTimersByTimeAsync(16 * 60_000);
+    market.candleDirty = true;
+    posted.length = 0;
+    market.flush();
+    const later = posted.find((m: any) => m.kind === 'candles') as any;
+    expect(later.short).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.stubGlobal('self', globalThis);
+  }
+});

@@ -32,6 +32,8 @@ export interface MapHooks {
 }
 
 const MIN_AXIS_W = 69;
+const MIN_PRICE_BINS = 20; // the smallest price span a manual zoom reaches, in bins
+const SHORT_MIN_BINS = 8; // the same for windows up to 5 minutes (and the auto-fit floor)
 const SWEEP_R = [5, 7, 10] as const; // triangle half-size by USD step
 const SWEEP_HOVER_PX = 8;
 const AXIS_H = 4; // a thin gutter: the shared time axis below the panes carries the time labels
@@ -55,9 +57,9 @@ export const NICE_SEC = [5, 10, 15, 30, ...NICE_MIN.map(m => m * 60)];
 /** The grid step in ms for a span and a target spacing: whole seconds under a minute, else the minute steps. */
 export const timeStepMs = (spanMs: number, plotPx: number, gridPx = 120) =>
   niceStep(spanMs / 1000 / (plotPx / gridPx), NICE_SEC) * 1000;
-/** A tick or crosshair label: HH:MM:SS when the step is under a minute, else HH:MM. */
 /** A crosshair or tooltip time: seconds are shown in 1m/5m views (span up to 5 minutes). */
 export const istHover = (ms: number, spanMs: number) => spanMs <= 5 * 60_000 ? istHms(ms) : istHm(ms);
+/** A tick label: HH:MM:SS when the step is under a minute, else HH:MM. */
 export const istLabel = (ms: number, stepMs: number) => stepMs < 60_000 ? istHms(ms) : istHm(ms);
 export const niceStep = (target: number, steps: number[]) => steps.find((s) => s >= target) ?? steps[steps.length - 1]!;
 const priceStep = (range: number, rows: number) => {
@@ -337,8 +339,10 @@ export class MapRenderer {
       visible = true;
     }
     const mid = (low + high) / 2;
-    const half = visible ? Math.max((high - low) * .8, mid * .003)
-      : Math.min(fallbackHalf, mid * .0075);
+    // Windows up to 5 minutes move little: the floor is 8 bins (4 each side), not ~0.3-0.75 % of price.
+    const tight = this.receivedColumn && candleMsFor(this.timeWindow) !== CANDLE_MS ? SHORT_MIN_BINS * this.bin / 2 : 0;
+    const half = visible ? Math.max((high - low) * .8, tight || mid * .003)
+      : tight || Math.min(fallbackHalf, mid * .0075);
     let p0 = mid - half, p1 = mid + half;
     if (this.layers.levels) {
       const reach = anchor * NEARBY_LEVEL_DISTANCE;
@@ -603,7 +607,7 @@ export class MapRenderer {
       if (e.shiftKey) {
         this.autoPrice = false;
         const pa = this.pAt(y);
-        const minSpan = 20 * this.bin;
+        const minSpan = this.minPriceSpan(v.t1 - v.t0);
         let k = f;
         if ((v.p1 - v.p0) * k < minSpan) k = minSpan / (v.p1 - v.p0);
         v.p0 = pa - (pa - v.p0) * k; v.p1 = pa + (v.p1 - pa) * k;
@@ -673,11 +677,16 @@ export class MapRenderer {
     c.style.cursor = 'crosshair';
   }
 
+  /** The smallest price span for a time window: 8 bins up to 5 minutes, else 20. */
+  private minPriceSpan(windowMs: number): number {
+    return (candleMsFor(windowMs) !== CANDLE_MS ? SHORT_MIN_BINS : MIN_PRICE_BINS) * this.bin;
+  }
+
   /** Scale price around the view's centre as the pointer drags the axis (down widens), turning auto off. */
   private scalePrice(a: { y: number; view: View }): void {
     const dv = a.view;
     const centre = (dv.p0 + dv.p1) / 2;
-    const minSpan = 20 * this.bin;
+    const minSpan = this.minPriceSpan(this.view.t1 - this.view.t0);
     const span = Math.max(minSpan, (dv.p1 - dv.p0) * Math.exp((this.mouse!.y - a.y) * 0.005));
     this.autoPrice = false;
     this.view.p0 = centre - span / 2;
