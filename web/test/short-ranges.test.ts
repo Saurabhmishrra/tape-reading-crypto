@@ -232,3 +232,74 @@ describe('price floors in short windows', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('levels and dimmed minute history in short views', () => {
+  let frames: Array<() => void> = [];
+  const flush = () => { const run = frames; frames = []; for (const f of run) f(); };
+  let rects: Array<{ x: number; w: number; alpha: number }> = [];
+  beforeEach(() => {
+    frames = []; rects = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => { frames.push(cb); return frames.length; });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const state: Record<string, unknown> = { globalAlpha: 1 };
+    const saved: number[] = [];
+    const fn: any = new Proxy(function () {}, {
+      get: (_t, k) => {
+        if (k === 'measureText') return () => ({ width: 10 });
+        if (k === 'strokeRect') return (x: number, _y: number, w: number) => { rects.push({ x, w, alpha: state.globalAlpha as number }); };
+        if (k === 'save') return () => { saved.push(state.globalAlpha as number); };
+        if (k === 'restore') return () => { state.globalAlpha = saved.pop() ?? 1; };
+        if (typeof k === 'string' && k in state) return state[k];
+        return fn;
+      },
+      set: (_t, k, v) => { state[k as string] = v; return true; },
+      apply: () => fn,
+    });
+    HTMLCanvasElement.prototype.getContext = (() => fn) as never;
+  });
+  afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = ''; });
+
+  const mount = () => {
+    const canvas = document.createElement('canvas');
+    document.body.append(canvas);
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 400, width: 800, height: 400, x: 0, y: 0, toJSON() {} });
+    const map = new MapRenderer(canvas, 'live');
+    return { map, view: () => (map as unknown as { view: View }).view };
+  };
+  const level = (price: number) => ({ id: 'l', type: 'pivot', scope: null, coin: 'BTC', price, lo: price, hi: price, side: 'support',
+    source: 'hyperliquid', name: 'PDH', far: null, usd: null, grade: { state: 'random', d: 0, n: 100, source: 'ref' } }) as never;
+  const fit = (windowMs: number) => {
+    const { map, view } = mount();
+    map.setTimeWindow(windowMs);
+    map.pushColumn({ t: Date.now(), p0: 47_000, bin: 10, bids: new Float32Array(4).fill(5), asks: new Float32Array(4).fill(5) } as never);
+    map.setPrice(47_500);
+    const t = Math.floor(Date.now() / MIN) * MIN;
+    map.setCandles([{ t, o: 47_500, h: 47_505, l: 47_495, c: 47_500, v: 1 }], [{ t: Math.floor(Date.now() / 5000) * 5000, o: 47_500, h: 47_505, l: 47_495, c: 47_500, v: 1 }]);
+    map.setLevels([level(47_310)], 47_500);
+    return view().p1 - view().p0;
+  };
+
+  it('a 1m view ignores a level 190 away; a 30m view still widens to include it', () => {
+    expect(fit(MIN)).toBeLessThan(150);
+    expect(fit(30 * MIN)).toBeGreaterThan(190);
+  });
+
+  it('a 5m view draws the minute bars before the first short candle dimmed, then short bars, with no overlap', () => {
+    const { map } = mount();
+    const t0 = Math.floor(Date.now() / MIN) * MIN - 2 * MIN; // window start region
+    const firstShort = t0 + 150_000;
+    const minutes = Array.from({ length: 5 }, (_, i) => ({ t: t0 + (i - 1) * MIN, o: 100, h: 101, l: 99, c: 100.5, v: 1 }));
+    const short = Array.from({ length: 6 }, (_, i) => ({ t: firstShort + i * 5_000, o: 100, h: 101, l: 99, c: 100.2, v: 1 }));
+    map.setCandles(minutes as never, short as never);
+    map.setView({ t0, t1: t0 + 300_000, p0: 98, p1: 102 });
+    (map as unknown as { timeWindow: number }).timeWindow = 300_000;
+    flush(); rects = []; map.draw();
+    const dimmed = rects.filter(r => r.alpha < 1), full = rects.filter(r => r.alpha === 1);
+    // minutes ending at or before t0+150 s and inside the view: those at t0 and t0+60; not the one at t0+120 (holds the first short bar)
+    expect(dimmed).toHaveLength(2);
+    expect(full).toHaveLength(2); // 6 short bars of 5 s merge into two 15 s bars
+    const dimRight = Math.max(...dimmed.map(r => r.x + r.w));
+    expect(dimRight).toBeLessThanOrEqual(Math.min(...full.map(r => r.x)) + 1);
+  });
+});

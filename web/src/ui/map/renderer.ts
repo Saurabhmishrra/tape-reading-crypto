@@ -338,13 +338,20 @@ export class MapRenderer {
       high = Math.max(high, bar.h);
       visible = true;
     }
+    for (const bar of this.dimHistory(this.timeWindow)) {
+      if (bar.t + CANDLE_MS <= t1 - this.timeWindow || bar.t >= t1) continue;
+      low = Math.min(low, bar.l);
+      high = Math.max(high, bar.h);
+      visible = true;
+    }
     const mid = (low + high) / 2;
     // Windows up to 5 minutes move little: the floor is 8 bins (4 each side), not ~0.3-0.75 % of price.
     const tight = this.receivedColumn && candleMsFor(this.timeWindow) !== CANDLE_MS ? SHORT_MIN_BINS * this.bin / 2 : 0;
     const half = visible ? Math.max((high - low) * .8, tight || mid * .003)
       : tight || Math.min(fallbackHalf, mid * .0075);
     let p0 = mid - half, p1 = mid + half;
-    if (this.layers.levels) {
+    // Up to 5 minutes the fit comes from the bars and trades in view; levels draw only if they land inside it.
+    if (this.layers.levels && candleMsFor(this.timeWindow) === CANDLE_MS) {
       const reach = anchor * NEARBY_LEVEL_DISTANCE;
       let below = -Infinity, above = Infinity;
       for (const level of this.levels) {
@@ -958,10 +965,30 @@ export class MapRenderer {
     g.stroke();
   }
 
+  /**
+   * In a short view, the 1-minute candles that end at or before the first short candle: they fill the left side
+   * that the page has no short bars for. The minute holding the first short candle stays empty.
+   */
+  private dimHistory(windowMs: number): Candle[] {
+    const first = this.shortCandles[0];
+    if (candleMsFor(windowMs) === CANDLE_MS || !first) return [];
+    return this.candles.filter(c => c.t + CANDLE_MS <= first.t);
+  }
+
   private drawCandles(g: CanvasRenderingContext2D, p: Plot): void {
     const { t0, t1 } = this.view;
     const { bars, ms } = this.drawn(t1 - t0);
-    if (!bars.length) return;
+    const dim = this.dimHistory(t1 - t0);
+    if (dim.length) {
+      g.save(); g.globalAlpha = 0.45;
+      this.drawBars(g, p, dim, CANDLE_MS);
+      g.restore();
+    }
+    if (bars.length) this.drawBars(g, p, bars, ms);
+  }
+
+  private drawBars(g: CanvasRenderingContext2D, p: Plot, bars: Candle[], ms: number): void {
+    const { t0, t1 } = this.view;
     const bodyWidth = Math.max(5, Math.min(22, ms / (t1 - t0) * p.w * .42));
     for (const c of bars) {
       const start = Math.max(t0, c.t), end = Math.min(t1, c.t + ms);

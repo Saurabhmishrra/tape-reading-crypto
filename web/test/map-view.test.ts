@@ -111,6 +111,7 @@ describe('map:view', () => {
 
   it('fits the closest published levels on either side without zooming out to distant levels', () => {
     const { map } = mount();
+    map.setTimeWindow(30 * 60_000); // levels widen the fit only beyond 5 minutes
     const view = () => (map as unknown as { view: View }).view;
     const level = (price: number): GradedLevel => ({ id: String(price), type: 'pivot', scope: null, coin: 'BTC',
       price, lo: price, hi: price, side: price < 47_635 ? 'support' : 'resistance', source: 'hyperliquid',

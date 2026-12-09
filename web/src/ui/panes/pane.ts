@@ -93,19 +93,24 @@ export function carrySnapshots(spec: PaneSpec, view: { t0: number; t1: number })
   let changed = false;
   const series = spec.series.map(sr => {
     if (!sr.snapshot || sr.real) return sr;
-    let before: { t: number; v: number } | null = null;
-    const inside: Array<{ t: number; v: number }> = [];
-    for (const p of sr.points) {
-      if (!p) continue;
-      if (p.t < view.t0) before = p;
-      else if (p.t <= view.t1) inside.push(p);
+    let beforeAt = -1, inside = 0;
+    sr.points.forEach((p, i) => {
+      if (!p) return;
+      if (p.t < view.t0) beforeAt = i;
+      else if (p.t <= view.t1) inside++;
+    });
+    // Only carry from a real earlier point: a view that starts before the data is left alone.
+    if (beforeAt < 0 || inside >= 2) return sr;
+    const rest: PaneSeries['points'] = [];
+    for (const p of sr.points.slice(beforeAt + 1)) {
+      if (p && p.t > view.t1) break;
+      rest.push(p);
     }
-    if (inside.length >= 2) return sr;
-    const first = before ?? inside[0];
-    if (!first) return sr;
+    const lastReal = [...rest].reverse().find(p => p) ?? sr.points[beforeAt]!;
     changed = true;
-    const last = inside.at(-1) ?? first;
-    return { ...sr, points: [{ t: view.t0, v: first.v }, ...inside, { t: view.t1, v: last.v }] };
+    const points: PaneSeries['points'] = [{ t: view.t0, v: sr.points[beforeAt]!.v }, ...rest];
+    if (points.at(-1) !== null) points.push({ t: view.t1, v: lastReal.v });
+    return { ...sr, points };
   });
   return changed ? { ...spec, series } : spec;
 }
