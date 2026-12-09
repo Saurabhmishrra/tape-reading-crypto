@@ -105,12 +105,15 @@ export class VenueBook {
     if (this.guess) {
       // Receipt time, so ages share the page's clock whatever the venue's own timestamps say.
       const now = Date.now();
+      // A stored capture can hold a non-Map here (older ones saved `{}`); treat that as no counts.
+      const bidCounts = m.counts?.bids instanceof Map ? m.counts.bids : undefined;
+      const askCounts = m.counts?.asks instanceof Map ? m.counts.asks : undefined;
       if (m.kind === 'snapshot') {
-        this.guess.sync('bid', this.bids, now, m.counts?.bids, before?.bid ?? null);
-        this.guess.sync('ask', this.asks, now, m.counts?.asks, before?.ask ?? null);
+        this.guess.sync('bid', this.bids, now, bidCounts, before?.bid ?? null);
+        this.guess.sync('ask', this.asks, now, askCounts, before?.ask ?? null);
       } else {
-        for (const [px] of m.bids) this.guess.set('bid', px, this.bids.get(px) ?? 0, now, m.counts?.bids.get(px), before?.bid ?? null);
-        for (const [px] of m.asks) this.guess.set('ask', px, this.asks.get(px) ?? 0, now, m.counts?.asks.get(px), before?.ask ?? null);
+        for (const [px] of m.bids) this.guess.set('bid', px, this.bids.get(px) ?? 0, now, bidCounts?.get(px), before?.bid ?? null);
+        for (const [px] of m.asks) this.guess.set('ask', px, this.asks.get(px) ?? 0, now, askCounts?.get(px), before?.ask ?? null);
       }
     }
     this.lastSeq = m.seq;

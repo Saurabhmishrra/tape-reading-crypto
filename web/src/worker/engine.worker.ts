@@ -174,6 +174,11 @@ export class Market {
       const convert = ([price, size]: Order): Order => [price / units, size * units];
       normalized.bids = normalized.bids.map(convert);
       normalized.asks = normalized.asks.map(convert);
+      // Count maps are keyed by price, so they move to the converted price with the same expression.
+      if (normalized.counts) {
+        const rekey = (counts: Map<number, number>) => new Map([...counts].map(([price, n]): [number, number] => [price / units, n]));
+        normalized.counts = { bids: rekey(normalized.counts.bids), asks: rekey(normalized.counts.asks) };
+      }
     }
     return normalized;
   }

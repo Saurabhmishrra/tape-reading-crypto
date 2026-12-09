@@ -125,7 +125,7 @@ async function write(chunk: CaptureChunk) {
   });
   const { coin, session, number, start, end } = chunk;
   const pack = (value: unknown): Segment => {
-    const payload = JSON.stringify(value);
+    const payload = JSON.stringify(value, (_key, item) => item instanceof Map ? { $map: [...item] } : item);
     return { coin, session, number, start, end, bytes: payloadBytes(payload) + ENVELOPE_BYTES, payload };
   };
   put(tx, 'chunks', pack(chunk.events), end);
@@ -277,13 +277,19 @@ export async function captureSessions(coin: Coin) {
   });
 }
 
+/** Count maps are stored as `{ $map: [[price, count], ...] }`; older captures hold a bare `{}` there, which the book ignores. */
+function parseEvents(payload: string): CaptureEvent[] {
+  return JSON.parse(payload, (_key, item) => item && typeof item === 'object' && Array.isArray((item as { $map?: unknown }).$map)
+    ? new Map((item as { $map: [number, number][] }).$map) : item) as CaptureEvent[];
+}
+
 interface Anchor { end: number; number: number; index: number }
 
 async function findAnchor(session: string, from: number, to: number): Promise<Anchor | undefined> {
   let anchor: Anchor | undefined, later: Anchor | undefined;
   await readSegments('chunks', 'sessionTime', IDBKeyRange.bound([session, Math.max(0, from)], [session, Infinity]), segment => {
     if (segment.start > to) return false;
-    const data = JSON.parse(segment.payload) as CaptureEvent[];
+    const data = parseEvents(segment.payload);
     for (const [index, event] of data.entries()) {
       if (event.at > to) break;
       if (event.kind !== 'checkpoint') continue;
@@ -295,7 +301,7 @@ async function findAnchor(session: string, from: number, to: number): Promise<An
   });
   if (anchor) return anchor;
   await readSegments('chunks', 'sessionTime', IDBKeyRange.bound([session, 0], [session, Math.max(0, from)]), segment => {
-    const data = JSON.parse(segment.payload) as CaptureEvent[];
+    const data = parseEvents(segment.payload);
     for (let index = data.length - 1; index >= 0; index--) {
       if (data[index]!.kind === 'checkpoint') {
         anchor = { end: segment.end, number: segment.number, index };
@@ -317,7 +323,7 @@ export async function readCapture(session: string, from: number, to: number) {
     if (segment.number < anchor.number) return true;
     if (segment.start > to) return false;
     if (bytes >= maxBytes) { limited = true; return false; }
-    const data = JSON.parse(segment.payload) as CaptureEvent[];
+    const data = parseEvents(segment.payload);
     if (segment.end >= from) bytes += segment.bytes;
     const start = segment.number === anchor.number ? anchor.index : started ? 0 : data.findIndex(event => event.kind === 'checkpoint');
     if (start < 0) return true;
