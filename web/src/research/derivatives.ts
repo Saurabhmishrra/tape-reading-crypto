@@ -3,11 +3,17 @@ import type { Coin } from '../types';
 import type { DerivativeContext } from './types';
 import type { MarketEntry } from '../data/markets';
 
+/** A number only when the raw value is present: Number(null) and Number('') are 0, which would pass as a real reading. */
+function reading(value: unknown) {
+  if (typeof value === 'number') return value;
+  return typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+}
+
 type Metrics = Pick<DerivativeContext, 'oiBase' | 'mark' | 'funding' | 'intervalHours' | 'exchange'>;
 
 export function hyperliquidContext(data: Wire, at: number): DerivativeContext | null {
-  return context('hyperliquid_perp', at, { oiBase: Number(data.openInterest), mark: Number(data.markPx),
-    funding: Number(data.funding), intervalHours: 1, exchange: null });
+  return context('hyperliquid_perp', at, { oiBase: reading(data.openInterest), mark: reading(data.markPx),
+    funding: reading(data.funding), intervalHours: 1, exchange: null });
 }
 
 /** REST backup for the native asset context if its websocket has gone quiet. */
@@ -39,8 +45,8 @@ export async function derivativeSnapshots(coin: Coin, emit: (value: DerivativeCo
         jsonAt('https://fapi.binance.com/fapi/v1/fundingInfo').catch(() => null),
       ]);
       const override = Array.isArray(fundingInfo) ? fundingInfo.find(item => item.symbol === symbol) : null;
-      return context('binance_perp', Date.now(), { oiBase: Number(oi.openInterest), mark: Number(mark.markPrice),
-        funding: Number(mark.lastFundingRate), intervalHours: fundingInfo ? Number(override?.fundingIntervalHours ?? 8) || null : null,
+      return context('binance_perp', Date.now(), { oiBase: reading(oi.openInterest), mark: reading(mark.markPrice),
+        funding: reading(mark.lastFundingRate), intervalHours: fundingInfo ? Number(override?.fundingIntervalHours ?? 8) || null : null,
         exchange: Number(oi.time) && Number(mark.time) ? Math.min(Number(oi.time), Number(mark.time)) : null });
     },
     bybit_perp: async () => {
@@ -48,8 +54,9 @@ export async function derivativeSnapshots(coin: Coin, emit: (value: DerivativeCo
       const d = await jsonAt(`https://api.bybit.com/v5/market/tickers?category=linear&symbol=${symbol}`);
       const row = d.result?.list?.[0];
       if (!row) return null;
-      return context('bybit_perp', Date.now(), { oiBase: Number(row.singleOpenInterest ?? Number(row.openInterest) / 2), mark: Number(row.markPrice),
-        funding: Number(row.fundingRate), intervalHours: Number(row.fundingIntervalHour) || null, exchange: Number(d.time) || null });
+      const single = reading(row.singleOpenInterest);
+      return context('bybit_perp', Date.now(), { oiBase: Number.isNaN(single) ? reading(row.openInterest) / 2 : single, mark: reading(row.markPrice),
+        funding: reading(row.fundingRate), intervalHours: Number(row.fundingIntervalHour) || null, exchange: Number(d.time) || null });
     },
     okx_perp: async () => {
       const swap = `${wire('okx_perp')}-USDT-SWAP`;
@@ -61,8 +68,8 @@ export async function derivativeSnapshots(coin: Coin, emit: (value: DerivativeCo
       ]);
       const o = oi.data?.[0], p = price.data?.[0], f = funding.data?.[0];
       if (!o || !p || !f) return null;
-      return context('okx_perp', Date.now(), { oiBase: Number(o.oiCcy), mark: Number(p.markPx),
-        funding: Number(f.fundingRate), intervalHours: (Number(f.nextFundingTime) - Number(f.fundingTime)) / 3_600_000 || null,
+      return context('okx_perp', Date.now(), { oiBase: reading(o.oiCcy), mark: reading(p.markPx),
+        funding: reading(f.fundingRate), intervalHours: (Number(f.nextFundingTime) - Number(f.fundingTime)) / 3_600_000 || null,
         exchange: Math.min(Number(o.ts), Number(p.ts)) || null });
     },
     bitget_perp: async () => {
@@ -70,18 +77,18 @@ export async function derivativeSnapshots(coin: Coin, emit: (value: DerivativeCo
       const d = await jsonAt(`https://api.bitget.com/api/v2/mix/market/ticker?productType=USDT-FUTURES&symbol=${symbol}`);
       const row = d.data?.[0];
       if (!row || d.code !== '00000') return null;
-      return context('bitget_perp', Date.now(), { oiBase: Number(row.holdingAmount), mark: Number(row.markPrice),
-        funding: Number(row.fundingRate), intervalHours: null, exchange: Number(row.ts) || null });
+      return context('bitget_perp', Date.now(), { oiBase: reading(row.holdingAmount), mark: reading(row.markPrice),
+        funding: reading(row.fundingRate), intervalHours: null, exchange: Number(row.ts) || null });
     },
     deribit_perp: async () => {
       const instrument = `${wire('deribit_perp')}-PERPETUAL`;
       const d = await jsonAt(`https://www.deribit.com/api/v2/public/get_book_summary_by_instrument?instrument_name=${instrument}`);
       const row = d.result?.[0];
       if (!row) return null;
-      const mark = Number(row.mark_price);
-      const oi = Number(row.open_interest);
+      const mark = reading(row.mark_price);
+      const oi = reading(row.open_interest);
       return context('deribit_perp', Date.now(), { oiBase: market?.feeds.deribit_perp?.linear ? oi : oi / mark, mark,
-        funding: Number(row.funding_8h), intervalHours: 8, exchange: Number(row.creation_timestamp) || null });
+        funding: reading(row.funding_8h), intervalHours: 8, exchange: Number(row.creation_timestamp) || null });
     },
   };
   await Promise.allSettled(Object.entries(requests).map(async ([venue, read]) => {

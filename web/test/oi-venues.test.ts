@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { derivativeSnapshots, hyperliquidContext } from '../src/research/derivatives';
 import { fmtCoins, fmtDelta, renderOiTable, mountOiVenues, OiVenueBook } from '../src/ui/panes/oiVenues';
 import type { DerivativeContext } from '../src/research/types';
 
@@ -116,5 +117,35 @@ describe('the table', () => {
     mountOiVenues(host, { demo: true }).update('BTC', [ctx('binance_perp', T, 1)]);
     expect(host.textContent).toContain('No data in demo');
     expect(host.querySelector('table')).toBeNull();
+  });
+});
+
+describe('missing open interest is not a zero reading', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const hl = (openInterest: unknown) => hyperliquidContext({ openInterest, markPx: '100', funding: '0' }, T);
+  it.each([null, undefined, '', 'abc'])('Hyperliquid %j OI is dropped', value => {
+    expect(hl(value)).toBeNull();
+  });
+  it('keeps a genuine zero', () => {
+    expect(hl('0')?.oiBase).toBe(0);
+    expect(hl(0)?.oiBase).toBe(0);
+  });
+  const bybit = async (row: Record<string, unknown>) => {
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (!String(url).includes('bybit')) throw new Error('offline');
+      return { ok: true, json: async () => ({ time: T, result: { list: [{ markPrice: '100', fundingRate: '0', ...row }] } }) };
+    });
+    const seen: DerivativeContext[] = [];
+    await derivativeSnapshots('BTC', value => seen.push(value));
+    return seen.find(value => value.venue === 'bybit_perp');
+  };
+  it.each([null, undefined, '', 'abc'])('Bybit %j OI is dropped', async value => {
+    expect(await bybit({ openInterest: value })).toBeUndefined();
+    expect(await bybit({ singleOpenInterest: value, openInterest: value })).toBeUndefined();
+  });
+  it('Bybit keeps zero and halves the combined figure only as a fallback', async () => {
+    expect((await bybit({ openInterest: '0' }))?.oiBase).toBe(0);
+    expect((await bybit({ openInterest: '10' }))?.oiBase).toBe(5);
+    expect((await bybit({ singleOpenInterest: '7', openInterest: '10' }))?.oiBase).toBe(7);
   });
 });
