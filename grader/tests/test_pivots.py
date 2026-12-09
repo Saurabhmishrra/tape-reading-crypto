@@ -8,13 +8,21 @@ MONDAY = int(datetime(2026, 12, 7, tzinfo=timezone.utc).timestamp() * 1000)
 
 
 class PivotTests(unittest.TestCase):
-    def test_floor_pivots_use_closed_yesterday(self):
+    def test_fibonacci_pivots_use_closed_yesterday(self):
         daily = [(MONDAY - DAY_MS, 100, 110, 90, 105), (MONDAY, 100, 999, 1, 500)]
         values = {r["name"]: r["price"] for r in levels_at("BTC", MONDAY, daily, [], 100)}
-        for name, expected in {"P": 101.6667, "BC": 100, "TC": 103.3333, "R1": 113.3333,
-                               "S1": 93.3333, "R2": 121.6667, "S2": 81.6667,
-                               "R3": 133.3333, "S3": 73.3333}.items():
+        for name, expected in {"P": 101.6667, "BC": 100, "TC": 103.3333, "R1": 109.3067,
+                               "S1": 94.0267, "R2": 114.0267, "S2": 89.3067,
+                               "R3": 121.6667, "S3": 81.6667}.items():
             self.assertAlmostEqual(values[f"daily {name}"], expected, places=4)
+
+    def test_weekly_pivots_use_fibonacci_formula(self):
+        week = [(MONDAY - i * DAY_MS, 100, 102 + i, 98 - i, 100) for i in range(5, 0, -1)]
+        values = {r["name"]: r["price"] for r in levels_at("BTC", MONDAY, week, [], 100)
+                  if r["name"] and r["name"].startswith("weekly ")}
+        for name, expected in {"P": 100, "R1": 105.348, "S1": 94.652, "R2": 108.652,
+                               "S2": 91.348, "R3": 114, "S3": 86}.items():
+            self.assertAlmostEqual(values[f"weekly {name}"], expected, places=4)
 
     def test_weekly_uses_previous_utc_week_and_needs_five_days(self):
         week = [(MONDAY - i * DAY_MS, 100, 102 + i, 98 - i, 100) for i in range(5, 0, -1)]

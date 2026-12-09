@@ -8,10 +8,12 @@ from . import config as cfg
 from .episodes import Candle
 
 
-def floor_pivots(high, low, close):
+def fib_pivots(high, low, close):
+    # Fibonacci pivots; CPR BC/TC are computed separately in levels_at.
     p = (high + low + close) / 3
-    return {"P": p, "R1": 2 * p - low, "R2": p + high - low, "R3": high + 2 * (p - low),
-            "S1": 2 * p - high, "S2": p - high + low, "S3": low - 2 * (high - p)}
+    r = high - low
+    return {"P": p, "R1": p + 0.382 * r, "R2": p + 0.618 * r, "R3": p + 1.000 * r,
+            "S1": p - 0.382 * r, "S2": p - 0.618 * r, "S3": p - 1.000 * r}
 
 
 def make_level(coin, kind, price, mid, name=None, scope=None, lo=None, hi=None, far=None, usd=None):
@@ -73,7 +75,7 @@ def levels_at(coin: str, t_ms: int, daily: list[Candle], m1: list[Candle], price
     yesterday = next((c for c in reversed(completed) if c[0] == day_start - cfg.DAY_MS), None)
     if yesterday is not None:
         _, _, high, low, close = yesterday
-        pivots = floor_pivots(high, low, close)
+        pivots = fib_pivots(high, low, close)
         pivots["BC"] = (high + low) / 2
         pivots["TC"] = 2 * pivots["P"] - pivots["BC"]
         levels.extend(make_level(coin, "pivot", px, price, f"daily {name}") for name, px in pivots.items())
@@ -83,7 +85,7 @@ def levels_at(coin: str, t_ms: int, daily: list[Candle], m1: list[Candle], price
     if len(previous_week) >= cfg.MIN_WEEK_DAYS:
         high, low, close = max(c[2] for c in previous_week), min(c[3] for c in previous_week), previous_week[-1][4]
         levels.extend(make_level(coin, "pivot", px, price, f"weekly {name}")
-                      for name, px in floor_pivots(high, low, close).items())
+                      for name, px in fib_pivots(high, low, close).items())
         levels.extend(make_level(coin, "stop_pool", px, price, name) for name, px in (("PWH", high), ("PWL", low)))
 
     levels.extend(make_level(coin, "stop_pool", px, price, name) for name, px in equal_levels(m1, t_ms, price))
