@@ -70,7 +70,7 @@ ladderCell.className = 'ladder';
 ladderCell.setAttribute('aria-label', 'Book and levels');
 const tapeCell = document.createElement('section');
 tapeCell.className = 'tape';
-tapeCell.setAttribute('aria-label', 'The tape');
+tapeCell.setAttribute('aria-label', 'Tape');
 const eventsCell = document.createElement('section');
 eventsCell.className = 'events';
 eventsCell.setAttribute('aria-label', 'Events');

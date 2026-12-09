@@ -380,7 +380,7 @@ describe('TapeList', () => {
     const t = mount();
     expect(t.chips().map(c => c.textContent)).toEqual(['All', '$25K+']);
     expect(t.chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
-    expect(t.root.querySelector('h2')!.textContent).toBe('The tape');
+    expect(t.root.querySelector('h2')!.textContent).toBe('Tape');
     const e = mount('BTC', 'events');
     expect(e.chips().map(c => c.textContent)).toEqual(['All', 'Sweeps']);
     expect(e.chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['true', 'false']);

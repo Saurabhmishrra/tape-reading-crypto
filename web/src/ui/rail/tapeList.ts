@@ -39,7 +39,7 @@ export class TapeList {
 
   constructor(root: HTMLElement, private readonly store: Store, private readonly mode: TapeMode = 'trades') {
     this.filter = this.defaultFilter();
-    root.innerHTML = `<div class="panel-h"><h2>${mode === 'trades' ? 'The tape' : 'Events'}</h2>
+    root.innerHTML = `<div class="panel-h"><h2>${mode === 'trades' ? 'Tape' : 'Events'}</h2>
       <div class="chips" role="group" aria-label="Filter"></div></div><div class="tlist"></div>`;
     this.list = root.querySelector('.tlist')!;
     this.empty = document.createElement('div');
