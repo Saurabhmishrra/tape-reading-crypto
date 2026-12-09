@@ -9,11 +9,12 @@ import type { GradedLevel } from '../map/renderer';
 import { fmtPx } from './format';
 import { gradeLine } from './notes';
 import type { BinOrders } from '../../engine/ladder';
+import { istHm } from '../map/renderer';
 
 export type LadderSnapshot = Msg<'ladder'>;
 const MINUS = '−';
 /** Shown on hover over "Orders estimated". */
-export const ORDERS_NOTE = "Each exchange's orders are guessed from changes in its book, then pooled. Checked for an hour against real orders on Bitfinex and Bitstamp (8 Dec 2026): it found each side's biggest order about 98% of the time; splitting rows by exact price alone found it about 94%. Binance doesn't publish its orders, so its guess can't be checked. Busy books are guessed less well. Hyperliquid counts each price as one order.";
+export const ORDERS_NOTE = "Each exchange's orders are guessed from changes in its book, then pooled. Checked for an hour against real orders on Bitfinex and Bitstamp (8 Dec 2026): it found each side's biggest order about 98% of the time; splitting rows by exact price alone found it about 94%. Binance doesn't publish its orders, so its guess can't be checked. Busy books are guessed less well. Shading shows how long each guessed order has rested: faint just placed, solid at 5 minutes or more. Orders already there when the page opened, or that came into view as price moved, count from when they were first seen. Hyperliquid reports how many orders sit at each price, and their sizes are still guessed.";
 /** An order narrower than this share (percent of the cell) merges into the rest sliver. */
 const MIN_SLIVER_PCT = 2;
 const HALF = 40;
@@ -122,16 +123,46 @@ function bandEl(b: BandView, extra: { pinned?: { price: string; dist: string }; 
   return d;
 }
 
+const AGE_FULL_S = 300, AGE_SCALE_S = 5;
+const AGE_DENOM = Math.log(1 + AGE_FULL_S / AGE_SCALE_S);
+
+/** Sliver alpha for an order resting `ageMs`: faint when just placed, solid from 5 minutes (log ramp). */
+export function ageAlpha(ageMs: number, biggest: boolean): number {
+  const f = Math.min(1, Math.max(0, Math.log(1 + Math.max(0, ageMs) / 1000 / AGE_SCALE_S) / AGE_DENOM));
+  return biggest ? 0.55 + 0.45 * f : 0.25 + 0.45 * f;
+}
+
+/** "42s", "6m 40s", "1h 12m". */
+export function fmtAge(ageMs: number): string {
+  const s = Math.max(0, Math.floor(ageMs / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+/** Tooltip for a cell's biggest order. Age is left out when unknown (since null). */
+export function orderTip(big: BinOrders['top'][number], now: number): string {
+  const venue = VENUES[big[1]]?.label;
+  const base = `Biggest order ${fmtUsd(big[0])}${venue ? ` on ${venue}` : ''}`;
+  const since = big[2];
+  if (since === null || since === undefined) return base;
+  return big[3] ? `${base} · resting since before ${istHm(since)}` : `${base} · resting ${fmtAge(now - since)}`;
+}
+
 /** One sliver per order (biggest first), then the rest; orders under MIN_SLIVER_PCT of the cell merge into it. */
-function slivers(o: BinOrders | undefined, barPct: number, top: boolean | undefined): HTMLElement[] {
+export function slivers(o: BinOrders | undefined, barPct: number, top: boolean | undefined, side: 'bid' | 'ask', now: number): HTMLElement[] {
   const total = o ? o.top.reduce((a, [u]) => a + u, 0) + o.rest : 0;
   if (!o || !(total > 0)) { const i = el('i'); i.style.width = '100%'; return [i]; }
   const out: HTMLElement[] = [];
   let rest = o.rest;
-  o.top.forEach(([usd], k) => {
+  o.top.forEach(([usd, , since], k) => {
     if (!(k === 0 && top) && barPct * usd / total < MIN_SLIVER_PCT) { rest += usd; return; }
     const i = el('i', k === 0 && top ? 'top' : '');
     i.style.width = `${(100 * usd / total).toFixed(2)}%`;
+    if (since !== null && since !== undefined) {
+      const big = k === 0 && !!top, a = ageAlpha(now - since, big).toFixed(3);
+      i.style.background = side === 'bid' ? `rgba(31,203,122,${a})` : `rgba(242,71,91,${a})`;
+    }
     out.push(i);
   });
   if (rest > 0) { const i = el('i', 'rest'); i.style.width = `${(100 * rest / total).toFixed(2)}%`; out.push(i); }
@@ -143,6 +174,7 @@ export interface LadderOpts { coin: string; refTitle: string }
 /** Draws the rows into `body` (replaces its children). */
 export function drawLadder(body: HTMLElement, rows: LadderRow[], o: LadderOpts): void {
   const nodes: HTMLElement[] = [];
+  const now = Date.now();
   for (const r of rows) {
     if (r.kind === 'pinned') {
       const pct = `${r.distPct >= 0 ? '+' : MINUS}${Math.abs(r.distPct).toFixed(2)}%`;
@@ -159,12 +191,11 @@ export function drawLadder(body: HTMLElement, rows: LadderRow[], o: LadderOpts):
         const orders = side === 'bid' ? r.bidOrders : r.askOrders;
         const bar = el('div', 'bar');
         bar.style.width = `${pct.toFixed(1)}%`;
-        bar.append(...slivers(orders, pct, side === 'bid' ? r.bidTop : r.askTop));
+        bar.append(...slivers(orders, pct, side === 'bid' ? r.bidTop : r.askTop, side, now));
         cell.append(bar, el('em', 'num', fmtUsd(usd)));
         const big = orders?.top[0];
         if (big) {
-          const venue = VENUES[big[1]]?.label;
-          cell.dataset.tip = `Biggest order ${fmtUsd(big[0])}${venue ? ` on ${venue}` : ''}`;
+          cell.dataset.tip = orderTip(big, now);
         }
       }
       if (side === 'bid') row.append(cell, el('div', 'p num', fmtPx(o.coin, r.price)));

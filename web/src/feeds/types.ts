@@ -16,6 +16,8 @@ export interface BookMsg {
   source?: 'rest';
   precision?: 'native' | 'rounded';
   checksum?: { expected: number; bids: string[]; asks: string[] };
+  /** Real number of orders at each price (Hyperliquid l2Book, native precision only). */
+  counts?: { bids: Map<number, number>; asks: Map<number, number> };
 }
 export type FeedEvent = BookMsg | ({ kind: 'trade' } & Trade) | ({ kind: 'liquidation' } & Liq);
 

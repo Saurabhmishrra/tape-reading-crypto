@@ -83,12 +83,14 @@ export class VenueBook {
     this.assign(this.asks, m.asks, this.checksum?.asks, m.checksum?.asks);
     this.trim();
     if (this.guess) {
+      // Receipt time, so ages share the page's clock whatever the venue's own timestamps say.
+      const now = Date.now();
       if (m.kind === 'snapshot') {
-        this.guess.load('bid', this.bids);
-        this.guess.load('ask', this.asks);
+        this.guess.sync('bid', this.bids, now, m.counts?.bids);
+        this.guess.sync('ask', this.asks, now, m.counts?.asks);
       } else {
-        for (const [px] of m.bids) this.guess.set('bid', px, this.bids.get(px) ?? 0);
-        for (const [px] of m.asks) this.guess.set('ask', px, this.asks.get(px) ?? 0);
+        for (const [px] of m.bids) this.guess.set('bid', px, this.bids.get(px) ?? 0, now, m.counts?.bids.get(px));
+        for (const [px] of m.asks) this.guess.set('ask', px, this.asks.get(px) ?? 0, now, m.counts?.asks.get(px));
       }
     }
     this.lastSeq = m.seq;
@@ -143,8 +145,8 @@ export class VenueBook {
     this.clear();
     this.assign(this.bids, state.bids);
     this.assign(this.asks, state.asks);
-    this.guess?.load('bid', this.bids);
-    this.guess?.load('ask', this.asks);
+    this.guess?.load('bid', this.bids, state.t || Date.now());
+    this.guess?.load('ask', this.asks, state.t || Date.now());
     this.t = state.t;
     this.precision = state.precision;
     this.lastSeq = state.lastSeq;
@@ -197,6 +199,16 @@ export class VenueBook {
     }
     const extra = sizes.get(px);
     return extra === undefined ? [] : [extra];
+  }
+
+  /**
+   * Age stamps for `orders(side, px)`, same order: `since` ms, or `-since` where the order's true start is unknown.
+   * undefined when the sizes have no known age: a price only the OKX extension supplies, a book with the guess off,
+   * or a price the book does not hold.
+   */
+  orderStamps(side: BookSide, px: number): readonly number[] | undefined {
+    if (!this.linked || this.needsSnapshot || !this.guess) return undefined;
+    return this.guess.stamps(side, px);
   }
 
   bestBid() { return this.levels('bid')[0]?.[0] ?? null; }

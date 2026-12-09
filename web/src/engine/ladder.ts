@@ -9,22 +9,24 @@ const TRADED_S = 300;
 
 export const ORDER_HALF = 15;
 export const ORDER_TOP = 12;
-export interface BinOrders { top: [usd: number, venue: number][]; rest: number }
+/** `since` is when the order was first seen (ms), null when its age is unknown; `early`: it may have rested longer (since is then a lower bound). */
+export type TopOrder = [usd: number, venue: number, since?: number | null, early?: boolean];
+export interface BinOrders { top: TopOrder[]; rest: number }
 export interface LadderOrders { lo: number; bids: (BinOrders | null)[]; asks: (BinOrders | null)[] }
 export interface LadderBins { p0: number; bin: number; bids: number[]; asks: number[]; orders?: LadderOrders }
 
 const VENUE_INDEX = new Map<VenueId, number>(VENUES.map((v, i) => [v.id, i]));
 
 /** Running top ORDER_TOP orders of one bin side, plus the bin total. Only an order that makes the cut is allocated. */
-interface Acc { top: [number, number][]; total: number; n: number }
+interface Acc { top: TopOrder[]; total: number; n: number }
 
-function accept(a: Acc, usd: number, venue: number) {
+function accept(a: Acc, usd: number, venue: number, since: number | null, early: boolean) {
   a.total += usd;
   a.n++;
   const top = a.top;
   if (top.length >= ORDER_TOP && usd <= top[ORDER_TOP - 1]![0]) return;
   let k = top.length < ORDER_TOP ? top.length : ORDER_TOP - 1;
-  if (top.length < ORDER_TOP) top.push([usd, venue]); else top[k] = [usd, venue];
+  if (top.length < ORDER_TOP) top.push([usd, venue, since, early]); else top[k] = [usd, venue, since, early];
   while (k > 0 && top[k - 1]![0] < usd) { const t = top[k - 1]!; top[k - 1] = top[k]!; top[k] = t; k--; }
 }
 
@@ -56,7 +58,11 @@ export function ladderBins(books: Iterable<VenueBook>, coin: Coin, mid: number):
         cells[i]! += px * size;
         if (i < lo || i > hi) continue;
         const list = into[i - lo]!;
-        for (const s of book.orders(side, px)) accept(list, px * s, v);
+        const sizes = book.orders(side, px), stamps = book.orderStamps(side, px);
+        for (let k = 0; k < sizes.length; k++) {
+          const st = stamps?.[k];
+          accept(list, px * sizes[k]!, v, st === undefined ? null : Math.abs(st), st !== undefined && st < 0);
+        }
       }
     }
   }

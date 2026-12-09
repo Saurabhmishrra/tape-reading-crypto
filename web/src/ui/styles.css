@@ -247,6 +247,8 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .cell.ask .bar i { background: rgba(242, 71, 91, .42); }
 .cell.bid .bar i.top { background: rgba(31, 203, 122, .95); }
 .cell.ask .bar i.top { background: rgba(242, 71, 91, .95); }
+.cell.bid .bar i.top { box-shadow: inset 0 0 0 1px rgb(31, 203, 122); }
+.cell.ask .bar i.top { box-shadow: inset 0 0 0 1px rgb(242, 71, 91); }
 .cell.bid .bar i.rest { background: rgba(31, 203, 122, .2); }
 .cell.ask .bar i.rest { background: rgba(242, 71, 91, .2); }
 .cell em { position: absolute; top: -2px; font-style: normal; color: var(--muted); font-size: 10px; text-shadow: 0 0 3px var(--deck), 0 0 2px var(--deck); }

@@ -30,7 +30,17 @@ export function parse(raw: string, { coin, precision = 'native' }: { coin: Coin;
   const d = m?.data;
   if (m?.channel === 'l2Book' && d?.coin === coin && Array.isArray(d.levels)) {
     const side = (idx: number) => orders(d.levels[idx]?.map((o: Record<string, unknown>) => [o.px, o.sz]));
-    return [{ kind: 'snapshot', venue, coin, t: +d.time, precision, bids: side(0), asks: side(1) }];
+    const counts = (idx: number) => {
+      const out = new Map<number, number>();
+      if (precision !== 'native') return out;
+      for (const o of d.levels[idx] ?? []) {
+        const px = Number(o?.px), n = Number(o?.n);
+        if (Number.isFinite(px) && px > 0 && Number.isFinite(n) && n >= 1) out.set(px, n);
+      }
+      return out;
+    };
+    return [{ kind: 'snapshot', venue, coin, t: +d.time, precision, bids: side(0), asks: side(1),
+      ...(precision === 'native' && { counts: { bids: counts(0), asks: counts(1) } }) }];
   }
   return [];
 }

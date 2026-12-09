@@ -228,7 +228,9 @@ describe('ladder', () => {
     expect(sum(L.bids)).toBeCloseTo(sum(col.bids), 0);
     expect(sum(L.asks)).toBeCloseTo(sum(col.asks), 0);
   });
-  it('orders: the largest guessed orders per bin, sorted by USD, with the venue index', () => {
+  it('orders: the largest guessed orders per bin, sorted by USD, with the venue index, since and early', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_700_000_000_000);
     const a = book('okx_perp', [[99_995, 1]], [[100_005, 1]]);
     const b = book('bybit_perp', [[99_996, 3]], [[100_006, 1]]);
     const L = ladderBins([a, b], 'BTC', 100_000), o = L.orders!;
@@ -237,12 +239,13 @@ describe('ladder', () => {
     const i = Math.floor((99_995 - L.p0) / 10);
     const cell = o.bids[i - o.lo]!;
     expect(cell.top).toEqual([
-      [3 * 99_996, VENUES.findIndex(v => v.id === 'bybit_perp')],
-      [99_995, VENUES.findIndex(v => v.id === 'okx_perp')],
+      [3 * 99_996, VENUES.findIndex(v => v.id === 'bybit_perp'), 1_700_000_000_000, true],
+      [99_995, VENUES.findIndex(v => v.id === 'okx_perp'), 1_700_000_000_000, true],
     ]);
     expect(cell.rest).toBe(0);
     expect(o.asks[Math.floor((100_005 - L.p0) / 10) - o.lo]!.top).toHaveLength(2);
     expect(o.bids[0]).toBeNull();
+    vi.useRealTimers();
   });
   it('orders: rest is the bin total minus the kept top 12', () => {
     const bids: [number, number][] = [];
@@ -272,8 +275,8 @@ describe('ladder', () => {
     a.extend({ kind: 'snapshot', venue: 'okx_perp', coin: 'BTC', t: 1, seq: 1, bids: [[99_900, 7]], asks: [[100_150, 8]] } as never);
     const L = ladderBins([a], 'BTC', 100_000), o = L.orders!;
     const okx = VENUES.findIndex(v => v.id === 'okx_perp');
-    expect(o.bids[Math.floor((99_900 - L.p0) / 10) - o.lo]!.top).toEqual([[7 * 99_900, okx]]);
-    expect(o.asks[Math.floor((100_150 - L.p0) / 10) - o.lo]!.top).toEqual([[8 * 100_150, okx]]);
+    expect(o.bids[Math.floor((99_900 - L.p0) / 10) - o.lo]!.top).toEqual([[7 * 99_900, okx, null, false]]);
+    expect(o.asks[Math.floor((100_150 - L.p0) / 10) - o.lo]!.top).toEqual([[8 * 100_150, okx, null, false]]);
   });
   it('orders: no books gives all-null arrays and does not throw', () => {
     const L = ladderBins([], 'BTC', 100_000);
