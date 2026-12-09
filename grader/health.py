@@ -5,6 +5,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from .config import MINUTE_MS
 from .contract import validate
 
 FRESHNESS_MS = 15 * 60_000
@@ -18,8 +19,10 @@ def assess(bundle, now_ms):
     if (bundle["version"] != 1 or bundle["run_ms"] != start or score["generated_ms"] != start
             or not start <= levels["generated_ms"] <= end <= now_ms + 60_000):
         raise ValueError("files belong to different grading runs")
+    if meta["watermark_ms"] + MINUTE_MS > end:
+        raise ValueError("closed-candle watermark had not closed when the run ended")
     age_ms = max(0, now_ms - end)
-    candle_age_ms = max(0, now_ms - (meta["watermark_ms"] + 60_000))
+    candle_age_ms = max(0, now_ms - (meta["watermark_ms"] + MINUTE_MS))
     return {"status": "stale" if max(age_ms, candle_age_ms) > FRESHNESS_MS else "ok",
             "run_ms": start, "publication_age_s": age_ms // 1000, "closed_candle_age_s": candle_age_ms // 1000}
 
