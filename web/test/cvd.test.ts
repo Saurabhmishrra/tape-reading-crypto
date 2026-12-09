@@ -32,6 +32,20 @@ describe('CvdSeries', () => {
     expect(restored.toJSON().coverage).toEqual([65, 1, 0]);
   });
 
+  it('a newest bucket still empty (its first 250 ms chunk had no trades) does not blank the live reading', () => {
+    const s = new CvdSeries();
+    s.addLanes(chunk(T, 20, (_, v) => v === 0 || v === 6 ? [2, 1] : [0, 0]), kinds);
+    s.addLanes(chunk(T + 5000, 1, () => [0, 0]), kinds); // the next bucket has just opened
+    const { perp, spot } = s.lines(T - 60_000, T + 60_000);
+    expect(last(perp)).toEqual({ t: T + 5000, v: 20 });
+    expect(last(spot)).toEqual({ t: T + 5000, v: 20 });
+    expect(s.coverageAt(null)).toBe(65); // the bucket that held data, not 0
+    // a crosshair reading at the open bucket stays exact, and a finished empty bucket is still a gap
+    expect(s.coverageAt(T + 5250)).toBe(0);
+    s.addLanes(chunk(T + 5250, 19, () => [0, 0]), kinds);
+    expect(last(s.lines(T - 60_000, T + 60_000).perp)).toBeNull();
+  });
+
   it('perp and spot CVD sum lanes by venue kind', () => {
     const s = new CvdSeries();
     // venue 0 (perp): buy 100 sell 40; venue 1 (perp): buy 10 sell 30; venue 6 (spot): buy 5 sell 25; venue 9 (spot): buy 50 sell 0

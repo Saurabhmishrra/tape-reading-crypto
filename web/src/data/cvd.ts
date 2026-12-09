@@ -71,10 +71,16 @@ export class CvdSeries {
       const key = this.keys[i]!;
       if (i > lo && this.breaks.has(key)) { perp.push(null); spot.push(null); }
       const coverage = this.coverage[i]!;
+      if (coverage === 0 && this.forming(i)) continue; // the newest bucket has not seen a trade yet: not a gap, just early
       perp.push(coverage === null || (coverage & PERPS) ? { t: key + this.bucketMs, v: p } : null);
       spot.push(coverage === null || (coverage & SPOTS) ? { t: key + this.bucketMs, v: s } : null);
     }
     return { perp, spot };
+  }
+
+  /** The newest bucket while lanes have not yet covered all of it (it opens with a chunk that may hold no trades). */
+  private forming(i: number): boolean {
+    return i === this.keys.length - 1 && this.end !== null && this.end < this.keys[i]! + this.bucketMs;
   }
 
   /** The next lanes chunk starts a new segment, however small the gap (a restart is never joined silently). */
@@ -86,7 +92,8 @@ export class CvdSeries {
 
   /** Bucket ending at the cursor, or the latest bucket for the live legend. */
   coverageAt(t: number | null) {
-    const i = t === null ? this.keys.length - 1 : this.keys.indexOf(this.keyOf(t - 1));
+    let i = t === null ? this.keys.length - 1 : this.keys.indexOf(this.keyOf(t - 1));
+    if (t === null && i > 0 && this.coverage[i] === 0 && this.forming(i)) i--; // live: the latest bucket that holds data
     return i < 0 ? undefined : this.coverage[i];
   }
 
