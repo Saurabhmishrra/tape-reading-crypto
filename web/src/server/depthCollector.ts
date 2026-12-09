@@ -72,7 +72,7 @@ async function restoreCvd(coin: Market) {
   }
   let reason = '';
   const series = restoreCvdText(text, coin, Date.now(), why => { reason = why; });
-  if (series) cvd.set(coin, series);
+  if (series) { series.breakNext(); cvd.set(coin, series); }
   else console.error(`Ignoring saved ${coin} CVD file: ${reason}`);
 }
 

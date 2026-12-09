@@ -123,3 +123,37 @@ it('starts a new segment when lanes resume after downtime', () => {
   const { perp } = s.lines(now - 700_000, now + 100_000);
   expect(perp.some(p => p === null)).toBe(true);
 });
+
+it('rejects an end far in the future, an end past the last bucket, and too many breaks', () => {
+  expect(bad({ end: now + 24 * 3_600_000 })).toThrow('Invalid CVD history');
+  expect(bad({ end: base + 5000 + 5000 })).toThrow('Invalid CVD history');
+  expect(bad({ end: base + 5000 + 1 })).toThrow('Invalid CVD history');
+  expect(bad({ breaks: Array(6000).fill(base) })).toThrow('Invalid CVD history');
+});
+
+it('a payload with a bad perp or spot value is cleaned to 0 for that bucket and still decodes', () => {
+  const s = new CvdSeries();
+  const buy = new Float32Array(12), sell = new Float32Array(12);
+  buy[0] = 100;
+  for (let i = 0; i < 4; i++) s.addLanes({ t0: base - 20_000 + i * 5000, dt: 1000, n: 1, buy, sell }, VENUE_KINDS);
+  const raw = s.toJSON() as { perp: number[]; spot: number[] };
+  raw.perp[0] = NaN; raw.perp[1] = Infinity; raw.spot[2] = 1e13;
+  const back = decodeSharedCvd(JSON.parse(cvdPayload('BTC', s)), 'BTC', now);
+  const j = back.toJSON() as { perp: number[]; spot: number[] };
+  expect(j.perp.slice(0, 2)).toEqual([0, 0]);
+  expect(j.spot[2]).toBe(0);
+  expect(j.perp[2]).toBe(100);
+});
+
+it('breakNext marks a break at the next chunk even for a gap under 15 s', () => {
+  const s = new CvdSeries();
+  const buy = new Float32Array(12), sell = new Float32Array(12);
+  s.addLanes({ t0: base, dt: 1000, n: 1, buy, sell }, VENUE_KINDS);
+  s.addLanes({ t0: base + 6000, dt: 1000, n: 1, buy, sell }, VENUE_KINDS);
+  expect((s.toJSON() as { breaks: number[] }).breaks).toEqual([]);
+  s.breakNext();
+  s.addLanes({ t0: base + 12_000, dt: 1000, n: 1, buy, sell }, VENUE_KINDS);
+  expect((s.toJSON() as { breaks: number[] }).breaks).toEqual([base + 10_000]);
+  s.addLanes({ t0: base + 17_000, dt: 1000, n: 1, buy, sell }, VENUE_KINDS);
+  expect((s.toJSON() as { breaks: number[] }).breaks).toEqual([base + 10_000]);
+});

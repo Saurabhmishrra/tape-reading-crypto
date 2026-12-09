@@ -53,6 +53,34 @@ describe('CvdSeries.stitch', () => {
     expect(lastV(out)).toBeCloseTo(1000 + 14, 3);
   });
 
+  it('a server end in the future is clamped to now', () => {
+    const server = series(T, 10, 100);
+    server.addLanes(chunk(T + 50_000, 20, 1), kinds);
+    const out = CvdSeries.stitch(server, new CvdSeries(), T + 20_000);
+    expect(out.endT()).toBe(T + 20_000);
+    expect(lastV(out)).toBeCloseTo(400, 3);
+  });
+
+  it('a local hole break at key X is not copied; a first local key 60 s after X still gets one', () => {
+    const server = series(T, 10, 100); // X = T+50000
+    const local = series(T, 1, 0);
+    local.addLanes(chunk(T + 50_000, 20, 7), kinds); // 45 s hole: break at T+50000 == X
+    expect((local.toJSON() as { breaks: number[] }).breaks).toEqual([T + 50_000]);
+    const out = CvdSeries.stitch(server, local);
+    expect((out.toJSON() as { breaks: number[] }).breaks).toEqual([]);
+    const far = CvdSeries.stitch(server, series(T + 110_000, 1, 7));
+    expect((far.toJSON() as { breaks: number[] }).breaks).toEqual([T + 110_000]);
+  });
+
+  it('stitching an already stitched series again keeps the totals', () => {
+    const server = series(T, 10, 100);
+    const local = series(T + 50_000, 4, 7);
+    const once = CvdSeries.stitch(server, local);
+    const twice = CvdSeries.stitch(server, once);
+    expect(lastV(twice)).toBeCloseTo(1000 + 28, 3);
+    expect(twice.endT()).toBe(once.endT());
+  });
+
   it('empty local gives the server up to X', () => {
     const server = series(T, 10, 100);
     server.addLanes(chunk(T + 50_000, 4, 1000), kinds);
@@ -133,20 +161,166 @@ describe('cvd panes server history', () => {
     expect(fetchHistory).toHaveBeenCalledTimes(2);
   });
 
-  it('a rejected fetch keeps local data and retries once', async () => {
+  it('a rejected fetch keeps local data and retries with backoff 5 s, 10 s, 20 s', async () => {
     const fetchHistory = vi.fn(async () => { throw new Error('down'); });
     const { panes } = mount(fetchHistory);
     panes.setCoin('BTC');
     await flush();
     panes.ingest('BTC', chunk(T, 20, 1));
     expect(fetchHistory).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(5000);
-    await flush();
+    vi.advanceTimersByTime(4999); await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1); await flush();
     expect(fetchHistory).toHaveBeenCalledTimes(2);
-    vi.advanceTimersByTime(60_000);
-    await flush();
-    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(10_000); await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(20_000); await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(4);
+    vi.advanceTimersByTime(40_000); await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(5);
+    vi.advanceTimersByTime(60_000); await flush(); // capped at 60 s from here on
+    expect(fetchHistory).toHaveBeenCalledTimes(6);
     expect(panes.series().firstT()).toBe(T);
+  });
+
+  it('wake: the first fetch fails, a trigger inside the throttle is not lost, backoff retries until the hole is filled', async () => {
+    let calls = 0;
+    const fetchHistory = vi.fn(async () => {
+      calls++;
+      if (calls >= 2 && calls < 4) throw new Error('wifi still down');
+      return series(T - 600_000, 150, 100); // covers to T+150000
+    });
+    const { panes } = mount(fetchHistory);
+    panes.setCoin('BTC');
+    await flush();
+    panes.ingest('BTC', chunk(T, 20, 1));
+    t += 120_000; // asleep
+    panes.ingest('BTC', chunk(T + 120_000, 20, 1)); // hole: fetch #2 starts and fails
+    await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    expect(panes.series().lines(0, Infinity).perp.some(p => p === null)).toBe(true);
+    void panes.refresh(); // the visibility trigger lands inside the throttle: it must stay owed
+    await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(5000); await flush(); // #3 fails
+    expect(fetchHistory).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(10_000); await flush(); // #4 succeeds
+    expect(fetchHistory).toHaveBeenCalledTimes(4);
+    expect(panes.series().lines(0, Infinity).perp.some(p => p === null)).toBe(false);
+    expect(panes.series().firstT()).toBe(T - 600_000);
+    expect(lastV(panes.series())).toBeCloseTo(144 * 100 + 20, 3);
+    vi.advanceTimersByTime(30_000); await flush(); // no more retries before the follow-up
+    expect(fetchHistory).toHaveBeenCalledTimes(4);
+  });
+
+  it('a hole-caused stitch is followed by one more fetch 45 s later, and no further', async () => {
+    const fetchHistory = vi.fn(async () => series(T - 600_000, 150, 100));
+    const { panes } = mount(fetchHistory);
+    panes.setCoin('BTC');
+    await flush();
+    panes.ingest('BTC', chunk(T, 20, 1));
+    t += 120_000;
+    panes.ingest('BTC', chunk(T + 120_000, 20, 1));
+    await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(44_999); await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(1); await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(120_000); await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(3);
+  });
+
+  it('a stitch over an already stitched series keeps the totals and is saved to IndexedDB', async () => {
+    const first = T - 600_000;
+    const fetchHistory = vi.fn(async () => series(first, 150, 100));
+    const { panes } = mount(fetchHistory);
+    t = T + 200_000; // past the server end, so the stitch is not clamped
+    panes.setCoin('BTC');
+    await flush();
+    const total1 = lastV(panes.series());
+    t += 11_000;
+    await panes.refresh();
+    await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    expect(lastV(panes.series())).toBeCloseTo(total1, 3);
+    const { loadCvd } = await import('../src/data/cvdStore');
+    const saved = await loadCvd('BTC');
+    expect(saved?.firstT()).toBe(first);
+    expect(lastV(saved!)).toBeCloseTo(total1, 3);
+  });
+
+  it('a null reply clears the owed fetch and never retries', async () => {
+    const fetchHistory = vi.fn(async () => null);
+    const { panes } = mount(fetchHistory);
+    panes.setCoin('BTC');
+    await flush();
+    vi.advanceTimersByTime(300_000 - 1); await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it('a coin switch cancels the backoff timer', async () => {
+    const fetchHistory = vi.fn(async (c: string) => { if (c === 'BTC') throw new Error('down'); return null; });
+    const { panes } = mount(fetchHistory);
+    panes.setCoin('BTC');
+    await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(1);
+    panes.setCoin('ETH');
+    await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(250_000); await flush();
+    expect(fetchHistory.mock.calls.filter(c => c[0] === 'BTC')).toHaveLength(1);
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('an online event triggers a fetch', async () => {
+    const fetchHistory = vi.fn(async () => series(T - 600_000, 10, 100));
+    const { panes } = mount(fetchHistory);
+    panes.setCoin('BTC');
+    await flush();
+    t += 11_000;
+    window.dispatchEvent(new Event('online'));
+    await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes every 5 minutes while visible and not while hidden', async () => {
+    const fetchHistory = vi.fn(async () => series(T - 600_000, 10, 100));
+    const { panes } = mount(fetchHistory);
+    panes.setCoin('BTC');
+    await flush();
+    let state = 'hidden';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    t += 300_000;
+    vi.advanceTimersByTime(300_000); await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(1);
+    state = 'visible';
+    t += 300_000;
+    vi.advanceTimersByTime(300_000); await flush();
+    expect(fetchHistory).toHaveBeenCalledTimes(2);
+    delete (document as unknown as Record<string, unknown>).visibilityState;
+  });
+
+  it('the title counts from the view start when history covers it, else from the first data time', async () => {
+    const covering = vi.fn(async () => series(T - 7_200_000, 10, 100));
+    const a = mount(covering);
+    a.panes.setCoin('BTC');
+    await flush(); await flush();
+    expect(a.stack.slots[0]!.title.textContent).toContain(`net since ${istHm(T - 3_600_000)}`);
+    document.body.innerHTML = '';
+    const later = vi.fn(async () => series(T - 600_000, 10, 100));
+    const b = mount(later);
+    b.panes.setCoin('ETH');
+    await flush(); await flush();
+    expect(b.stack.slots[0]!.title.textContent).toContain(`Perp CVD · all perp venues · net since ${istHm(T - 600_000)}`);
+  });
+
+  it('netSince re-bases to the point at or just before the view start and keeps breaks', async () => {
+    const { netSince } = await import('../src/ui/panes/cvdPanes');
+    const pts = [{ t: 1000, v: 50 }, { t: 2000, v: 70 }, null, { t: 3000, v: 90 }];
+    const out = netSince(pts, 2500);
+    expect(out).toEqual([{ t: 1000, v: -20 }, { t: 2000, v: 0 }, null, { t: 3000, v: 20 }]);
+    expect(netSince(pts, 0)[0]).toEqual({ t: 1000, v: 0 }); // history starts after the view
   });
 
   it('demo never calls fetchHistory', async () => {

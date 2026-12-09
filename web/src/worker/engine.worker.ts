@@ -37,6 +37,9 @@ import type { Absorb, CaptureEvent, DerivativeContext } from '../research/types'
 import type { FeedStatus, WorkerIn, WorkerOut } from './protocol';
 
 const MAX_AGE = 23 * 60 * 60_000;
+const STALE_MS = 90_000;
+const WATCHDOG_EVERY_MS = 30_000;
+const AGE_LOG_EVERY_MS = 5 * 60_000;
 const DAY = 24 * 60 * 60_000;
 const DEPTH_LEVELS = 8;
 const HIDDEN_STOP_MS = 10 * 60_000;
@@ -85,6 +88,8 @@ export class Market {
   private lastContext = new Map<VenueId, number>();
   private gaps = new Set<VenueId>();
   private sockets: ReconnectingSocket[] = [];
+  /** Trades mode: last message time per venue socket, for the stale-socket watchdog. */
+  private watched = new Map<VenueId, { socket: ReconnectingSocket; at: number }>();
   private gates = new Map<VenueId, { gate: GapReconnect; socket: ReconnectingSocket }>();
   private liveAt = new Map<VenueId, number>();
   private openedAt = Date.now();
@@ -255,6 +260,8 @@ export class Market {
     };
     if (this.tradesOnly) {
       this.every(() => this.laneChunk(), 1000);
+      this.every(() => this.watchdog(), WATCHDOG_EVERY_MS);
+      this.every(() => this.logAges(), AGE_LOG_EVERY_MS);
       return;
     }
     fillOkx();
@@ -319,6 +326,30 @@ export class Market {
     this.persist();
   }
 
+  /** Trades mode: a socket that is up but silent for 90 s (half-open, or its subscription dropped) is reconnected. */
+  private watchdog(now = Date.now()) {
+    for (const [venue, w] of this.watched) {
+      if (w.socket.status !== 'up' || now - w.at < STALE_MS) continue;
+      w.at = now; // give the new connection its own 90 s
+      console.log(`${this.coin} ${venue}: no message for ${STALE_MS / 1000}s, reconnecting`);
+      w.socket.reconnect();
+    }
+  }
+
+  private logAges(now = Date.now()) {
+    const ages = [...this.watched].map(([venue, w]) => `${venue}=${Math.round((now - w.at) / 1000)}s`);
+    console.log(`${this.coin} trades last message age: ${ages.join(' ')}`);
+  }
+
+  private watch(venue: VenueId, socket: ReconnectingSocket) {
+    if (this.tradesOnly) this.watched.set(venue, { socket, at: Date.now() });
+  }
+
+  private heard(venue: VenueId) {
+    const w = this.watched.get(venue);
+    if (w) w.at = Date.now();
+  }
+
   private every(fn: () => void, ms: number) {
     this.timers.push(setInterval(fn, ms));
   }
@@ -340,16 +371,20 @@ export class Market {
     const coin = this.wire(venue), endpoint = binance.urls(coin, venue);
     const context = { coin, venue };
     let tradesUp = false;
-    if (!this.depthOnly) this.sockets.push(new ReconnectingSocket(endpoint.trades, {
-      onMessage: raw => this.events(binance.parse(raw, context)), maxAgeMs: MAX_AGE,
-      onStatus: state => {
-        if (state === 'up') tradesUp = true;
-        if (state === 'down' && tradesUp) {
-          tradesUp = false;
-          this.tradeBoundary(venue, 'reconnect');
-        }
-      },
-    }));
+    if (!this.depthOnly) {
+      const trades: ReconnectingSocket = new ReconnectingSocket(endpoint.trades, {
+        onMessage: raw => { this.heard(venue); this.events(binance.parse(raw, context)); }, maxAgeMs: MAX_AGE,
+        onStatus: state => {
+          if (state === 'up') { tradesUp = true; this.heard(venue); }
+          if (state === 'down' && tradesUp) {
+            tradesUp = false;
+            this.tradeBoundary(venue, 'reconnect');
+          }
+        },
+      });
+      this.sockets.push(trades);
+      this.watch(venue, trades);
+    }
     if (this.tradesOnly) return;
     const book = this.books.get(venue)!;
     let buffer: BookMsg[] = [], revision = 0, connected = false, fetching = false, drifting = false, driftAt = 0;
@@ -429,13 +464,14 @@ export class Market {
     const socket: ReconnectingSocket = new ReconnectingSocket(url, {
       onOpen, pingMs, ping,
       onMessage: raw => {
+        this.heard(venue);
         const answer = extra.reply?.(raw);
         if (answer) socket.send(answer);
         if (extra.wantsReconnect?.(raw)) gate.request();
         if (this.events(parse(raw))) gate.request();
       },
       onStatus: state => {
-        if (state === 'up') connected = true;
+        if (state === 'up') { connected = true; this.heard(venue); }
         if (state === 'down' && connected) {
           connected = false;
           this.clear(venue, 'reconnect');
@@ -446,6 +482,7 @@ export class Market {
     if (venue === 'okx_perp') this.okxSocket = socket;
     this.gates.set(venue, { gate, socket });
     this.sockets.push(socket);
+    this.watch(venue, socket);
   }
 
   private openRoundedHyperliquid() {

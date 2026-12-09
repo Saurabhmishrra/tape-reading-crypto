@@ -191,7 +191,7 @@ describe('CVD panes', () => {
     expect(total(panes)).toBe(20 * 10 * 6 + 20 * 6);
   });
 
-  it('titles read "all perp venues since HH:MM" and show the signed value at the hover time', async () => {
+  it('titles read "all perp venues · net since HH:MM" and show the signed value at the hover time', async () => {
     const { stack, panes } = mount();
     panes.setCoin('DBTC');
     await panes.ready();
@@ -199,18 +199,18 @@ describe('CVD panes', () => {
     panes.ingest('DBTC', chunk(T + 5000, 20, () => [0, 30]));
     flush();
     const since = istHm(T);
-    expect(stack.slots[0]!.title.textContent).toContain(`Perp CVD · all perp venues since ${since}`);
-    expect(stack.slots[1]!.title.textContent).toContain(`Spot CVD · all spot venues since ${since}`);
-    // latest perp = 6*200 - 6*600 = -2400 => −$2K
-    expect(stack.slots[0]!.title.textContent).toContain('−$2K');
-    // hovering inside the first bucket shows its value
+    expect(stack.slots[0]!.title.textContent).toContain(`Perp CVD · all perp venues · net since ${since}`);
+    expect(stack.slots[1]!.title.textContent).toContain(`Spot CVD · all spot venues · net since ${since}`);
+    // cumulative: +1200 then -2400; re-based on the first plotted point (+1200) the latest is -3600 => −$4K
+    expect(stack.slots[0]!.title.textContent).toContain('−$4K');
+    // hovering inside the first bucket shows the re-based start, zero
     const { setHover } = await import('../src/ui/crosshair');
     setHover({ t: T + 2000, source: 'pane' });
     flush();
-    expect(stack.slots[0]!.title.textContent).toContain('+$1K');
+    expect(stack.slots[0]!.title.textContent).toContain('+$0');
     setHover(null);
     flush();
-    expect(stack.slots[0]!.title.textContent).toContain('−$2K');
+    expect(stack.slots[0]!.title.textContent).toContain('−$4K');
   });
 
   it('shows no value, not zero, before the data starts or inside a gap', async () => {
@@ -230,7 +230,7 @@ describe('CVD panes', () => {
     setHover({ t: T + 30_000, source: 'pane' });
     flush();
     expect(value()).toBe('');
-    setHover({ t: T + 2000, source: 'pane' });
+    setHover({ t: T + 62_000, source: 'pane' }); // second segment: +1200 more than the start
     flush();
     expect(value()).toContain('+$1K');
     setHover(null);

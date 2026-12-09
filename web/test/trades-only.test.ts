@@ -111,4 +111,43 @@ describe('Market in trades mode', () => {
     expect(sell).toBeCloseTo(10000, -1);
     expect(posted.filter(m => m.kind !== 'lanes')).toEqual([]);
   });
+
+  it('watchdog reconnects a silent venue after 90 s and leaves a talking one alone', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    for (const s of FakeSocket.all) s.open();
+    const perp = FakeSocket.all.find(s => s.url.includes('fstream.binance.com/market'))!;
+    const spot = FakeSocket.all.find(s => s.url.includes('stream.binance.com') && !s.url.includes('fstream'))!;
+    const before = FakeSocket.all.length;
+    for (let i = 0; i < 4; i++) {
+      vi.advanceTimersByTime(30_000);
+      perp.deliver({ stream: 'btcusdt@aggTrade', data: { e: 'aggTrade', s: 'BTCUSDT', a: 10 + i, p: '50000', q: '0.1', T: Date.now(), m: false } });
+    }
+    // spot (and every other venue) was silent for 120 s; perp spoke every 30 s
+    expect(spot.readyState).toBe(3);
+    expect(perp.readyState).toBe(1);
+    vi.advanceTimersByTime(2000); // reconnect backoff opens a fresh socket
+    expect(FakeSocket.all.length).toBeGreaterThan(before);
+    log.mockRestore();
+  });
+
+  it('logs every venue last-message age every 5 minutes', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    for (const s of FakeSocket.all) s.open();
+    vi.advanceTimersByTime(5 * 60_000 + 1000);
+    expect(log.mock.calls.some(c => String(c[0]).includes('last message age') && String(c[0]).includes('binance_perp='))).toBe(true);
+    log.mockRestore();
+  });
+
+  it('full and depth modes never run the watchdog', () => {
+    market.close();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    FakeSocket.all = [];
+    const full = new Market('BTC', Date.now, undefined, undefined, 'full');
+    full.start();
+    for (const s of FakeSocket.all) s.open();
+    vi.advanceTimersByTime(400_000);
+    expect(log.mock.calls.some(c => String(c[0]).includes('last message age') || String(c[0]).includes('no message for'))).toBe(false);
+    full.close();
+    log.mockRestore();
+  });
 });

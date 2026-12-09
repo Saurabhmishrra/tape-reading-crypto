@@ -3,11 +3,13 @@ import { decodeSharedCvd } from '../data/sharedCvd';
 
 const KEEP_MS = 8 * 3_600_000;
 
-/** JSON the browser's decodeSharedCvd accepts. Flow is rounded to whole USD to keep the payload small. */
+const clean = (v: number) => (Number.isFinite(v) && Math.abs(v) <= 1e12 ? Math.round(v) : 0);
+
+/** JSON the browser's decodeSharedCvd accepts. Flow is rounded to whole USD to keep the payload small; a value that is not finite or beyond 1e12 is written as 0 so one bad bucket cannot make the whole series rejected. */
 export function cvdPayload(coin: string, series: CvdSeries): string {
   const s = series.toJSON() as { bucketMs: number; keys: number[]; perp: number[]; spot: number[]; breaks: number[] };
   return JSON.stringify({
-    version: 1, market: coin, bucketMs: s.bucketMs, keys: s.keys, perp: s.perp.map(Math.round), spot: s.spot.map(Math.round),
+    version: 1, market: coin, bucketMs: s.bucketMs, keys: s.keys, perp: s.perp.map(clean), spot: s.spot.map(clean),
     breaks: s.breaks, end: series.endT() ?? 0,
   });
 }

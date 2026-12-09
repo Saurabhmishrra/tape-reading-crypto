@@ -14,13 +14,15 @@ export class CvdSeries {
   private spot: number[] = [];
   private breaks = new Set<number>(); // bucket keys that start a new segment
   private end: number | null = null; // end of the newest lanes coverage
+  private breakAtNext = false; // the next lanes chunk starts a new segment whatever the gap
 
   constructor(readonly bucketMs = 5000, private keepMs = 8 * 3_600_000) {}
 
   addLanes(m: { t0: number; dt: number; n: number; buy: Float32Array; sell: Float32Array }, kinds: readonly ('perp' | 'spot')[]): void {
     const k = kinds.length;
     if (m.n <= 0 || k === 0) return;
-    if (this.end !== null && m.t0 - this.end > GAP_MS) this.breaks.add(this.keyOf(m.t0));
+    if (this.end !== null && (this.breakAtNext || m.t0 - this.end > GAP_MS)) this.breaks.add(this.keyOf(m.t0));
+    this.breakAtNext = false;
     for (let i = 0; i < m.n; i++) {
       let p = 0, s = 0;
       for (let v = 0; v < k; v++) {
@@ -60,6 +62,9 @@ export class CvdSeries {
     return { perp, spot };
   }
 
+  /** The next lanes chunk starts a new segment, however small the gap (a restart is never joined silently). */
+  breakNext(): void { this.breakAtNext = true; }
+
   firstT(): number | null { return this.keys.length ? this.keys[0]! : null; }
 
   endT(): number | null { return this.end; }
@@ -89,7 +94,7 @@ export class CvdSeries {
    * Server history up to the last complete 5 s bucket before its end, then this page's own buckets from there on.
    * The server's last, partial bucket is never used. A gap between the two becomes a break.
    */
-  static stitch(server: CvdSeries, local: CvdSeries): CvdSeries {
+  static stitch(server: CvdSeries, local: CvdSeries, now = Date.now()): CvdSeries {
     const out = new CvdSeries(local.bucketMs, local.keepMs);
     const sEnd = server.end;
     if (sEnd === null || server.bucketMs !== local.bucketMs) {
@@ -97,7 +102,7 @@ export class CvdSeries {
       out.breaks = new Set(local.breaks); out.end = local.end;
       return out;
     }
-    const X = Math.floor(sEnd / server.bucketMs) * server.bucketMs;
+    const X = Math.min(Math.floor(sEnd / server.bucketMs), Math.floor(now / server.bucketMs)) * server.bucketMs; // never past now
     for (let i = 0; i < server.keys.length && server.keys[i]! < X; i++) {
       out.keys.push(server.keys[i]!); out.perp.push(server.perp[i]!); out.spot.push(server.spot[i]!);
     }
@@ -108,7 +113,9 @@ export class CvdSeries {
       if (firstLocal < 0) firstLocal = i;
       out.keys.push(local.keys[i]!); out.perp.push(local.perp[i]!); out.spot.push(local.spot[i]!);
     }
-    for (const b of local.breaks) if (b >= X) out.breaks.add(b);
+    // The server covers up to X, so a break the local series put at its first key at or after X is not a real hole.
+    const firstKey = firstLocal >= 0 ? local.keys[firstLocal]! : null;
+    for (const b of local.breaks) if (b >= X && b !== firstKey) out.breaks.add(b);
     if (firstLocal >= 0 && local.keys[firstLocal]! - X > GAP_MS) out.breaks.add(local.keys[firstLocal]!);
     out.end = firstLocal >= 0 ? Math.max(local.end ?? 0, X) : X;
     out.prune();

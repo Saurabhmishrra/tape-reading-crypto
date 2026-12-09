@@ -19,15 +19,17 @@ export function decodeSharedCvd(payload: unknown, coin: Coin, now: number): CvdS
   const { version, market, bucketMs, keys, perp, spot, breaks, end } = payload as Record<string, unknown>;
   if (version !== 1 || market !== coin || bucketMs !== BUCKET_MS) return invalid();
   const max = KEEP_MS / BUCKET_MS + 2;
-  if (!Array.isArray(keys) || keys.length > max || !amounts(perp) || !amounts(spot)
-    || perp.length !== keys.length || spot.length !== keys.length || !Array.isArray(breaks)) return invalid();
+  if (!Array.isArray(keys) || keys.length > max || !Array.isArray(perp) || !Array.isArray(spot)
+    || perp.length !== keys.length || spot.length !== keys.length
+    || !Array.isArray(breaks) || breaks.length > max || !amounts(perp) || !amounts(spot)) return invalid();
   let prev = -Infinity;
   for (const key of keys) {
     if (!Number.isSafeInteger(key) || key % BUCKET_MS !== 0 || key <= prev
       || key < now - KEEP_MS - SLACK_MS || key > now + SLACK_MS) return invalid();
     prev = key;
   }
-  if (typeof end !== 'number' || !Number.isFinite(end) || (keys.length > 0 && end < prev)) return invalid();
+  if (typeof end !== 'number' || !Number.isFinite(end) || (keys.length > 0 && end < prev)
+    || end > now + SLACK_MS || (keys.length > 0 && end > prev + BUCKET_MS)) return invalid();
   const known = new Set<number>(keys);
   return CvdSeries.fromJSON({ bucketMs: BUCKET_MS, keys, perp, spot, breaks: breaks.filter(k => known.has(k)), end });
 }
