@@ -1,5 +1,12 @@
 import type { Coin, LevelType, VenueId, VenueKind, VenueQuote } from './types';
 
+/**
+ * Price rounding for Hyperliquid's rounded l2Book, so that its 20 levels per side span about 3%. Probed live on 7 Dec 2026
+ * (BTC near 46,000, ETH near 1,450): BTC 3 gives about 4.2%, 4 gives 0.4%; ETH 3 gives 13%, 4 gives 1.35%.
+ * The span scales with price, so re-probe if either coin moves by half. Shared by the feed and the heat grid.
+ */
+export const nSigFigsFor = (coin: Coin) => coin === 'BTC' ? 3 : 4;
+
 export const COINS: Coin[] = ['BTC', 'ETH'];
 /** The tape's size chip per coin: prints at or above this are the ones worth keeping longer. */
 export const CHIP_USD = (coin: Coin) => coin === 'BTC' ? 25_000 : 10_000;

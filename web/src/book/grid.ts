@@ -1,6 +1,7 @@
 import type { Coin, GridColumn } from '../types';
 import type { BookSide, VenueBook } from './venueBook';
 import { marketFor } from '../data/markets';
+import { nSigFigsFor } from '../config';
 
 /** Heat grid and ladder bin: $10 for BTC, $0.5 for ETH. */
 export function binFor(coin: Coin) {
@@ -16,21 +17,49 @@ export function aggregate(books: Iterable<VenueBook>, coin: Coin, mid: number, t
   const p0 = Math.floor(mid * .95 / bin) * bin;
   const size = Math.ceil((mid * 1.05 - p0) / bin);
   const bids = new Float32Array(size), asks = new Float32Array(size);
+  const sigFigs = nSigFigsFor(coin);
   let low = mid, high = mid;
   for (const book of books) {
     if (!book.ready) continue;
     for (const [side, cells] of [['bid', bids], ['ask', asks]] as [BookSide, Float32Array][]) {
       const levels = book.levels(side);
       const edge = book.coverage()[side];
+      // Hyperliquid's rounded levels are buckets (bids floored, asks ceiled): spread each over the rows it covers.
+      const rounded = book.precision === 'rounded';
       if (edge !== null) {
         low = Math.min(low, edge);
         high = Math.max(high, edge);
       }
       for (const [px, size] of levels) {
-        const idx = Math.floor((px - p0) / bin);
-        if (idx >= 0 && idx < cells.length) cells[idx] = cells[idx]! + px * size;
+        const step = rounded ? bucketStep(px, sigFigs) : 0;
+        if (step === 0 || !spread(cells, px, size, side === 'bid', step, mid, p0, bin)) {
+          const idx = Math.floor((px - p0) / bin);
+          if (idx >= 0 && idx < cells.length) cells[idx] = cells[idx]! + px * size;
+        }
       }
     }
   }
   return { t, p0, bin, bids, asks, reach: [low, high] };
+}
+
+/** Width of the price bucket a rounded level stands for: 10^(floor(log10 p) - n + 1). */
+const bucketStep = (px: number, n: number) => px > 0 ? 10 ** (Math.floor(Math.log10(px)) - n + 1) : 0;
+
+/**
+ * Spreads a rounded bucket's USD over the rows it covers, in proportion to each row's overlap with the bucket:
+ * bids [px, px + step), asks (px - step, px], clipped at the mid. Returns false when clipping leaves no span.
+ */
+function spread(cells: Float32Array, px: number, size: number, bid: boolean, step: number, mid: number,
+  p0: number, bin: number) {
+  const lo = bid ? px : Math.max(px - step, mid), hi = bid ? Math.min(px + step, mid) : px;
+  const span = hi - lo;
+  if (!(span > 0)) return false;
+  const usd = px * size / span;
+  const first = Math.max(0, Math.floor((lo - p0) / bin + 1e-9));
+  const last = Math.min(cells.length - 1, Math.ceil((hi - p0) / bin - 1e-9) - 1);
+  for (let i = first; i <= last; i++) {
+    const a = Math.max(lo, p0 + i * bin), b = Math.min(hi, p0 + (i + 1) * bin);
+    if (b > a) cells[i] = cells[i]! + usd * (b - a);
+  }
+  return true;
 }
