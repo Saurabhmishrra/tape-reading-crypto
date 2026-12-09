@@ -50,9 +50,9 @@ describe('OiVenueBook', () => {
   it('a base older than 420 s is not used', () => {
     const b = new OiVenueBook();
     b.update('BTC', [ctx('binance_perp', T, 100)]);
-    b.update('BTC', [ctx('binance_perp', T + 120_000, 100)]);
-    b.update('BTC', [ctx('binance_perp', T + 240_000, 100)]);
-    expect(b.update('BTC', [ctx('binance_perp', T + 430_000, 100)]).cells[0]!.delta).toBeNull(); // 0 s is 430 s old, 120 s is 310 s: ok
+    b.update('BTC', [ctx('binance_perp', T + 170_000, 100)]);
+    // 0 s is 430 s old (past the 420 s bound) and 170 s only 260 s old (under 300 s): no base, and no gap reset (170 s <= 180 s)
+    expect(b.update('BTC', [ctx('binance_perp', T + 430_000, 100)]).cells[0]!.delta).toBeNull();
   });
   it('a 20-minute gap shows "—" and does not count toward the total Δ', () => {
     const b = new OiVenueBook();

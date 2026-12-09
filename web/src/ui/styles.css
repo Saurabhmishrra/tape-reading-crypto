@@ -106,7 +106,10 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .pane-title { position: absolute; left: 10px; top: 3px; font-size: 11px; color: var(--muted); pointer-events: none; white-space: nowrap; }
 .pane-title:empty { display: none; }
 .pane-title[title] { pointer-events: auto; cursor: help; }
-.pane-title { max-width: calc(var(--plot-left, 0px) + var(--plot-width, 100%) - 16px); overflow: hidden; text-overflow: ellipsis; }
+.pane-title { display: flex; align-items: baseline; max-width: calc(var(--plot-left, 0px) + var(--plot-width, 100%) - 16px); overflow: hidden; }
+.pane-head { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pane-title > .pane-value, .pane-key { flex: none; }
+.pane-title > .pane-value { margin-left: .4em; }
 .pane-value { color: var(--text); font-family: var(--mono); }
 .pane-key { margin-left: 12px; }
 .pane-key:first-of-type { margin-left: 14px; }

@@ -283,7 +283,11 @@ function setTitle(slot: PaneSlot, spec: PaneSpec, hoverT: number | null | undefi
   const key = [head, spec.hint ?? '', tail, ...keys.map(k => `${k.s.label}|${k.s.color ?? ''}|${k.s.dash?.join(',') ?? ''}|${k.s.missing ?? ''}|${k.value ?? ''}`)].join('\u0000');
   if (slot.title.dataset.key === key) return;
   slot.title.dataset.key = key;
-  slot.title.textContent = head;
+  slot.title.textContent = '';
+  const headEl = document.createElement('span');
+  headEl.className = 'pane-head';
+  headEl.textContent = head;
+  slot.title.append(headEl);
   if (spec.hint) slot.title.title = spec.hint; else slot.title.removeAttribute('title');
   if (tail) {
     const span = document.createElement('span');

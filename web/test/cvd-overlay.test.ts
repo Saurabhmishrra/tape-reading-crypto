@@ -90,6 +90,14 @@ describe('combined CVD pane text', () => {
     expect(sl.title.textContent).toContain('Perp −$20');
     expect(sl.title.textContent).toContain('Spot +$1');
   });
+  it('the head is its own span and the legend entries follow it', () => {
+    const { slot: sl } = slot();
+    drawPane(sl, view, spec([0, -20, -30, -10], [0, 1, 2, 3]), null);
+    const kids = [...sl.title.children].map(k => k.className);
+    expect(kids).toEqual(['pane-head', 'pane-key', 'pane-key']);
+    expect(sl.title.children[0]!.textContent).toBe('CVD · spot vs perp');
+    expect(sl.title.children[1]!.textContent).toContain('Perp');
+  });
   it('sets the title tooltip', () => {
     const { slot: sl } = slot();
     drawPane(sl, view, { ...spec([0, 1], [0, 1]), hint: 'tip' }, null);
