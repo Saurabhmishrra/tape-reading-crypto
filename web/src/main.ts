@@ -16,7 +16,7 @@ import { candleSizeLabel, fetchVenueKlines } from './engine/candles';
 import { REFERENCE_ORDER } from './engine/reference';
 import { gradeFor } from './grade/gradeFor';
 import { hourOfWeekProfile, utcHourOfWeek } from './session/clock';
-import type { Candle, Coin, GridColumn, Level, Scorecard, VenueId } from './types';
+import type { Coin, GridColumn, Level, Scorecard, VenueId } from './types';
 import { mountDrawer } from './ui/drawer';
 import { mountFooter } from './ui/footer';
 import { mountMusic } from './ui/music';
@@ -86,14 +86,7 @@ canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simula
 const panes = mountPaneStack(panesCell, 2);
 const cvd = mountCvdPanes(panes, { demo: demoMode });
 const oiVenues = mountOiVenues(panes.tableHost, { demo: demoMode });
-let recentCandles: Candle[] = []; // 1-minute closes price Bybit's open interest when Binance's own price is missing
-const positioning = mountPositioningPanes(panes, {
-  demo: demoMode,
-  fallbackPrice: t => {
-    for (let i = recentCandles.length - 1; i >= 0; i--) if (recentCandles[i]!.t <= t) return recentCandles[i]!.c;
-    return null;
-  },
-});
+const positioning = mountPositioningPanes(panes, { demo: demoMode });
 phone.init();
 mountBookLadder(ladderCell, store);
 new TapeList(tapeCell, store, 'trades');
@@ -206,8 +199,7 @@ function setCoin(next: Coin) {
   if (market) rememberMarket(market);
   store.setCoin(next);
   cvd.setCoin(next);
-  recentCandles = [];
-  positioning.setCoin(next);
+  positioning.setCoin(next, market);
   oiVenues.setCoin(next);
   if (market && store.get().ladderVenue !== 'all' && !market.feeds[store.get().ladderVenue as VenueId]) {
     store.set({ ladderVenue: 'all' });
@@ -336,7 +328,6 @@ function wireWorker() {
         break;
       case 'candles': {
         candleVenue = data.venue;
-        recentCandles = data.candles;
         map.setCandles(data.candles, data.short);
         if (!store.get().lastPx) chart.setQuote(coin, data.candles.at(-1)?.c ?? null);
         showSource(null);
@@ -367,7 +358,11 @@ function wireWorker() {
         map.setFeedAvailable(data.venues.some(v => v.state === 'up'));
         break;
       }
-      case 'flow': research.update(data); oiVenues.update(data.coin, data.context); break;
+      case 'flow':
+        research.update(data);
+        oiVenues.update(data.coin, data.context);
+        positioning.update(data.coin, data.context);
+        break;
       case 'quality': venues.setRows(data.rows); break;
       case 'walls': store.set({ walls: data.walls }); gradeLevels(); break;
       case 'device': store.set({ device: data.scorecard }); lab.setDevice(data.scorecard); gradeLevels(); break;

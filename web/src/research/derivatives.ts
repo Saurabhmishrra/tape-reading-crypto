@@ -10,6 +10,19 @@ export function hyperliquidContext(data: Wire, at: number): DerivativeContext | 
     funding: Number(data.funding), intervalHours: 1, exchange: null });
 }
 
+/** REST backup for the native asset context if its websocket has gone quiet. */
+export async function hyperliquidSnapshot(coin: Coin): Promise<DerivativeContext | null> {
+  const data = await jsonAt('https://api.hyperliquid.xyz/info', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'metaAndAssetCtxs' }),
+  });
+  if (!Array.isArray(data)) return null;
+  const assets = data[0]?.universe;
+  if (!Array.isArray(assets)) return null;
+  const index = assets.findIndex(asset => asset.name === coin);
+  const metrics = data[1]?.[index];
+  return metrics ? hyperliquidContext(metrics, Date.now()) : null;
+}
+
 function context(venue: DerivativeContext['venue'], at: number, value: Metrics): DerivativeContext | null {
   if (!positive(value.mark) || !Number.isFinite(value.oiBase) || value.oiBase < 0 || !Number.isFinite(value.funding)) return null;
   return { venue, at, ...value };
@@ -50,7 +63,7 @@ export async function derivativeSnapshots(coin: Coin, emit: (value: DerivativeCo
       if (!o || !p || !f) return null;
       return context('okx_perp', Date.now(), { oiBase: Number(o.oiCcy), mark: Number(p.markPx),
         funding: Number(f.fundingRate), intervalHours: (Number(f.nextFundingTime) - Number(f.fundingTime)) / 3_600_000 || null,
-        exchange: Math.min(Number(o.ts), Number(p.ts), Number(f.ts)) || null });
+        exchange: Math.min(Number(o.ts), Number(p.ts)) || null });
     },
     bitget_perp: async () => {
       const symbol = `${wire('bitget_perp')}USDT`;

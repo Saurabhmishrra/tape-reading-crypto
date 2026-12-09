@@ -59,12 +59,12 @@ describe('valueAt', () => {
 });
 
 describe('open interest hover', () => {
-  const data = (): PositioningData => ({
-    oi: {
-      binance: [100, 110, 105].map((x, i) => ({ t: T0 + i * STEP, usd: x * 1e6 })),
-      bybit: [50, 55, 60].map((x, i) => ({ t: T0 + i * STEP, usd: x * 1e6 })),
-    },
-  });
+  const data = (): PositioningData => {
+    const history = Array.from({ length: 11 }, (_, i) => ({
+      t: T0 + i * 60_000, usd: (150 + 3 * Math.min(i, 5)) * 1e6,
+    }));
+    return { venues: 6, missing: [], history, latest: history[10]! };
+  };
   it('shows the total and that 5-minute bar\'s change at the hover time', () => {
     const spec = buildOiSpec(data());
     const { slot: s } = slot();
@@ -79,7 +79,7 @@ describe('open interest hover', () => {
   });
   it('a negative change reads with a minus sign', () => {
     const d = data();
-    d.oi.binance = [100, 90].map((x, i) => ({ t: T0 + i * STEP, usd: x * 1e6 })).concat([{ t: T0 + 2 * STEP, usd: 90e6 }]);
+    d.history[5]!.usd = 140e6;
     expect(buildOiSpec(d).hoverText!(T0 + STEP)).toMatch(/−\$\d/);
   });
 });
@@ -138,7 +138,8 @@ describe('a view holding no data', () => {
   });
   it('open interest shows no value either', () => {
     const oi = buildOiSpec({
-      oi: { binance: [100, 110].map((x, i) => ({ t: T0 + i * STEP, usd: x * 1e6 })), bybit: 'unlisted' },
+      venues: 1, missing: [], latest: { t: T0 + STEP, usd: 110e6 },
+      history: [100, 110].map((x, i) => ({ t: T0 + i * STEP, usd: x * 1e6 })),
     });
     const a = slot();
     drawPane(a.slot, before(), oi, null);

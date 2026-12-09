@@ -30,7 +30,7 @@ import { DeviceStorage } from '../grade/storage';
 import { scorecardFromRows } from '../grade/stats';
 import { BOOK_MAX_AGE, SUPPLEMENT_MAX_AGE, bookClock, bookIsLive, recent, TradeGate, type BookClock } from '../engine/freshness';
 import { VenueFlowTracker } from '../research/flow';
-import { derivativeSnapshots, hyperliquidContext } from '../research/derivatives';
+import { derivativeSnapshots, hyperliquidContext, hyperliquidSnapshot } from '../research/derivatives';
 import { MarketRecorder } from '../research/storage';
 import { ReplenishmentStudy } from '../research/study';
 import type { Absorb, CaptureEvent, DerivativeContext } from '../research/types';
@@ -272,7 +272,15 @@ export class Market {
       this.scheduleDepth();
       return;
     }
-    const readDerivatives = () => void derivativeSnapshots(this.coin, context => this.context(context), this.market);
+    const readDerivatives = () => {
+      void derivativeSnapshots(this.coin, context => this.context(context), this.market);
+      const at = Date.now(), last = this.lastContext.get('hyperliquid_perp') ?? 0;
+      if (this.hasFeed('hyperliquid_perp') && at - last >= MINUTE_MS) {
+        void hyperliquidSnapshot(hyperliquidPerp).then(context => {
+          if (context && (this.lastContext.get('hyperliquid_perp') ?? 0) === last) this.context(context);
+        }).catch(() => {});
+      }
+    };
     readDerivatives();
     this.every(readDerivatives, 60_000);
 
