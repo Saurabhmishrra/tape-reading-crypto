@@ -55,7 +55,7 @@ export class CvdSeries {
   }
 
   /** Cumulative lines for buckets in [t0, t1], plus one neighbour each side so the line reaches the edges. */
-  lines(t0: number, t1: number): { perp: CvdPoint[]; spot: CvdPoint[] } {
+  lines(t0: number, t1: number, now = Date.now()): { perp: CvdPoint[]; spot: CvdPoint[] } {
     const perp: CvdPoint[] = [], spot: CvdPoint[] = [];
     const n = this.keys.length;
     let lo = 0;
@@ -71,16 +71,21 @@ export class CvdSeries {
       const key = this.keys[i]!;
       if (i > lo && this.breaks.has(key)) { perp.push(null); spot.push(null); }
       const coverage = this.coverage[i]!;
-      if (coverage === 0 && this.forming(i)) continue; // the newest bucket has not seen a trade yet: not a gap, just early
-      perp.push(coverage === null || (coverage & PERPS) ? { t: key + this.bucketMs, v: p } : null);
-      spot.push(coverage === null || (coverage & SPOTS) ? { t: key + this.bucketMs, v: s } : null);
+      // A partial newest bucket may not have seen a trade on a side yet: that is early, not a gap, so the side keeps
+      // its last real value instead of ending in a null.
+      const early = this.forming(i, now);
+      if (coverage === null || (coverage & PERPS)) perp.push({ t: key + this.bucketMs, v: p }); else if (!early) perp.push(null);
+      if (coverage === null || (coverage & SPOTS)) spot.push({ t: key + this.bucketMs, v: s }); else if (!early) spot.push(null);
     }
     return { perp, spot };
   }
 
-  /** The newest bucket while lanes have not yet covered all of it (it opens with a chunk that may hold no trades). */
-  private forming(i: number): boolean {
-    return i === this.keys.length - 1 && this.end !== null && this.end < this.keys[i]! + this.bucketMs;
+  /**
+   * The newest bucket while lanes have not yet covered all of it and are still arriving (the last chunk is within
+   * GAP_MS of `now`). After an outage a partial bucket counts as a finished one, so the readout stops looking live.
+   */
+  private forming(i: number, now: number): boolean {
+    return i === this.keys.length - 1 && this.end !== null && this.end < this.keys[i]! + this.bucketMs && now - this.end <= GAP_MS;
   }
 
   /** The next lanes chunk starts a new segment, however small the gap (a restart is never joined silently). */
@@ -90,10 +95,10 @@ export class CvdSeries {
 
   endT(): number | null { return this.end; }
 
-  /** Bucket ending at the cursor, or the latest bucket for the live legend. */
-  coverageAt(t: number | null) {
+  /** Bucket ending at the cursor, or for the live note the latest complete bucket (not a partial newest one). */
+  coverageAt(t: number | null, now = Date.now()) {
     let i = t === null ? this.keys.length - 1 : this.keys.indexOf(this.keyOf(t - 1));
-    if (t === null && i > 0 && this.coverage[i] === 0 && this.forming(i)) i--; // live: the latest bucket that holds data
+    if (t === null && i > 0 && this.forming(i, now) && !this.breaks.has(this.keys[i]!)) i--; // never across a break
     return i < 0 ? undefined : this.coverage[i];
   }
 

@@ -90,12 +90,12 @@ export function mountCvdPanes(stack: PaneStack, opts: { demo: boolean; now?: () 
     } as const;
     if (opts.demo) return { ...base, title: COMBINED_TITLE, note: 'No data in demo', series: [{ points: [] }] };
     const first = series.firstT();
-    const lines = series.lines(v.t0, v.t1);
+    const lines = series.lines(v.t0, v.t1, now());
     const line = (kind: 'perp' | 'spot', label: string, color: string): PaneSeries => {
       const real = netSince(lines[kind], v.t0);
       return { label, color, ...scaled(real, v.t0, v.t1), step: series.bucketMs };
     };
-    const mask = series.coverageAt(hoverT());
+    const mask = series.coverageAt(hoverT(), now());
     const count = (kind: 'perp' | 'spot') => VENUES.filter((v, i) => v.kind === kind && ((mask ?? 0) & (1 << i))).length;
     const note = mask === undefined ? undefined : mask === null ? 'Coverage unrecorded' : `${count('perp')} perp · ${count('spot')} spot venues traded`;
     return {

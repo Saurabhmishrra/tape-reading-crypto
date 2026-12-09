@@ -36,14 +36,51 @@ describe('CvdSeries', () => {
     const s = new CvdSeries();
     s.addLanes(chunk(T, 20, (_, v) => v === 0 || v === 6 ? [2, 1] : [0, 0]), kinds);
     s.addLanes(chunk(T + 5000, 1, () => [0, 0]), kinds); // the next bucket has just opened
-    const { perp, spot } = s.lines(T - 60_000, T + 60_000);
+    const { perp, spot } = s.lines(T - 60_000, T + 60_000, T + 5300);
     expect(last(perp)).toEqual({ t: T + 5000, v: 20 });
     expect(last(spot)).toEqual({ t: T + 5000, v: 20 });
-    expect(s.coverageAt(null)).toBe(65); // the bucket that held data, not 0
+    expect(s.coverageAt(null, T + 5300)).toBe(65); // the bucket that held data, not 0
     // a crosshair reading at the open bucket stays exact, and a finished empty bucket is still a gap
     expect(s.coverageAt(T + 5250)).toBe(0);
     s.addLanes(chunk(T + 5250, 19, () => [0, 0]), kinds);
-    expect(last(s.lines(T - 60_000, T + 60_000).perp)).toBeNull();
+    expect(last(s.lines(T - 60_000, T + 60_000, T + 10_300).perp)).toBeNull();
+  });
+
+  it('a partial newest bucket with perp trades and none on spot keeps spot at its last value, until lanes stop', () => {
+    const s = new CvdSeries();
+    s.addLanes(chunk(T, 20, (_, v) => v === 0 || v === 6 ? [2, 1] : [0, 0]), kinds); // complete: both sides traded
+    s.addLanes(chunk(T + 5000, 4, (_, v) => v === 0 ? [3, 0] : [0, 0]), kinds); // 1 s in: perp only
+    const live = T + 6000;
+    const { perp, spot } = s.lines(T - 60_000, T + 60_000, live);
+    expect(last(perp)).toEqual({ t: T + 10_000, v: 32 }); // new perp reading
+    expect(last(spot)).toEqual({ t: T + 5000, v: 20 }); // spot keeps its last real value
+    expect(s.coverageAt(null, live)).toBe(65); // the note reads the complete bucket
+    expect(s.coverageAt(T + 5500, live)).toBe(1); // the crosshair is exact
+    // feeds stop: 20 s later the partial bucket counts as finished, so spot goes blank and the note shows it
+    const later = T + 25_000;
+    expect(last(s.lines(T - 60_000, T + 60_000, later).spot)).toBeNull();
+    expect(s.coverageAt(null, later)).toBe(1);
+  });
+
+  it('the partial bucket is handled per side: spot-only data keeps perp at its last value', () => {
+    const s = new CvdSeries();
+    s.addLanes(chunk(T, 20, (_, v) => v === 0 || v === 6 ? [2, 1] : [0, 0]), kinds);
+    s.addLanes(chunk(T + 5000, 4, (_, v) => v === 6 ? [0, 5] : [0, 0]), kinds);
+    const { perp, spot } = s.lines(T - 60_000, T + 60_000, T + 6000);
+    expect(last(spot)).toEqual({ t: T + 10_000, v: 20 - 20 });
+    expect(last(perp)).toEqual({ t: T + 5000, v: 20 });
+    expect(s.coverageAt(null, T + 6000)).toBe(65);
+  });
+
+  it('after a real hole the new empty bucket blanks values and the note does not look back across the break', () => {
+    const s = new CvdSeries();
+    s.addLanes(chunk(T, 20, (_, v) => v === 0 || v === 6 ? [2, 1] : [0, 0]), kinds);
+    s.addLanes(chunk(T + 60_000, 1, () => [0, 0]), kinds); // 55 s later: a break, the bucket is still empty
+    const now = T + 60_300;
+    const { perp, spot } = s.lines(T - 60_000, T + 120_000, now);
+    expect(last(perp)).toBeNull();
+    expect(last(spot)).toBeNull();
+    expect(s.coverageAt(null, now)).toBe(0); // only the new bucket, not the pre-outage 65
   });
 
   it('perp and spot CVD sum lanes by venue kind', () => {
