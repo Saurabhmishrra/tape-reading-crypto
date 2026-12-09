@@ -12,7 +12,7 @@ import { HeatHistory } from './data/heatHistory';
 import { depthWindows, fetchSharedDepth, SHARED_DEPTH_COINS } from './data/sharedDepth';
 import { isGraderCoin, loadMarketCatalog, MARKET_REFRESH_MS, marketFor, rememberMarket, type MarketCatalog } from './data/markets';
 import { binFor } from './book/grid';
-import { fetchVenueKlines } from './engine/candles';
+import { candleSizeLabel, fetchVenueKlines } from './engine/candles';
 import { REFERENCE_ORDER } from './engine/reference';
 import { gradeFor } from './grade/gradeFor';
 import { hourOfWeekProfile, utcHourOfWeek } from './session/clock';
@@ -101,6 +101,14 @@ new TapeList(eventsCell, store, 'events');
 const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');
 const chart = mountChartControls(mapCell, map, demoMode, panes.root.querySelector<HTMLElement>('.axis-legend-host'));
 canvas.addEventListener('map:zoom', chart.clearRangeSelection);
+// The candle size follows the view (range buttons, wheel zoom, the first short candles arriving).
+window.addEventListener('map:view', () => {
+  const size = candleSizeLabel(map.candleMs());
+  if (size === candleSize) return;
+  candleSize = size;
+  if (demoMode) chart.setSource(`Demo · ${size}`);
+  else showSource(null);
+});
 store.on('hits', hits => map.setHits(hits));
 store.on('sweeps', sweeps => map.setSweeps(sweeps, store.get().coin));
 document.addEventListener('visibilitychange', () => {
@@ -128,12 +136,13 @@ function tick() {
 /** The map's source label: the store's reference venue (else the venue that last quoted), plus what the candles are. */
 let quotedBy: VenueId | null = null;
 let candleVenue: VenueId | null = null;
+let candleSize = candleSizeLabel(60_000); // what the chart draws now: 5s, 15s or 1m by the view's span
 function showSource(quoted: VenueId | null) {
   if (quoted) quotedBy = quoted;
   const id = candleVenue ?? store.get().referenceVenue ?? quotedBy;
   if (!id) return;
   const label = VENUES.find(v => v.id === id)?.label ?? id;
-  chart.setSource(candleVenue ? `${label} · 1m` : label);
+  chart.setSource(candleVenue ? `${label} · ${candleSize}` : label);
 }
 
 function gradeLevels() {
@@ -218,7 +227,7 @@ function setCoin(next: Coin) {
   venues.reset();
   research.setCoin(coin);
   chart.setQuote(coin, null);
-  chart.setSource(demoMode ? 'Demo · 1m' : 'Connecting');
+  chart.setSource(demoMode ? `Demo · ${candleSize}` : 'Connecting');
   gradeLevels();
   tick();
   if (demoMode) {

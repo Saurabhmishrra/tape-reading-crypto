@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CandleBuilder, SHORT_CANDLE_LIMIT, SHORT_CANDLE_MS, candleMsFor, mergeCandles } from '../src/engine/candles';
+import { CandleBuilder, SHORT_CANDLE_LIMIT, SHORT_CANDLE_MS, candleMsFor, candleSizeLabel, mergeCandles } from '../src/engine/candles';
 import { MapRenderer, istHms, istLabel, timeStepMs, type View } from '../src/ui/map/renderer';
 import { mountChartControls } from '../src/ui/map/controls';
 import { drawTimeAxis } from '../src/ui/panes/timeAxis';
@@ -301,5 +301,36 @@ describe('levels and dimmed minute history in short views', () => {
     expect(full).toHaveLength(2); // 6 short bars of 5 s merge into two 15 s bars
     const dimRight = Math.max(...dimmed.map(r => r.x + r.w));
     expect(dimRight).toBeLessThanOrEqual(Math.min(...full.map(r => r.x)) + 1);
+  });
+});
+
+describe('candle size label', () => {
+  it('reads 5s, 15s or 1m', () => {
+    expect(candleSizeLabel(candleMsFor(MIN))).toBe('5s');
+    expect(candleSizeLabel(candleMsFor(5 * MIN))).toBe('15s');
+    expect(candleSizeLabel(candleMsFor(15 * MIN))).toBe('1m');
+  });
+  it('the map reports the drawn size: follows the range, and is 1m while there are no short candles', () => {
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const fn: any = new Proxy(function () {}, { get: (_t, k) => (k === 'measureText' ? () => ({ width: 10 }) : fn), apply: () => fn });
+    HTMLCanvasElement.prototype.getContext = (() => fn) as never;
+    const canvas = document.createElement('canvas');
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 400, width: 800, height: 400, x: 0, y: 0, toJSON() {} });
+    const map = new MapRenderer(canvas, 'live');
+    const now = Date.now();
+    const bar = { t: Math.floor(now / 5000) * 5000, o: 1, h: 1, l: 1, c: 1, v: 1 };
+    map.setCandles([{ ...bar, t: Math.floor(now / MIN) * MIN }], [bar]);
+    map.setTimeWindow(MIN);
+    expect(candleSizeLabel(map.candleMs())).toBe('5s');
+    map.setTimeWindow(5 * MIN);
+    expect(candleSizeLabel(map.candleMs())).toBe('15s');
+    map.setTimeWindow(30 * MIN);
+    expect(candleSizeLabel(map.candleMs())).toBe('1m');
+    map.setCandles([{ ...bar, t: Math.floor(now / MIN) * MIN }], []);
+    map.setTimeWindow(MIN);
+    expect(candleSizeLabel(map.candleMs())).toBe('1m');
+    vi.unstubAllGlobals();
   });
 });

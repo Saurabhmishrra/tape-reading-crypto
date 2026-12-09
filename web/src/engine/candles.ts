@@ -16,6 +16,9 @@ export function candleMsFor(windowMs: number): number {
   return MINUTE;
 }
 
+/** The header's candle-size text: "5s", "15s" or "1m". */
+export const candleSizeLabel = (ms: number) => ms >= MINUTE ? `${ms / MINUTE}m` : `${ms / 1000}s`;
+
 /** Merge ascending candles into `ms` buckets: open = first open, close = last close, high/low extremes, volume sum. */
 export function mergeCandles(bars: readonly Candle[], ms: number): Candle[] {
   const out: Candle[] = [];

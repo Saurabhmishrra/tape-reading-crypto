@@ -390,6 +390,9 @@ export class MapRenderer {
     return { bars, ms };
   }
 
+  /** The candle size being drawn for the current view (1 minute while there are no short candles). */
+  candleMs(): number { return this.drawn(this.view.t1 - this.view.t0).ms; }
+
   setCandles(c: Candle[], short: Candle[] = []): void {
     this.candles = c;
     this.shortCandles = short;
