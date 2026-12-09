@@ -56,8 +56,28 @@ export class VenueBook {
     return !this.needsSnapshot && this.linked && this.levels('bid').length > 0 && this.levels('ask').length > 0;
   }
 
+  /**
+   * Outermost price visible on a side before an update: Binance's frozen snapshot coverage, else the outermost
+   * level the book holds now. null when there is none. A delta only needs it when it adds a price, so it is
+   * worked out lazily (`adds`).
+   */
+  private visibleEdge(side: BookSide): number | null {
+    if (this.venue.startsWith('binance_')) return side === 'bid' ? this.covBid : this.covAsk;
+    const pick = side === 'bid' ? Math.min : Math.max;
+    let out: number | null = null;
+    for (const px of (side === 'bid' ? this.bids : this.asks).keys()) out = out === null ? px : pick(out, px);
+    return out;
+  }
+
   apply(m: BookMsg): 'ok' | 'gap' | 'checksum' | 'ignored' {
     if (m.venue !== this.venue) return 'ignored';
+    let before: { bid: number | null; ask: number | null } | undefined;
+    if (this.guess) {
+      const adds = (levels: Order[], held: Map<number, number>) => levels.some(([px, size]) => size > 0 && !held.has(px));
+      if (m.kind === 'snapshot' || adds(m.bids, this.bids) || adds(m.asks, this.asks)) {
+        before = { bid: this.visibleEdge('bid'), ask: this.visibleEdge('ask') };
+      }
+    }
     if (m.kind === 'snapshot') {
       if (!UNSEQUENCED.has(this.venue) && !Number.isSafeInteger(m.seq)) {
         this.clear();
@@ -86,11 +106,11 @@ export class VenueBook {
       // Receipt time, so ages share the page's clock whatever the venue's own timestamps say.
       const now = Date.now();
       if (m.kind === 'snapshot') {
-        this.guess.sync('bid', this.bids, now, m.counts?.bids);
-        this.guess.sync('ask', this.asks, now, m.counts?.asks);
+        this.guess.sync('bid', this.bids, now, m.counts?.bids, before?.bid ?? null);
+        this.guess.sync('ask', this.asks, now, m.counts?.asks, before?.ask ?? null);
       } else {
-        for (const [px] of m.bids) this.guess.set('bid', px, this.bids.get(px) ?? 0, now, m.counts?.bids.get(px));
-        for (const [px] of m.asks) this.guess.set('ask', px, this.asks.get(px) ?? 0, now, m.counts?.asks.get(px));
+        for (const [px] of m.bids) this.guess.set('bid', px, this.bids.get(px) ?? 0, now, m.counts?.bids.get(px), before?.bid ?? null);
+        for (const [px] of m.asks) this.guess.set('ask', px, this.asks.get(px) ?? 0, now, m.counts?.asks.get(px), before?.ask ?? null);
       }
     }
     this.lastSeq = m.seq;

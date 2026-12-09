@@ -26,52 +26,42 @@ interface Queue { u: number[]; s: number[] }
  */
 export class OrderGuess {
   private books: Record<BookSide, Map<number, Queue>> = { bid: new Map(), ask: new Map() };
-  /** Outermost price visible on each side after the last reconcile, widened by any price added beyond it. */
-  private edges: Record<BookSide, number | null> = { bid: null, ask: null };
 
   reset(): void {
     this.books.bid.clear();
     this.books.ask.clear();
-    this.edges.bid = this.edges.ask = null;
   }
 
-  /** First load, or a reload: reconcile the guess to these levels (the first load after a reset is all early). */
+  /** First load: every level is early (no previous visible range). */
   load(side: BookSide, levels: Iterable<Order>, now: number = Date.now(), counts?: ReadonlyMap<number, number>): void {
-    this.sync(side, new Map(levels), now, counts);
+    this.sync(side, new Map(levels), now, counts, null);
   }
 
   /**
    * A snapshot: keep the guess across it. Prices the new book no longer holds are dropped; each level then gets
-   * the normal `set` rule. A new price strictly beyond the previous outermost visible price is early; a new price
-   * inside it is a new order now. With no previous prices (just after a reset) everything is early.
+   * the normal `set` rule. `edge` is the outermost price that was visible on this side just before the update
+   * (the caller works it out: it can shrink as well as grow). A new price strictly beyond it is early; a new price
+   * inside it is a new order now. A null edge (no previous prices) makes everything early.
    */
-  sync(side: BookSide, levels: ReadonlyMap<number, number>, now: number, counts?: ReadonlyMap<number, number>): void {
+  sync(side: BookSide, levels: ReadonlyMap<number, number>, now: number, counts?: ReadonlyMap<number, number>,
+    edge: number | null = null): void {
     const book = this.books[side];
     for (const px of book.keys()) if (!levels.has(px)) book.delete(px);
-    const prev = this.edges[side];
-    const bid = side === 'bid';
-    let edge: number | null = null;
     for (const [px, size] of levels) {
       if (!(size > 0)) continue;
-      edge = edge === null ? px : bid ? Math.min(edge, px) : Math.max(edge, px);
-      const early = prev === null || (bid ? px < prev : px > prev);
-      this.put(book, px, toUnits(size), now, early, counts?.get(px));
+      this.put(book, px, toUnits(size), now, !book.has(px) && beyond(side, px, edge), counts?.get(px));
     }
-    this.edges[side] = edge;
   }
 
-  set(side: BookSide, px: number, size: number, now: number = Date.now(), n?: number): void {
+  /** One level changed. `edge` as in `sync`; only used when the price is new. */
+  set(side: BookSide, px: number, size: number, now: number = Date.now(), n?: number, edge: number | null = null): void {
     const book = this.books[side];
     const total = toUnits(size);
     if (total <= 0) {
       book.delete(px);
       return;
     }
-    const prev = this.edges[side];
-    const bid = side === 'bid';
-    const beyond = prev === null || (bid ? px < prev : px > prev);
-    this.put(book, px, total, now, beyond && !book.has(px), n);
-    if (beyond) this.edges[side] = px;
+    this.put(book, px, total, now, !book.has(px) && beyond(side, px, edge), n);
   }
 
   private put(book: Map<number, Queue>, px: number, total: number, now: number, early: boolean, n?: number): void {
@@ -128,6 +118,9 @@ export class OrderGuess {
     return this.books[side].size;
   }
 }
+
+const beyond = (side: BookSide, px: number, edge: number | null): boolean =>
+  edge === null || (side === 'bid' ? px < edge : px > edge);
 
 function removeAt(q: Queue, i: number): void {
   q.u.splice(i, 1);

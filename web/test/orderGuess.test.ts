@@ -304,16 +304,16 @@ describe('OrderGuess age', () => {
     expect(g.size('bid')).toBe(1);
   });
 
-  it('a new price beyond the previous edge is early; one inside it is a new order', () => {
+  it('a new price beyond the given edge is early, one inside it is a new order', () => {
     const g = new OrderGuess();
-    g.sync('bid', new Map([[100, 1], [98, 1]]), 1000); // visible 100..98
-    g.sync('bid', new Map([[100, 1], [99, 1], [98, 1], [97, 1], [96, 1]]), 2000);
-    expect(stampsOf(g, 99)).toEqual([2000]); // inside the old range
-    expect(stampsOf(g, 97)).toEqual([-2000]); // beyond it
-    expect(stampsOf(g, 96)).toEqual([-2000]); // also beyond, whatever the order seen
+    g.sync('bid', new Map([[100, 1], [98, 1]]), 1000);
+    g.sync('bid', new Map([[100, 1], [99, 1], [98, 1], [97, 1], [96, 1]]), 2000, undefined, 98);
+    expect(stampsOf(g, 99)).toEqual([2000]);
+    expect(stampsOf(g, 97)).toEqual([-2000]);
+    expect(stampsOf(g, 96)).toEqual([-2000]);
     const a = new OrderGuess();
     a.sync('ask', new Map([[101, 1], [103, 1]]), 1000);
-    a.sync('ask', new Map([[101, 1], [102, 1], [104, 1]]), 2000);
+    a.sync('ask', new Map([[101, 1], [102, 1], [104, 1]]), 2000, undefined, 103);
     expect(a.stamps('ask', 102)).toEqual([2000]);
     expect(a.stamps('ask', 104)).toEqual([-2000]);
   });
@@ -321,8 +321,8 @@ describe('OrderGuess age', () => {
   it('a delta price beyond the edge is early, inside it new', () => {
     const g = new OrderGuess();
     g.sync('ask', new Map([[101, 1], [103, 1]]), 1000);
-    g.set('ask', 102, 1, 1500);
-    g.set('ask', 105, 1, 1600);
+    g.set('ask', 102, 1, 1500, undefined, 103);
+    g.set('ask', 105, 1, 1600, undefined, 103);
     expect(g.stamps('ask', 102)).toEqual([1500]);
     expect(g.stamps('ask', 105)).toEqual([-1600]);
   });
@@ -447,5 +447,74 @@ describe('VenueBook guess across snapshots', () => {
     const off = new VenueBook('bybit_perp', { guess: false });
     off.apply(base('bybit_perp', { kind: 'snapshot', seq: 1 }));
     expect(off.orderStamps('bid', 99)).toBeUndefined();
+  });
+});
+
+describe('visible range comes from the book before each update', () => {
+  const NOW = 1_700_000_000_000;
+  const hl = (bids: [number, number][], asks: [number, number][] = [[200, 1]]): BookMsg =>
+    ({ kind: 'snapshot', venue: 'hyperliquid_perp', coin: 'BTC', t: 1, bids, asks });
+  const range = (hi: number, lo: number): [number, number][] => {
+    const out: [number, number][] = [];
+    for (let p = hi; p >= lo; p--) out.push([p, 1]);
+    return out;
+  };
+
+  it('Hyperliquid window: levels that scroll out and come back are early, the rest keep their ages', () => {
+    vi.useFakeTimers();
+    try {
+      const book = new VenueBook('hyperliquid_perp');
+      vi.setSystemTime(NOW);
+      book.apply(hl(range(100, 81)));
+      vi.setSystemTime(NOW + 1000);
+      book.apply(hl(range(110, 91))); // 90..81 scroll out; 110..101 are inside the old range side (above best bid), so new
+      vi.setSystemTime(NOW + 2000);
+      book.apply(hl(range(100, 81)));
+      for (let p = 90; p >= 81; p--) expect(book.orderStamps('bid', p)).toEqual([-(NOW + 2000)]);
+      for (let p = 100; p >= 91; p--) expect(book.orderStamps('bid', p)).toEqual([-NOW]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a new price inside the previously visible range is a new order now', () => {
+    vi.useFakeTimers();
+    try {
+      const book = new VenueBook('hyperliquid_perp');
+      vi.setSystemTime(NOW);
+      book.apply(hl([[100, 1], [98, 1], [96, 1]]));
+      vi.setSystemTime(NOW + 1000);
+      book.apply(hl([[100, 1], [99, 1], [98, 1], [96, 1], [95, 1]]));
+      expect(book.orderStamps('bid', 99)).toEqual([NOW + 1000]);
+      expect(book.orderStamps('bid', 95)).toEqual([-(NOW + 1000)]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a trimmed outer level that reappears is early', () => {
+    vi.useFakeTimers();
+    try {
+      const book = new VenueBook('kraken_spot');
+      vi.setSystemTime(NOW);
+      const bids = Array.from({ length: 1000 }, (_, i) => [2000 - i, 1] as [number, number]);
+      book.apply({ kind: 'snapshot', venue: 'kraken_spot', coin: 'BTC', t: 1, bids, asks: [[3000, 1]] });
+      vi.setSystemTime(NOW + 1000);
+      book.apply({ kind: 'delta', venue: 'kraken_spot', coin: 'BTC', t: 1, bids: [[2001, 1]], asks: [] }); // pushes 1001 out
+      expect(book.orders('bid', 1001)).toEqual([]);
+      vi.setSystemTime(NOW + 2000);
+      book.apply({ kind: 'delta', venue: 'kraken_spot', coin: 'BTC', t: 1, bids: [[2001, 0], [1001, 1]], asks: [] });
+      expect(book.orderStamps('bid', 1001)).toEqual([-(NOW + 2000)]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('a Binance delta price beyond the snapshot coverage is early, inside it new', () => {
+    vi.useFakeTimers();
+    try {
+      const book = new VenueBook('binance_perp');
+      const m = (o: Partial<BookMsg>): BookMsg => ({ kind: 'delta', venue: 'binance_perp', coin: 'BTC', t: 1, bids: [], asks: [], ...o });
+      vi.setSystemTime(NOW);
+      book.apply(m({ kind: 'snapshot', seq: 10, bids: [[100, 1], [98, 1]], asks: [[101, 1]] }));
+      vi.setSystemTime(NOW + 1000);
+      expect(book.apply(m({ seq: 11, firstSeq: 10, prevSeq: 10, bids: [[99, 1], [97, 1]] }))).toBe('ok');
+      expect(book.orderStamps('bid', 99)).toEqual([NOW + 1000]);
+      expect(book.orderStamps('bid', 97)).toEqual([-(NOW + 1000)]);
+    } finally { vi.useRealTimers(); }
   });
 });
