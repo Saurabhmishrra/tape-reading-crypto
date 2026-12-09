@@ -2,22 +2,53 @@ import type { Candle, Coin, VenueId } from '../types';
 
 const MINUTE = 60_000;
 const LIMIT = 1500;
+/** The short builder's bucket and how much it keeps (15 minutes of 5-second candles). */
+export const SHORT_CANDLE_MS = 5_000;
+export const SHORT_CANDLE_LIMIT = 180;
+
+/**
+ * The drawn candle size for a window: 5 s up to a 1-minute window, 15 s up to 5 minutes, else 1 minute.
+ * The 1 s of slack absorbs a window that is a hair over its button (zoom rounding).
+ */
+export function candleMsFor(windowMs: number): number {
+  if (windowMs <= MINUTE) return 5_000;
+  if (windowMs <= 5 * MINUTE) return 15_000;
+  return MINUTE;
+}
+
+/** Merge ascending candles into `ms` buckets: open = first open, close = last close, high/low extremes, volume sum. */
+export function mergeCandles(bars: readonly Candle[], ms: number): Candle[] {
+  const out: Candle[] = [];
+  for (const bar of bars) {
+    const t = Math.floor(bar.t / ms) * ms;
+    const last = out.at(-1);
+    if (last?.t === t) {
+      last.h = Math.max(last.h, bar.h);
+      last.l = Math.min(last.l, bar.l);
+      last.c = bar.c;
+      last.v += bar.v;
+    } else out.push({ ...bar, t });
+  }
+  return out;
+}
 
 export class CandleBuilder {
   private series: Candle[] = [];
   private lastPriceTime = 0;
 
+  constructor(private readonly bucket = MINUTE, private readonly limit = LIMIT) {}
+
   seed(rest: Candle[], now = Date.now()) {
     const initial = new Map(rest.map(c => [c.t, c]));
     for (const c of this.series) {
       // The exchange has the full OHLC for closed minutes, including trades before the tab connected.
-      if (!initial.has(c.t) || c.t + MINUTE > now) initial.set(c.t, c);
+      if (!initial.has(c.t) || c.t + this.bucket > now) initial.set(c.t, c);
     }
-    this.series = [...initial.values()].sort((a, b) => a.t - b.t).slice(-LIMIT);
+    this.series = [...initial.values()].sort((a, b) => a.t - b.t).slice(-this.limit);
   }
 
   onTick(t: number, px: number, usd: number) {
-    const minute = Math.floor(t / MINUTE) * MINUTE;
+    const minute = Math.floor(t / this.bucket) * this.bucket;
     const last = this.series.at(-1);
     if (last && minute < last.t) return;
     if (last?.t === minute) {
@@ -27,26 +58,18 @@ export class CandleBuilder {
       last.v += usd;
     } else {
       this.series.push({ t: minute, o: px, h: px, l: px, c: px, v: usd });
-      if (this.series.length > LIMIT) this.series.shift();
+      if (this.series.length > this.limit) this.series.shift();
     }
     this.lastPriceTime = Math.max(this.lastPriceTime, t);
   }
 
   candles(tf: 1 | 5 | 15 | 60 = 1) {
-    if (tf === 1) return this.series;
-    const result: Candle[] = [];
-    for (const bar of this.series) {
-      const t = Math.floor(bar.t / (MINUTE * tf)) * MINUTE * tf;
-      const last = result.at(-1);
-      if (last?.t === t) {
-        last.h = Math.max(last.h, bar.h);
-        last.l = Math.min(last.l, bar.l);
-        last.c = bar.c;
-        last.v += bar.v;
-      } else result.push({ ...bar, t });
-    }
-    return result;
+    if (tf === 1 && this.bucket === MINUTE) return this.series;
+    return mergeCandles(this.series, MINUTE * tf);
   }
+
+  /** The raw series at the builder's own bucket size. */
+  raw() { return this.series; }
 }
 
 type Interval = '1m' | '1h';

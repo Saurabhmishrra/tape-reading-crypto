@@ -92,11 +92,11 @@ describe('price axis, Auto, Back to live, ranges and book history', () => {
     expect(modes.some(m => !m.autoPrice)).toBe(false);
   });
 
-  it('the range buttons are 15m, 30m, 1h and 4h with 30m pressed on a live map', () => {
+  it('the range buttons are 1m, 5m, 15m, 30m, 1h and 4h with 30m pressed on a live map', () => {
     const { root } = mount();
     const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-range]')];
-    expect(buttons.map(b => b.textContent)).toEqual(['15m', '30m', '1h', '4h']);
-    expect(buttons.map(b => b.dataset.range)).toEqual(['15', '30', '60', '240']);
+    expect(buttons.map(b => b.textContent)).toEqual(['1m', '5m', '15m', '30m', '1h', '4h']);
+    expect(buttons.map(b => b.dataset.range)).toEqual(['1', '5', '15', '30', '60', '240']);
     expect(buttons.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent)).toEqual(['30m']);
   });
 
@@ -106,7 +106,7 @@ describe('price axis, Auto, Back to live, ranges and book history', () => {
     document.body.innerHTML = '';
     const demo = mount(true);
     const buttons = [...demo.root.querySelectorAll<HTMLButtonElement>('[data-range]')];
-    expect(buttons.map(b => b.textContent)).toEqual(['15m', '30m', '1h', '4h']);
+    expect(buttons.map(b => b.textContent)).toEqual(['1m', '5m', '15m', '30m', '1h', '4h']);
     expect(buttons.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent)).toEqual(['15m']);
   });
 

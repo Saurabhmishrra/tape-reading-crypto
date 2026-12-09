@@ -12,6 +12,7 @@ import { mergeTags, TAG_H, type MergedTag } from './tags';
 import { FONT_NUM, FONT_UI, PALETTE } from './palette';
 import { PHONE_QUERY } from '../phone';
 import { HOVER_STROKE, currentHover, drawHoverLine, onHover, setHover } from '../crosshair';
+import { candleMsFor, mergeCandles } from '../../engine/candles';
 import { CLICK_PX, clampTime, liveWindow, type DataSpan } from './viewLimits';
 
 export interface View { t0: number; t1: number; p0: number; p1: number }
@@ -34,7 +35,7 @@ const MIN_AXIS_W = 69;
 const SWEEP_R = [5, 7, 10] as const; // triangle half-size by USD step
 const SWEEP_HOVER_PX = 8;
 const AXIS_H = 4; // a thin gutter: the shared time axis below the panes carries the time labels
-const CANDLE_MS = 60_000;
+const CANDLE_MS = 60_000; // the 1-minute series (the default drawn size); data-span maths for the live edge
 const NEARBY_LEVEL_DISTANCE = .008;
 const MIN_SPAN = CANDLE_MS;
 const MAX_SPAN = 8 * 3_600_000;
@@ -45,6 +46,19 @@ export const istHm = (ms: number) => {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
 };
+export const istHms = (ms: number) => {
+  const d = new Date(ms + 330 * 60_000);
+  return `${istHm(ms)}:${String(d.getUTCSeconds()).padStart(2, '0')}`;
+};
+/** Time-grid steps in seconds for short spans, then the minute steps (as seconds). */
+export const NICE_SEC = [5, 10, 15, 30, ...NICE_MIN.map(m => m * 60)];
+/** The grid step in ms for a span and a target spacing: whole seconds under a minute, else the minute steps. */
+export const timeStepMs = (spanMs: number, plotPx: number, gridPx = 120) =>
+  niceStep(spanMs / 1000 / (plotPx / gridPx), NICE_SEC) * 1000;
+/** A tick or crosshair label: HH:MM:SS when the step is under a minute, else HH:MM. */
+/** A crosshair or tooltip time: seconds are shown in 1m/5m views (span up to 5 minutes). */
+export const istHover = (ms: number, spanMs: number) => spanMs <= 5 * 60_000 ? istHms(ms) : istHm(ms);
+export const istLabel = (ms: number, stepMs: number) => stepMs < 60_000 ? istHms(ms) : istHm(ms);
 export const niceStep = (target: number, steps: number[]) => steps.find((s) => s >= target) ?? steps[steps.length - 1]!;
 const priceStep = (range: number, rows: number) => {
   const raw = range / Math.max(2, rows);
@@ -100,6 +114,8 @@ export class MapRenderer {
   private winView = '';
 
   private candles: Candle[] = [];
+  private shortCandles: Candle[] = [];
+  private mergedShort: { src: Candle[]; len: number; last: Candle | undefined; lastC?: number; lastV?: number; bars: Candle[] } | null = null;
   private prints: Trade[] = [];
   private liqs: Liq[] = [];
   private levels: GradedLevel[] = [];
@@ -170,6 +186,8 @@ export class MapRenderer {
     this.bin = bin;
     this.receivedColumn = false;
     this.candles = [];
+    this.shortCandles = [];
+    this.mergedShort = null;
     this.prints = [];
     this.liqs = [];
     this.levels = [];
@@ -311,8 +329,9 @@ export class MapRenderer {
 
   private fitPrices(t1: number, anchor: number, fallbackHalf: number) {
     let low = anchor, high = anchor, visible = false;
-    for (const bar of this.candles) {
-      if (bar.t + CANDLE_MS <= t1 - this.timeWindow || bar.t >= t1) continue;
+    const { bars, ms } = this.drawn(this.timeWindow);
+    for (const bar of bars) {
+      if (bar.t + ms <= t1 - this.timeWindow || bar.t >= t1) continue;
       low = Math.min(low, bar.l);
       high = Math.max(high, bar.h);
       visible = true;
@@ -343,8 +362,26 @@ export class MapRenderer {
     return { low, high, p0: Math.max(0, p0), p1 };
   }
 
-  setCandles(c: Candle[]): void {
+  /**
+   * The candles to draw for a window: the 1-minute series, or the 5-second ones (as is, or merged to 15 s), by
+   * `candleMsFor`. `ms` is the drawn bar size.
+   */
+  private drawn(windowMs: number): { bars: Candle[]; ms: number } {
+    const ms = candleMsFor(windowMs);
+    // No short candles (demo, or before the first message): draw the 1-minute series rather than nothing.
+    if (ms === CANDLE_MS || !this.shortCandles.length) return { bars: this.candles, ms: CANDLE_MS };
+    if (ms === 5_000) return { bars: this.shortCandles, ms };
+    const m = this.mergedShort, src = this.shortCandles, last = src.at(-1);
+    // The worker sends a fresh array each time, but the page may also mutate in place: key on length and the last bar.
+    if (m && m.src === src && m.len === src.length && m.last === last && m.lastC === last?.c && m.lastV === last?.v) return { bars: m.bars, ms };
+    const bars = mergeCandles(src, ms);
+    this.mergedShort = { src, len: src.length, last, lastC: last?.c, lastV: last?.v, bars };
+    return { bars, ms };
+  }
+
+  setCandles(c: Candle[], short: Candle[] = []): void {
     this.candles = c;
+    this.shortCandles = short;
     const last = c.at(-1);
     if (last && this.live && this.autoPrice && this.source === 'live' && (!this.viewSet || !this.fittedCandles && c.length > 1)) {
       this.fitView(this.targetT1 ?? Math.min(Date.now(), last.t + CANDLE_MS), last.c, last.c * .004);
@@ -715,6 +752,7 @@ export class MapRenderer {
     this.drawHeat(g, p);
     this.drawBookGap(g, p);
     this.drawHistoryStart(g, p);
+    this.drawShortStart(g, p);
     this.drawGrid(g, p, ticks);
     this.drawCandles(g, p);
     const now = Date.now();
@@ -845,6 +883,23 @@ export class MapRenderer {
     g.textAlign = 'left';
   }
 
+  /** In a 1m/5m view, say when the page's own short candles begin, if that point is inside the view. */
+  private drawShortStart(g: CanvasRenderingContext2D, p: Plot): void {
+    const { t0, t1 } = this.view;
+    if (candleMsFor(t1 - t0) === CANDLE_MS) return;
+    const first = this.shortCandles[0];
+    if (!first || first.t <= t0 || first.t >= t1) return;
+    const x = this.xOf(first.t);
+    g.font = `400 11px ${FONT_UI}`;
+    g.textBaseline = 'top';
+    g.fillStyle = PALETTE.muted;
+    const label = `Candles from ${istHms(first.t)}`;
+    const width = g.measureText(label).width;
+    if (x - p.l >= width + 14) { g.textAlign = 'right'; g.fillText(label, x - 6, p.t + 24); }
+    else if (p.l + p.w - x >= width + 14) { g.textAlign = 'left'; g.fillText(label, x + 6, p.t + 24); }
+    g.textAlign = 'left';
+  }
+
   private layoutPriceAxis(g: CanvasRenderingContext2D): PriceTick[] {
     const { p0, p1 } = this.view;
     const step = priceStep(p1 - p0, (this.h - AXIS_H) / 70);
@@ -885,7 +940,7 @@ export class MapRenderer {
       const y = Math.round(this.yOf(tick.price)) + 0.5;
       g.moveTo(p.l, y); g.lineTo(p.l + p.w, y);
     }
-    const stepMs = niceStep(((v.t1 - v.t0) / 60_000) / (p.w / 120), NICE_MIN) * 60_000;
+    const stepMs = timeStepMs(v.t1 - v.t0, p.w);
     const off = 330 * 60_000;
     for (let t = Math.ceil((v.t0 + off) / stepMs) * stepMs - off; t < v.t1; t += stepMs) {
       const x = Math.round(this.xOf(t)) + 0.5;
@@ -895,11 +950,12 @@ export class MapRenderer {
   }
 
   private drawCandles(g: CanvasRenderingContext2D, p: Plot): void {
-    if (!this.candles.length) return;
     const { t0, t1 } = this.view;
-    const bodyWidth = Math.max(5, Math.min(22, CANDLE_MS / (t1 - t0) * p.w * .42));
-    for (const c of this.candles) {
-      const start = Math.max(t0, c.t), end = Math.min(t1, c.t + CANDLE_MS);
+    const { bars, ms } = this.drawn(t1 - t0);
+    if (!bars.length) return;
+    const bodyWidth = Math.max(5, Math.min(22, ms / (t1 - t0) * p.w * .42));
+    for (const c of bars) {
+      const start = Math.max(t0, c.t), end = Math.min(t1, c.t + ms);
       if (end <= start) continue;
       const bw = Math.max(2, Math.min(bodyWidth, this.xOf(end) - this.xOf(start)));
       const x = this.xOf((start + end) / 2);
@@ -1125,9 +1181,11 @@ export class MapRenderer {
     g.fillStyle = PALETTE.ink; g.textAlign = 'left';
     g.fillText(fullPrice(price), p.w + 8, m.y + 0.5, this.axisWidth - 16);
     if (this.phone) {
-      g.fillStyle = PALETTE.text; g.fillRect(m.x - 30, p.h - 20, 60, 20);
+      const tag = istHover(t, this.view.t1 - this.view.t0);
+      const half = tag.length > 5 ? 38 : 30;
+      g.fillStyle = PALETTE.text; g.fillRect(m.x - half, p.h - 20, half * 2, 20);
       g.fillStyle = PALETTE.ink; g.textAlign = 'center';
-      g.fillText(istHm(t), m.x, p.h - 9.5);
+      g.fillText(tag, m.x, p.h - 9.5);
       g.textAlign = 'left';
     }
 
@@ -1135,7 +1193,7 @@ export class MapRenderer {
     const near = this.sweepAt(m.x, m.y);
     if (near) {
       const note = noteFor({ ...near, kind: 'sweep' }, this.sweepCoin);
-      this.drawTip(g, p, m, [[note.bold, '', true], [note.rest.replace(/^, /, '').trim(), '', false], [istHm(near.t), '', false]]);
+      this.drawTip(g, p, m, [[note.bold, '', true], [note.rest.replace(/^, /, '').trim(), '', false], [istHover(near.t, this.view.t1 - this.view.t0), '', false]]);
       return;
     }
     const tagged = this.tagBoxes.find(b => b.tag.levels.length > 1 && m.x >= b.x && m.x <= b.x + b.w && m.y >= b.y && m.y <= b.y + TAG_H);

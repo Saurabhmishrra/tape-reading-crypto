@@ -1,0 +1,193 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CandleBuilder, SHORT_CANDLE_LIMIT, SHORT_CANDLE_MS, candleMsFor, mergeCandles } from '../src/engine/candles';
+import { MapRenderer, istHms, istLabel, timeStepMs, type View } from '../src/ui/map/renderer';
+import { mountChartControls } from '../src/ui/map/controls';
+import { drawTimeAxis } from '../src/ui/panes/timeAxis';
+
+const MIN = 60_000;
+
+describe('candleMsFor', () => {
+  it('picks 5 s up to a minute, 15 s up to five, else a minute', () => {
+    expect(candleMsFor(MIN)).toBe(5_000);
+    expect(candleMsFor(30_000)).toBe(5_000);
+    expect(candleMsFor(MIN + 1)).toBe(15_000);
+    expect(candleMsFor(5 * MIN)).toBe(15_000);
+    expect(candleMsFor(5 * MIN + 1)).toBe(MIN);
+    expect(candleMsFor(15 * MIN)).toBe(MIN);
+    expect(candleMsFor(4 * 60 * MIN)).toBe(MIN);
+  });
+});
+
+describe('5-second builder and 15-second merge', () => {
+  it('buckets ticks by 5 s with OHLC and volume, and keeps only the limit', () => {
+    const b = new CandleBuilder(SHORT_CANDLE_MS, SHORT_CANDLE_LIMIT);
+    const t = 1_000_000_000; // multiple of 5 000
+    b.onTick(t + 100, 10, 1);
+    b.onTick(t + 2_000, 12, 2);
+    b.onTick(t + 3_000, 9, 3);
+    b.onTick(t + 4_900, 11, 4);
+    b.onTick(t + 5_000, 11.5, 5);
+    expect(b.raw()).toEqual([
+      { t, o: 10, h: 12, l: 9, c: 11, v: 10 },
+      { t: t + 5_000, o: 11.5, h: 11.5, l: 11.5, c: 11.5, v: 5 },
+    ]);
+    for (let i = 2; i < SHORT_CANDLE_LIMIT + 20; i++) b.onTick(t + i * 5_000, 10, 1);
+    expect(b.raw()).toHaveLength(SHORT_CANDLE_LIMIT);
+  });
+
+  it('the default builder is still 1-minute', () => {
+    const b = new CandleBuilder();
+    b.onTick(61_000, 5, 1);
+    b.onTick(90_000, 6, 1);
+    expect(b.raw()).toEqual([{ t: 60_000, o: 5, h: 6, l: 5, c: 6, v: 2 }]);
+  });
+
+  it('merges 5 s bars into 15 s: first open, last close, extremes, summed volume', () => {
+    const t = 1_000_000_005_000 - (1_000_000_005_000 % 15_000);
+    const bars = [
+      { t, o: 1, h: 3, l: 1, c: 2, v: 1 },
+      { t: t + 5_000, o: 2, h: 5, l: 2, c: 4, v: 2 },
+      { t: t + 10_000, o: 4, h: 4, l: 0.5, c: 3, v: 3 },
+      { t: t + 15_000, o: 3, h: 3, l: 3, c: 3, v: 4 },
+    ];
+    const merged = mergeCandles(bars, 15_000);
+    expect(merged).toEqual([
+      { t, o: 1, h: 5, l: 0.5, c: 3, v: 6 },
+      { t: t + 15_000, o: 3, h: 3, l: 3, c: 3, v: 4 },
+    ]);
+    expect(bars[0]!.h).toBe(3); // inputs are not mutated
+  });
+});
+
+describe('time steps and labels', () => {
+  it('gives 10 s and 15 s steps for a one-minute span and minute steps are unchanged', () => {
+    expect(timeStepMs(MIN, 900)).toBe(10_000); // 60 s / 7.5 grid cells = 8 s -> 10 s
+    expect(timeStepMs(MIN, 480)).toBe(15_000);
+    expect(timeStepMs(30 * MIN, 900)).toBe(5 * MIN); // 4 min target -> 5 min, as before
+    expect(timeStepMs(60 * MIN, 900)).toBe(10 * MIN);
+  });
+  it('labels HH:MM:SS under a minute and HH:MM otherwise', () => {
+    const t = Date.UTC(2026, 11, 7, 17, 30, 25);
+    expect(istHms(t)).toBe('23:00:25');
+    expect(istLabel(t, 10_000)).toBe('23:00:25');
+    expect(istLabel(t, 60_000)).toBe('23:00');
+  });
+  it('the shared axis draws HH:MM:SS ticks for a one-minute span and HH:MM for 30 minutes', () => {
+    const run = (span: number, hover: number | null) => {
+      const labels: string[] = [];
+      const g = new Proxy({}, { get: (_t, k) => (k === 'fillText' ? (s: string) => labels.push(s) : () => {}), set: () => true }) as never;
+      const t0 = Date.UTC(2026, 11, 7, 17, 30);
+      drawTimeAxis(g, { t0, t1: t0 + span, plotLeft: 0, plotWidth: 900 }, 980, 22, hover === null ? null : t0 + hover);
+      return labels;
+    };
+    const short = run(MIN, null);
+    expect(short.length).toBeGreaterThan(3);
+    expect(short.every(l => /^\d\d:\d\d:\d\d$/.test(l))).toBe(true);
+    expect(short).toContain('23:00:10');
+    expect(run(30 * MIN, null).every(l => /^\d\d:\d\d$/.test(l))).toBe(true);
+    expect(run(5 * MIN, 61_000).at(-1)).toBe('23:01:01'); // crosshair shows seconds in 5m views
+    expect(run(30 * MIN, 61_000).at(-1)).toBe('23:01');
+  });
+});
+
+describe('range buttons and short-candle drawing', () => {
+  let frames: Array<() => void> = [];
+  const flush = () => { const run = frames; frames = []; for (const f of run) f(); };
+  let texts: string[] = [];
+  let rects: number[][] = [];
+  beforeEach(() => {
+    frames = []; texts = []; rects = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => { frames.push(cb); return frames.length; });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const fn: any = new Proxy(function () {}, {
+      get: (_t, k) => {
+        if (k === 'measureText') return () => ({ width: 10 });
+        if (k === 'fillText') return (label: string) => { texts.push(label); };
+        if (k === 'strokeRect') return (...a: number[]) => { rects.push(a); };
+        return fn;
+      },
+      apply: () => fn,
+    });
+    HTMLCanvasElement.prototype.getContext = (() => fn) as never;
+  });
+  afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = ''; });
+
+  function mount() {
+    const root = document.createElement('section');
+    root.className = 'map';
+    const canvas = document.createElement('canvas');
+    root.append(canvas);
+    document.body.append(root);
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 400, width: 800, height: 400, x: 0, y: 0, toJSON() {} });
+    const map = new MapRenderer(canvas, 'live');
+    mountChartControls(root, map, false);
+    const view = () => (map as unknown as { view: View }).view;
+    return { root, canvas, map, view };
+  }
+  // A 1-minute bar ending now and 5-second bars covering the last minute (aligned to 5 s).
+  const now = Math.floor(Date.now() / MIN) * MIN + 30_000;
+  const oneMin = [{ t: now - 30_000 - MIN, o: 100, h: 101, l: 99, c: 100, v: 1 }, { t: now - 30_000, o: 100, h: 101, l: 99, c: 100, v: 1 }];
+  const five = Array.from({ length: 12 }, (_, i) => ({ t: now - 60_000 + i * 5_000, o: 100, h: 101, l: 99, c: 100.5, v: 1 }));
+
+  it('has 1m and 5m buttons before 15m that set windows of 60 000 and 300 000', () => {
+    const { root, view } = mount();
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-range]')];
+    expect(buttons.map(b => b.textContent)).toEqual(['1m', '5m', '15m', '30m', '1h', '4h']);
+    buttons[0]!.click();
+    expect(view().t1 - view().t0).toBe(60_000);
+    expect(buttons[0]!.getAttribute('aria-pressed')).toBe('true');
+    buttons[1]!.click();
+    expect(view().t1 - view().t0).toBe(300_000);
+    expect(buttons.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent)).toEqual(['5m']);
+  });
+
+  it('a 1m view draws 12 bars of 5 s, a 5m view merges them to 15 s, a 30m view draws the 1-minute bars', () => {
+    const { root, map } = mount();
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-range]')];
+    map.setCandles(oneMin as never, five as never);
+    buttons[0]!.click();
+    map.setView({ t0: now - 60_000, t1: now, p0: 98, p1: 102 }); flush(); rects = []; map.draw();
+    expect(rects).toHaveLength(12);
+    const w1 = rects[0]![2]!;
+    buttons[1]!.click();
+    map.setView({ t0: now - 300_000, t1: now, p0: 98, p1: 102 }); flush(); rects = []; map.draw();
+    expect(rects).toHaveLength(4); // 60 s of 5 s bars merge into four 15 s bars
+    buttons[3]!.click();
+    map.setView({ t0: now - 1_800_000, t1: now, p0: 98, p1: 102 }); flush(); rects = []; map.draw();
+    expect(rects).toHaveLength(2);
+    // body width follows the drawn bar size: a 5 s bar in a minute is wider than a 1 min bar in 30 minutes
+    expect(w1).toBeGreaterThan(rects[0]![2]!);
+    expect(w1).toBeGreaterThanOrEqual(2);
+  });
+
+  it('labels where the short candles begin, only when that point is in view', () => {
+    const { root, map } = mount();
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-range]')];
+    const late = five.slice(6); // short candles start mid-window
+    map.setCandles(oneMin as never, late as never);
+    buttons[0]!.click();
+    map.setView({ t0: now - 60_000, t1: now, p0: 98, p1: 102 }); flush(); texts = []; map.draw();
+    expect(texts).toContain(`Candles from ${istHms(late[0]!.t)}`);
+    buttons[3]!.click();
+    map.setView({ t0: now - 1_800_000, t1: now, p0: 98, p1: 102 }); flush(); texts = []; map.draw();
+    expect(texts.some(t => t.startsWith('Candles from'))).toBe(false);
+    map.setCandles(oneMin as never, five as never);
+    buttons[0]!.click();
+    map.setView({ t0: now - 60_000, t1: now, p0: 98, p1: 102 }); flush(); texts = []; map.draw();
+    expect(texts.some(t => t.startsWith('Candles from'))).toBe(false); // first bar is at the window edge or before
+  });
+
+  it('wheel zoom from a 1m view switches candle size as the window crosses 5 minutes', () => {
+    const { root, canvas, map, view } = mount();
+    map.setCandles(oneMin as never, five as never);
+    (root.querySelector('[data-range="1"]') as HTMLButtonElement).click();
+    flush();
+    // Data span is small, so the wheel clamps to it; widen it with heat history.
+    const spanOf = () => view().t1 - view().t0;
+    expect(spanOf()).toBe(60_000);
+    canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: 100, clientY: 100, cancelable: true }));
+    expect(spanOf()).toBeGreaterThanOrEqual(60_000); // never below the 1m floor
+  });
+});

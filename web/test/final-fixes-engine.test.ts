@@ -48,7 +48,7 @@ it('publishes recent candles before any book connects', async () => {
     market.start();
     await vi.advanceTimersByTimeAsync(400);
     expect(posted).toContainEqual({ kind: 'candles', coin: 'BTC', venue: 'binance_perp',
-      candles: [{ t: Date.UTC(2026, 11, 7, 11, 59), o: 100, h: 102, l: 99, c: 101, v: 101 }] });
+      candles: [{ t: Date.UTC(2026, 11, 7, 11, 59), o: 100, h: 102, l: 99, c: 101, v: 101 }], short: [] });
     expect(posted).not.toContainEqual(expect.objectContaining({ kind: 'column' }));
   } finally {
     market.close();

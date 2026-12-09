@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { currentHover, onHover, setHover } from '../src/ui/crosshair';
-import { MapRenderer, istHm } from '../src/ui/map/renderer';
+import { MapRenderer, istHm, istHms } from '../src/ui/map/renderer';
 import { mountPaneStack } from '../src/ui/panes/stack';
 
 const T0 = 1_000_000_000;
@@ -142,7 +142,7 @@ describe('crosshair across chart and panes', () => {
       ptr('pointermove', 300, 200);
       flush();
       const t = (map as unknown as { tAt(x: number): number }).tAt(300);
-      return log.includes(`text:${istHm(t)}`);
+      return log.includes(`text:${istHms(t)}`);
     };
     expect(tagFor(false)).toBe(false);
     expect(tagFor(true)).toBe(true);

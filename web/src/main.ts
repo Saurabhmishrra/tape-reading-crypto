@@ -328,7 +328,7 @@ function wireWorker() {
       case 'candles': {
         candleVenue = data.venue;
         recentCandles = data.candles;
-        map.setCandles(data.candles);
+        map.setCandles(data.candles, data.short);
         if (!store.get().lastPx) chart.setQuote(coin, data.candles.at(-1)?.c ?? null);
         showSource(null);
         break;

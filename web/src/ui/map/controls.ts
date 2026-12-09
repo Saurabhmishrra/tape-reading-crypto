@@ -21,6 +21,8 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
     </div>
     <div class="map-toolbar">
       <div class="seg" role="group" aria-label="Chart range">
+        <button type="button" data-range="1">1m</button>
+        <button type="button" data-range="5">5m</button>
         <button type="button" data-range="15">15m</button>
         <button type="button" data-range="30">30m</button>
         <button type="button" data-range="60">1h</button>

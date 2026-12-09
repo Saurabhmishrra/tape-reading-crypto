@@ -19,7 +19,7 @@ import { SweepDetector, type Sweep } from '../engine/sweeps';
 import { LaneBuckets } from '../engine/lanes';
 import { PaceMeter } from '../engine/pace';
 import { ladderBins, TradedRing } from '../engine/ladder';
-import { CandleBuilder, fetchVenueKlines } from '../engine/candles';
+import { CandleBuilder, SHORT_CANDLE_LIMIT, SHORT_CANDLE_MS, fetchVenueKlines } from '../engine/candles';
 import { GapReconnect, SnapshotBackoff, SteadyPoll } from '../engine/backoff';
 import { CandleThrottle, pickReference, REFERENCE_ORDER } from '../engine/reference';
 import { ColumnScheduler } from '../engine/columns';
@@ -98,6 +98,7 @@ export class Market {
   private closed = false;
   private time = new ColumnScheduler();
   private histories = new Map<VenueId, CandleBuilder>();
+  private shortHistories = new Map<VenueId, CandleBuilder>();
   private klines = new Map<VenueId, { at: number; state: 'loading' | 'done' | 'failed' }>();
   private reference: VenueId | null = null;
   private hadReference = false;
@@ -673,6 +674,7 @@ export class Market {
     if (event.venue !== this.reference && event.venue !== this.displayedCandleVenue) return;
     if (Date.now() - event.t > 10_000) return;
     this.builder(event.venue).onTick(event.t, event.px, event.usd);
+    this.shortBuilder(event.venue).onTick(event.t, event.px, event.usd);
     this.candleDirty = true;
     if (event.venue !== this.reference) return;
     if (!this.latest || event.t >= this.latest.t) this.latest = event;
@@ -704,12 +706,18 @@ export class Market {
         const candles = this.builder(venue).candles().slice(-CHART_CANDLE_LIMIT);
         if (candles.length) {
           this.displayedCandleVenue = venue;
-          this.send({ kind: 'candles', coin, venue, candles });
+          this.send({ kind: 'candles', coin, venue, candles, short: this.shortBuilder(venue).raw().map(c => ({ ...c })) });
         }
       }
       this.candleDirty = false;
     }
     this.persist();
+  }
+
+  private shortBuilder(venue: VenueId) {
+    let b = this.shortHistories.get(venue);
+    if (!b) this.shortHistories.set(venue, b = new CandleBuilder(SHORT_CANDLE_MS, SHORT_CANDLE_LIMIT));
+    return b;
   }
 
   private builder(venue: VenueId) {
