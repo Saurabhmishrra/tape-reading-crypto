@@ -32,14 +32,17 @@ function readHistory(key: string, now: number): OiPoint[] {
 export class OiHistory {
   private readonly perps: typeof PERPS;
   private readonly key: string;
+  private readonly contracts: string;
   private readonly points: Map<number, OiPoint>;
   private lastMinute: number | undefined;
+  private sharedMinute: number | undefined;
   private latest: OiPoint | null = null;
   private missing: string[];
 
   constructor(coin: Coin, market?: MarketEntry, now = Date.now()) {
     this.perps = PERPS.filter(({ id }) => !market || market.feeds[id]);
     const contracts = this.perps.map(({ id }) => `${id}:${market?.feeds[id]?.wire ?? coin}`);
+    this.contracts = [...contracts].sort().join(',');
     this.key = `tape:oi:v1:${coin}:${contracts.join(',')}`;
     this.points = new Map(readHistory(this.key, now).map(p => [p.t, p]));
     this.missing = this.perps.map(v => v.label);
@@ -67,11 +70,27 @@ export class OiHistory {
       this.lastMinute = minute;
       for (const t of this.points.keys()) if (t < now - HISTORY_MS) this.points.delete(t);
     }
-    if (!this.latest || this.missing.length || this.points.has(minute)) return;
+    if (!this.latest || this.missing.length || (this.points.has(minute) && this.sharedMinute !== minute)) return;
+    this.sharedMinute = undefined;
     this.points.set(minute, { t: minute, usd });
     // Merge earlier minutes observed in another tab before saving this market's history.
     for (const p of readHistory(this.key, now)) if (!this.points.has(p.t)) this.points.set(p.t, p);
     try { localStorage.setItem(this.key, JSON.stringify(this.history())); } catch { /* History remains available in this tab. */ }
+  }
+
+  mergeShared(raw: unknown, coin: Coin, now = Date.now()): void {
+    const data = raw as { version?: unknown; coin?: unknown; contracts?: unknown; points?: unknown } | null;
+    if (!data || data.version !== 1 || data.coin !== coin || data.contracts !== this.contracts ||
+        !Array.isArray(data.points) || data.points.length > HISTORY_MS / OI_SAMPLE_MS + 1) return;
+    // Preserve the first full local observation for a minute in which this browser was watching.
+    for (const row of data.points) {
+      if (!Array.isArray(row) || row.length !== 2) continue;
+      const [t, usd] = row;
+      if (!Number.isSafeInteger(t) || t % OI_SAMPLE_MS !== 0 || t < now - HISTORY_MS || t > now ||
+          !Number.isFinite(usd) || usd <= 0 || this.points.has(t)) continue;
+      this.points.set(t, { t, usd });
+      if (t === Math.floor(now / OI_SAMPLE_MS) * OI_SAMPLE_MS) this.sharedMinute = t;
+    }
   }
 
   private history(): OiPoint[] {

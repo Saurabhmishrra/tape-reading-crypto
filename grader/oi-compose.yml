@@ -1,0 +1,21 @@
+services:
+  tape-oi:
+    image: python:3.11-slim
+    command: ["python", "-B", "-m", "grader.oi_history"]
+    working_dir: /app
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 60m
+    cpus: 0.35
+    pids_limit: 40
+    volumes:
+      - ./grader:/app/grader:ro
+      - ./data:/data
+    networks: [proxy]
+networks:
+  proxy:
+    name: tv-forwarder_default
+    external: true

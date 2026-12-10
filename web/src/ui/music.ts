@@ -1,6 +1,9 @@
 const FEED_URL = 'https://rss.libsyn.com/shows/28098/destinations/52647.xml';
 const MEDIA_BASE = 'https://traffic.libsyn.com/secure/drumcode/';
+type Episode = { title: string; src: string };
+const LAST_SET = 'tape:techno:last-set';
 const FALLBACK = [
+  { title: 'DCR853 · Adam Beyer live from Ritvales Festival', file: 'drumcodelive853_online.mp3' },
   { title: 'DCR852 · Wehbba studio mix from Lisbon', file: 'drumcodelive852_online.mp3' },
   { title: 'DCR851 · Kevin de Vries live from Club Space', file: 'drumcodelive851.mp3' },
   { title: 'DCR850 · Adam Beyer live from Awakenings ADE', file: 'dcr50.mp3' },
@@ -21,6 +24,13 @@ async function loadPlaylist(fetchFn: typeof fetch) {
   return [...episodes].map(([src, title]) => ({ src, title }));
 }
 
+function rememberedSet(): Episode | undefined {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAST_SET) ?? 'null');
+    if (typeof saved?.src === 'string' && saved.src.startsWith(MEDIA_BASE) && typeof saved.title === 'string') return saved;
+  } catch { /* Private browsing can disable storage. */ }
+}
+
 export function mountMusic(fetchFn: typeof fetch = fetch): HTMLElement {
   const el = document.createElement('div');
   el.className = 'music';
@@ -28,98 +38,131 @@ export function mountMusic(fetchFn: typeof fetch = fetch): HTMLElement {
     <button type="button" class="music-toggle" aria-label="Techno" aria-pressed="false" title="Play techno">
       <span class="music-action" aria-hidden="true">Play</span><span>Techno</span>
     </button>
-    <div class="music-controls" hidden>
-      <select aria-label="Drumcode Radio Live playlist"></select>
+    <div class="music-controls">
+      <details class="music-picker"><summary title="Choose a techno set">Choose set</summary>
+        <div class="music-list" role="group" aria-label="Drumcode Radio Live playlist"></div>
+      </details>
       <button type="button" class="music-next" aria-label="Next techno set" title="Next techno set">›</button>
       <a class="music-credit" aria-label="Drumcode Radio Live" title="Drumcode Radio Live" href="${FEED_URL}" target="_blank" rel="noopener noreferrer">↗</a>
       <span class="music-status" role="status"></span>
-    </div>
-    <audio preload="none"></audio>`;
-
+    </div>`;
   const toggle = el.querySelector<HTMLButtonElement>('.music-toggle')!;
-  const action = toggle.querySelector<HTMLElement>('.music-action')!;
-  const controls = el.querySelector<HTMLElement>('.music-controls')!;
-  const selector = el.querySelector<HTMLSelectElement>('select')!;
-  const audio = el.querySelector<HTMLAudioElement>('audio')!;
+  const action = el.querySelector<HTMLElement>('.music-action')!;
+  const picker = el.querySelector('details')!;
+  const summary = el.querySelector('summary')!;
+  const list = el.querySelector<HTMLElement>('.music-list')!;
   const status = el.querySelector<HTMLElement>('.music-status')!;
-  let episodes = FALLBACK;
-  let activeSrc = '';
-  let playAttempt = 0;
+  const entries = new Map<string, HTMLButtonElement>();
+  let playlist: Episode[] = FALLBACK;
+  let selected = rememberedSet();
+  let audio: HTMLAudioElement | undefined;
+  let loading: Promise<void> | undefined;
+  let fetched = false;
+  let attempt = 0;
 
-  function showEpisodes() {
-    selector.replaceChildren(...episodes.map(({ title, src }) => {
-      const option = document.createElement('option');
-      option.value = src;
-      option.textContent = title;
-      return option;
-    }));
-    selector.value = activeSrc;
+  function syncSelection() {
+    summary.textContent = selected?.title ?? 'Choose set';
+    summary.title = selected?.title ?? 'Choose a techno set';
+    for (const [src, button] of entries) button.setAttribute('aria-current', String(src === selected?.src));
   }
 
-  function showStatus(text: string, failed = false) {
-    status.textContent = text;
-    status.classList.toggle('music-error', failed);
+  function addSets(sets: Episode[]) {
+    for (const set of sets) {
+      let button = entries.get(set.src);
+      if (!button) {
+        button = document.createElement('button');
+        button.type = 'button';
+        button.addEventListener('click', () => {
+          picker.open = false;
+          summary.focus();
+          start(set);
+        });
+        entries.set(set.src, button);
+        list.append(button);
+      }
+      button.textContent = set.title;
+    }
+    syncSelection();
   }
 
-  function play() {
-    const attempt = ++playAttempt;
-    showStatus('Loading…');
-    void audio.play().then(() => {
-      if (attempt === playAttempt) showStatus('');
+  function fetchSets() {
+    if (fetched || loading) return;
+    loading = loadPlaylist(fetchFn).then(sets => {
+      if (!sets.length) return;
+      fetched = true;
+      const sources = new Set(playlist.map(set => set.src));
+      playlist = [...playlist, ...sets.filter(set => !sources.has(set.src))];
+      addSets(sets);
+    }).catch(() => {}).finally(() => { loading = undefined; });
+  }
+
+  function playing(on: boolean) {
+    toggle.setAttribute('aria-pressed', String(on));
+    action.textContent = on ? 'Pause' : 'Play';
+    toggle.title = on ? 'Pause techno' : 'Play techno';
+  }
+
+  function play(player: HTMLAudioElement) {
+    const sequence = ++attempt;
+    status.textContent = 'Loading…';
+    void player.play().then(() => {
+      if (sequence === attempt) status.textContent = '';
     }).catch(reason => {
-      if (attempt !== playAttempt || reason?.name === 'AbortError') return;
-      showStatus(reason?.name === 'NotAllowedError' ? 'Press Play to start this set' : 'Set unavailable', true);
+      if (sequence === attempt && reason?.name !== 'AbortError') {
+        status.textContent = reason?.name === 'NotAllowedError' ? 'Press Play to start this set' : 'Set unavailable';
+        playing(false);
+      }
     });
   }
 
-  function start(src: string) {
-    if (!src || src === activeSrc) return;
-    activeSrc = src;
-    selector.value = src;
-    audio.src = src;
-    audio.load();
-    play();
+  function start(set: Episode) {
+    fetchSets();
+    if (audio && selected?.src === set.src) { play(audio); return; }
+    const previous = audio;
+    const player = document.createElement('audio');
+    audio = player;
+    if (previous) {
+      previous.pause();
+      previous.removeAttribute('src');
+      previous.load();
+      previous.remove();
+    }
+    selected = set;
+    try { localStorage.setItem(LAST_SET, JSON.stringify(set)); } catch { /* Playback still works. */ }
+    syncSelection();
+    playing(false);
+    player.addEventListener('playing', () => { if (audio === player) playing(true); });
+    player.addEventListener('pause', () => { if (audio === player) playing(false); });
+    player.addEventListener('ended', () => { if (audio === player) next(); });
+    player.addEventListener('error', () => {
+      if (audio === player) { playing(false); status.textContent = 'Set unavailable'; }
+    });
+    player.src = set.src;
+    el.append(player);
+    play(player);
   }
 
   function next() {
-    const current = episodes.findIndex(episode => episode.src === activeSrc);
-    const nextSrc = episodes[(current + 1) % episodes.length]!.src;
-    if (nextSrc === activeSrc) play();
-    else start(nextSrc);
+    const index = playlist.findIndex(set => set.src === selected?.src);
+    start(playlist[(index + 1) % playlist.length]!);
   }
 
+  if (selected && !playlist.some(set => set.src === selected?.src)) playlist = [selected, ...playlist];
+  addSets(playlist);
+  picker.addEventListener('toggle', () => { if (picker.open) fetchSets(); });
+  picker.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { picker.open = false; summary.focus(); }
+  });
+  picker.addEventListener('focusout', event => {
+    if (event.relatedTarget instanceof Node && !picker.contains(event.relatedTarget)) picker.open = false;
+  });
   toggle.addEventListener('click', () => {
-    if (!audio.paused) {
-      playAttempt++;
+    if (audio && !audio.paused) {
+      attempt++;
       audio.pause();
-      showStatus('');
-    } else if (controls.hidden) {
-      controls.hidden = false;
-      showEpisodes();
-      start(episodes[0]!.src);
-      void loadPlaylist(fetchFn).then(loaded => {
-        if (!loaded.length) return;
-        const current = episodes.find(episode => episode.src === activeSrc);
-        episodes = current && !loaded.some(episode => episode.src === current.src) ? [current, ...loaded] : loaded;
-        showEpisodes();
-      }).catch(() => {});
-    } else play();
+      status.textContent = '';
+    } else start(selected ?? playlist[0]!);
   });
-  audio.addEventListener('play', () => {
-    toggle.setAttribute('aria-pressed', 'true');
-    toggle.title = 'Pause techno';
-    action.textContent = 'Pause';
-  });
-  audio.addEventListener('pause', () => {
-    toggle.setAttribute('aria-pressed', 'false');
-    toggle.title = 'Play techno';
-    action.textContent = 'Play';
-  });
-  audio.addEventListener('ended', next);
-  audio.addEventListener('error', () => { if (audio.error) showStatus('Set unavailable', true); });
-  const selectEpisode = () => start(selector.value);
-  selector.addEventListener('input', selectEpisode);
-  selector.addEventListener('change', selectEpisode);
   el.querySelector('.music-next')!.addEventListener('click', next);
   return el;
 }

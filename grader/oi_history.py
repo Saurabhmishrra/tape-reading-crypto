@@ -1,0 +1,138 @@
+"""Archive complete one-sided OI snapshots for the dashboard's selected perpetual contracts."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import math
+import os
+import re
+import sqlite3
+import threading
+import time
+from urllib.error import HTTPError
+from . import markets
+
+DB = os.getenv("OI_DB", "/data/oi.sqlite3")
+CATALOG = "https://raw.githubusercontent.com/Saurabhmishrra/tape-reading-crypto/refs/heads/market-data/markets.json"
+MINUTE = 60_000
+KEEP = 8 * 60 * MINUTE
+COIN = re.compile(r"[A-Z0-9]{1,18}")
+SCHEMA = """CREATE TABLE IF NOT EXISTS samples (
+    coin TEXT, contracts TEXT, t INTEGER, usd REAL NOT NULL, PRIMARY KEY(coin,t)
+) WITHOUT ROWID"""
+PERPS = {"binance_perp", "bybit_perp", "okx_perp", "bitget_perp", "deribit_perp", "hyperliquid_perp"}
+
+
+def selections(catalog):
+    result = {}
+    for m in catalog["markets"]:
+        coin = m["coin"]
+        feeds = {v: spec["wire"] for v, spec in m["feeds"].items() if v in PERPS}
+        if COIN.fullmatch(coin) and feeds and all(re.fullmatch(r"[A-Za-z0-9_]{1,28}", w) for w in feeds.values()):
+            result[coin] = feeds
+    if not result:
+        raise ValueError("Empty market catalog")
+    return result
+
+
+def binance_selected(wires):
+    prices = {r["symbol"]: (markets.number(r["markPrice"]), r.get("time")) for r in markets.read(markets.BINANCE + "/premiumIndex")}
+    amounts = {}
+    for wire in sorted(wires, key=lambda x: (x not in ("BTC", "ETH"), x)):
+        symbol = wire + "USDT"
+        try:
+            row = markets.read(markets.BINANCE + "/openInterest", {"symbol": symbol})
+            mark, marked = prices.get(symbol, (0, None))
+            now = time.time() * 1000
+            if row.get("symbol") == symbol and all(isinstance(t, (float, int)) and -2000 <= now - t <= 180_000 for t in (marked, row.get("time"))):
+                amounts["binance_perp", wire] = mark * markets.number(row.get("openInterest"))
+        except HTTPError as exc:
+            if exc.code in (418, 429):
+                break
+        except (TimeoutError, OSError, ValueError):
+            pass
+        time.sleep(0.26)
+    return amounts
+
+
+def bulk(reader):
+    return {(r.venue, r.wire): r.oi for r in reader()}
+
+
+def amounts_for(universe):
+    wires = {feeds["binance_perp"] for feeds in universe.values() if "binance_perp" in feeds}
+    amounts = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        jobs = [pool.submit(bulk, reader) for reader in
+                (markets.bybit, markets.okx, markets.bitget, markets.hyperliquid, markets.deribit)]
+        jobs.append(pool.submit(binance_selected, wires))
+        for job in jobs:
+            try:
+                amounts.update(job.result())
+            except Exception as exc:
+                print("Venue unavailable", type(exc).__name__, flush=True)
+    return amounts
+
+
+def complete_rows(universe, amounts, minute):
+    for coin, feeds in universe.items():
+        values = [amounts.get(pair) for pair in feeds.items()]
+        if all(isinstance(v, (int, float)) and math.isfinite(v) and v > 0 for v in values):
+            signature = ",".join(sorted(f"{v}:{wire}" for v, wire in feeds.items()))
+            yield coin, signature, minute, sum(values)
+
+
+def collect_forever():
+    universe, refreshed = {}, 0
+    while True:
+        started = time.time()
+        try:
+            if not universe or started - refreshed >= 900:
+                try:
+                    universe = selections(markets.read(CATALOG))
+                    refreshed = started
+                except Exception:
+                    if not universe:
+                        raise
+            amounts = amounts_for(universe)
+            # Discard slow sweeps rather than treating old venue responses as one current sample.
+            if time.time() - started < 60:
+                minute = int(started // 60) * MINUTE
+                rows = list(complete_rows(universe, amounts, minute))
+                with closing(sqlite3.connect(DB)) as db, db:
+                    db.executemany("INSERT OR IGNORE INTO samples VALUES (?, ?, ?, ?)", rows)
+                    db.execute("DELETE FROM samples WHERE t < ?", (minute - KEEP,))
+                print(f"Recorded {len(rows)}/{len(universe)} markets at {minute}", flush=True)
+        except Exception as exc:
+            print("OI collection unavailable", type(exc).__name__, flush=True)
+        time.sleep(max(1, 60 - time.time() % 60))
+
+
+class History(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        coin = self.path.removeprefix("/")
+        if not COIN.fullmatch(coin):
+            return self.send_error(404)
+        with closing(sqlite3.connect(DB)) as db:
+            rows = db.execute("SELECT contracts,t,usd FROM samples WHERE coin=? AND t>=? ORDER BY t",
+                              (coin, time.time()*1000 - KEEP)).fetchall()
+        # Older rows for a different set of contracts have a different denominator.
+        signature = rows[-1][0] if rows else ""
+        points = [[t, round(usd)] for key, t, usd in rows if key == signature]
+        body = json.dumps(dict(version=1, coin=coin, contracts=signature, points=points), separators=(",", ":")).encode()
+        self.send_response(200)
+        for name, value in [("Content-Type", "application/json"), ("Content-Length", str(len(body))),
+                            ("Cache-Control", "public, max-age=15"), ("Access-Control-Allow-Origin", "*")]:
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+
+if __name__ == "__main__":
+    with closing(sqlite3.connect(DB)) as conn:
+        conn.execute(SCHEMA)
+    threading.Thread(target=collect_forever, daemon=True).start()
+    ThreadingHTTPServer(("", 8096), History).serve_forever()

@@ -165,11 +165,20 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   background: linear-gradient(90deg, #efaed0 40%, transparent 40% 60%, #efaed0 60%);
   clip-path: none;
 }
-.music-controls[hidden] { display: none; }
-.music-controls select {
-  width: clamp(110px, 16vw, 210px); padding: 3px 4px; color: var(--muted); background: var(--ink);
-  border: 1px solid var(--rule-2); border-radius: 3px; font: inherit; font-size: 11px;
+.music { position: relative; }
+.music-picker { min-width: 0; }
+.music-picker summary {
+  max-width: clamp(105px, 16vw, 210px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 3px 6px; color: var(--muted); background: var(--ink); cursor: pointer;
+  border: 1px solid var(--rule-2); border-radius: 3px; font-size: 11px;
 }
+.music-list {
+  position: absolute; bottom: 100%; left: 0; z-index: 10; width: min(380px, 80vw);
+  max-height: min(46vh, 360px); overflow: auto; padding: 4px;
+  background: var(--deck-2); border: 1px solid var(--rule-2); border-radius: 4px;
+}
+.music-list button { display: block; width: 100%; text-align: left; padding: 7px 8px; font-size: 12px; }
+.music-list button:hover, .music-list button:focus-visible, .music-list button[aria-current=true] { background: var(--rule); color: var(--text); }
 .music-next, .music-credit { color: var(--muted); padding: 0 4px; text-decoration: none; }
 .music-next { font-size: 18px; line-height: 1; }
 .music-next:hover, .music-credit:hover { color: var(--text); }
@@ -432,8 +441,8 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   .phone-panels { display: block; background: var(--deck-2); border-top: 1px solid var(--rule-2); }
   .drawer { display: none; }
   .bottom-bar { grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; padding: 0 12px; border-top-color: var(--rule); background: var(--ink); }
-  .bottom-bar:has(.music-controls:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
-  .music-controls select { width: clamp(110px, 35vw, 210px); }
+  .bottom-bar:has(.music-controls) { grid-template-columns: minmax(0, 1fr); }
+  .music-picker summary { max-width: clamp(110px, 35vw, 210px); }
   .footer { justify-content: flex-start; margin-left: 0; padding: 8px 0; gap: 2px 12px; }
 
   .lab-bar { gap: 8px 12px; }

@@ -16,46 +16,49 @@ describe('footer', () => {
 });
 
 describe('techno player', () => {
-  it('plays on request, loads the full feed inline, and advances to the next set', async () => {
-    const first = 'https://traffic.libsyn.com/secure/drumcode/drumcodelive852_online.mp3?dest-id=52647';
-    const next = 'https://traffic.libsyn.com/secure/drumcode/next.mp3';
-    const fetchFeed = vi.fn(async () => new Response(`<rss><channel>
-      <item><title>DCR852 - Drumcode Radio Live - First</title><enclosure url="${first}" /></item>
-      <item><title>DCR851 - Drumcode Radio Live - Next</title><enclosure url="${next}" /></item>
-      <item><title>Outside source</title><enclosure url="https://example.com/other.mp3" /></item>
-    </channel></rss>`));
-    const el = mountMusic(fetchFeed);
-    const toggle = el.querySelector<HTMLButtonElement>('.music-toggle')!;
-    const audio = el.querySelector('audio')!;
-    const picker = el.querySelector('select')!;
-    const play = vi.spyOn(audio, 'play').mockResolvedValue();
-    const load = vi.spyOn(audio, 'load');
-    expect(audio.hasAttribute('src')).toBe(false);
-    expect(toggle.querySelector('.music-action')?.textContent).toBe('Play');
-    expect(fetchFeed).not.toHaveBeenCalled();
-
-    toggle.click();
-    audio.dispatchEvent(new Event('play'));
-    expect(toggle.querySelector('.music-action')?.textContent).toBe('Pause');
-    expect(audio.src).toBe(first);
-    expect(play).toHaveBeenCalledTimes(1);
-    expect(el.querySelector('iframe')).toBeNull();
-    await vi.waitFor(() => expect([...picker.options].map(option => option.text)).toEqual(['DCR852 · First', 'DCR851 · Next']));
-    expect(picker.value).toBe(first);
-
-    picker.value = next;
-    picker.dispatchEvent(new Event('input'));
-    picker.dispatchEvent(new Event('change'));
-    expect(audio.src).toBe(next);
-    expect(load).toHaveBeenCalledTimes(2);
-    expect(play).toHaveBeenCalledTimes(2);
-
-    audio.dispatchEvent(new Event('ended'));
-    expect(audio.src).toBe(first);
-    expect(play).toHaveBeenCalledTimes(3);
-    audio.dispatchEvent(new Event('pause'));
-    expect(toggle.getAttribute('aria-pressed')).toBe('false');
-    expect(toggle.querySelector('.music-action')?.textContent).toBe('Play');
+  it('keeps a clicked set playing through feed refresh, stale audio events, and reopening the page', async () => {
+    localStorage.clear();
+    const radio = 'https://traffic.libsyn.com/secure/drumcode/';
+    const other = radio + 'new-episode.mp3';
+    let finish!: (r: Response) => void;
+    const feed = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+    try {
+      const el = mountMusic(feed);
+      const sets = () => [...el.querySelectorAll<HTMLButtonElement>('.music-list button')];
+      const toggle = el.querySelector<HTMLButtonElement>('.music-toggle')!;
+      expect(el.querySelector('audio')).toBeNull();
+      const lisbon = sets().find(button => button.textContent?.includes('Wehbba'))!;
+      lisbon.click();
+      const old = el.querySelector('audio')!;
+      expect(old.src).toContain('drumcodelive852_online.mp3');
+      const miami = sets().find(button => button.textContent?.includes('Kevin'))!;
+      miami.click();
+      const active = el.querySelector('audio')!;
+      expect(active).not.toBe(old);
+      expect(active.src).toContain('drumcodelive851.mp3');
+      expect(old.hasAttribute('src')).toBe(false);
+      finish(new Response(`<rss><channel><item><title>DCR900 - New set</title><enclosure url="${other}" /></item></channel></rss>`));
+      await vi.waitFor(() => expect(sets().at(-1)?.textContent).toContain('New set'));
+      old.dispatchEvent(new Event('ended'));
+      old.dispatchEvent(new Event('error'));
+      expect(el.querySelector('audio')).toBe(active);
+      expect(miami.getAttribute('aria-current')).toBe('true');
+      sets().at(-1)!.click();
+      const newest = el.querySelector('audio')!;
+      expect(newest.src).toBe(other);
+      newest.dispatchEvent(new Event('playing'));
+      expect(toggle.getAttribute('aria-pressed')).toBe('true');
+      expect(play).toHaveBeenCalledTimes(3);
+      const reopened = mountMusic(feed);
+      reopened.querySelector<HTMLButtonElement>('.music-toggle')!.click();
+      expect(reopened.querySelector('audio')!.src).toBe(other);
+      newest.dispatchEvent(new Event('ended'));
+      expect(el.querySelector('audio')!.src).not.toBe(other);
+    } finally {
+      play.mockRestore();
+      localStorage.clear();
+    }
   });
 });
 

@@ -11,6 +11,7 @@ export interface PaneSeries {
   points: Array<{ t: number; v: number } | null>;
   /** Snapshot samples (open interest, long vs short): the value at `t` is the last point at or before it. */
   snapshot?: boolean;
+  markIsolated?: boolean;
   /** Bucketed points (CVD) sit at bucket ends, `step` ms apart: no value before the data starts or inside a break. */
   step?: number;
   /** Why this series has nothing to draw ("unreachable", "not listed"); its legend entry says so. */
@@ -49,6 +50,7 @@ export interface PaneSpec {
   seriesTags?: boolean;
   /** Scale fitted to the values in view and always including zero (instead of the data's own min and max). */
   includeZero?: boolean;
+  minRelativeSpan?: number;
   /** Tooltip on the title row (DOM `title` attribute). */
   hint?: string;
 }
@@ -157,6 +159,11 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, rawSpec: PaneSpec,
   if (banded) { lo = Infinity; hi = -Infinity; for (const s of spec.series) for (const p of s.points) if (p && p.t >= view.t0 && p.t <= view.t1) take(p.v); }
   if (lo === Infinity) { drawHover(g, x, h, view, hoverT); return; }
   if (spec.includeZero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+  if (spec.minRelativeSpan) {
+    const mid = (hi + lo) / 2;
+    const half = Math.abs(mid) * spec.minRelativeSpan / 2;
+    lo = Math.min(lo, mid - half); hi = Math.max(hi, mid + half);
+  }
   if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
   const pad = (hi - lo) * .08;
   lo -= pad; hi += pad;
@@ -208,6 +215,11 @@ export function drawPane(slot: PaneSlot, view: MapViewDetail, rawSpec: PaneSpec,
       g.beginPath();
       seg.forEach((p, j) => (j ? g.lineTo(x(p.t), y(p.v)) : g.moveTo(x(p.t), y(p.v))));
       g.stroke();
+      if (seg.length === 1 && s.markIsolated) {
+        const point = seg[0]!;
+        g.fillStyle = seriesColor(s, i);
+        g.beginPath(); g.arc(x(point.t), y(point.v), 2, 0, 2 * Math.PI); g.fill();
+      }
       g.setLineDash([]);
     }
   });

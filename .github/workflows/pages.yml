@@ -29,6 +29,8 @@ jobs:
       - run: npm --prefix web test -- --run
       - run: npm --prefix web run build
         env:
+          VITE_OI_HISTORY_BASE: https://149-28-26-110.sslip.io/tape-oi
+          VITE_ANALYTICS_BASE: https://149-28-26-110.sslip.io/tape-analytics
           VITE_DATA_BASE: https://raw.githubusercontent.com/${{ github.repository }}/refs/heads/data
           VITE_LIVE_GRADER_BASE: ${{ vars.VITE_LIVE_GRADER_BASE }}
           VITE_DEPTH_BASE: ${{ vars.VITE_DEPTH_BASE }}

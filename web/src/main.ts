@@ -1,3 +1,4 @@
+import { countDashboardLoad } from './analytics';
 import '@fontsource/space-grotesk/400.css';
 import '@fontsource/space-grotesk/500.css';
 import '@fontsource/space-grotesk/700.css';
@@ -39,6 +40,7 @@ import { FillSound } from './sound/fills';
 import { mountVenues } from './ui/venues';
 import type { WorkerIn, WorkerOut } from './worker/protocol';
 
+countDashboardLoad();
 const app = document.getElementById('app')!;
 const params = new URLSearchParams(location.search);
 const demoMode = params.get('demo') === '1';

@@ -80,7 +80,8 @@ export function renderNotes(panel: HTMLElement, ref: Scorecard | null, offline =
         <li>A grade needs n ≥ 20 pairs. With fewer, the page says "collecting n of 20" and shows no number.</li>
         <li>Confirmation discards overlapping outcomes and leaves a six-hour gap between discovery and holdout. At least five UTC days of held-out outcomes must pass a one-sided t-test in the discovery direction, with variance inflation for serial dependence and Holm correction across exploratory rows. The map uses the historical reference grade until a live result is confirmed.</li>
       </ul>
-    </section>`;
+    </section>
+    <section><h3>Visitor settings</h3><p>Tape uses a random browser ID to count unique viewers. <a href="./analytics.html">Manage analytics for this browser</a></p></section>`;
   const labels = panel.querySelectorAll<HTMLElement>('.notes-venues .vn');
   VENUES.forEach((v, i) => { labels[i]!.textContent = v.label; });
 }

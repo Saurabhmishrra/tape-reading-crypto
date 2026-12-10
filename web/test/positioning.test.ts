@@ -30,6 +30,21 @@ describe('aggregate open interest', () => {
     expect(spec.barTone).toBe('grey');
   });
 
+  it('restores complete shared minutes without mixing contract sets, overwriting local history or bridging gaps', () => {
+    const history = new OiHistory('BTC', undefined, T0 + 4 * MIN);
+    const contracts = perps.map(v => v.id + ':BTC').sort().join(',');
+    const points = [[T0, 90], [T0 + MIN, 100], [T0 + 3 * MIN, 105], [T0 + 4 * MIN, 205]];
+    history.observe(contexts(T0 + 4 * MIN), T0 + 4 * MIN);
+    history.mergeShared({ version: 1, coin: 'BTC', contracts: 'wrong', points }, 'BTC', T0 + 4 * MIN);
+    expect(history.view().history).toHaveLength(1);
+    history.mergeShared({ version: 1, coin: 'BTC', contracts, points }, 'BTC', T0 + 4 * MIN);
+    expect(history.view().history.map(p => p.usd)).toEqual([90, 100, 105, 210]);
+    const spec = buildOiSpec(history.view());
+    expect(spec.series[0]!.points).toContain(null);
+    expect(spec.hoverText!(T0 + 2 * MIN)).toBe('');
+    expect(spec.bars).toEqual([]);
+  });
+
   it('shows a partial total during an outage and leaves a chart gap without a false change', () => {
     const history = new OiHistory('BTC', undefined, T0);
     history.observe(contexts(T0), T0);
@@ -144,7 +159,7 @@ describe('positioning panes wiring', () => {
     panes.setCoin('BTC');
     panes.update('BTC', contexts(T0 + MIN));
     flush();
-    expect(stack.slots[1]!.title.textContent).toContain('6/6 perps $210');
+    expect(stack.slots[1]!.title.textContent).toMatch(/6\/6 perps · history since \d{2}:\d{2} IST \$210/);
     panes.setCoin('ETH');
     panes.update('BTC', contexts(T0 + MIN));
     flush();

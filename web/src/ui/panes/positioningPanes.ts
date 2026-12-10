@@ -10,7 +10,7 @@ import type { PaneStack } from './stack';
 
 const OI_TITLE = 'Open interest';
 const BARS_SHARE = 0.35;
-const oiFormat = (v: number) => (Math.abs(v) >= 1e9 ? `$${(v / 1e9).toFixed(2)}B` : fmtUsd(v));
+const oiFormat = (v: number) => (Math.abs(v) >= 1e9 ? `$${(v / 1e9).toFixed(3)}B` : fmtUsd(v));
 const signedUsd = (v: number) => `${v >= 0 ? '+' : ''}${fmtUsd(v)}`;
 
 /** One-sided USD open interest across all tracked perps for the market. */
@@ -36,6 +36,7 @@ export function buildOiSpec(data: PositioningData | null): PaneSpec {
   const final = history.at(-1);
   if (complete) {
     if (final && latest.t - final.t >= 2 * OI_SAMPLE_MS) points.push(null);
+    if (final?.t === latest.t) points.pop();
     points.push({ t: latest.t, v: latest.usd });
   } else if (points.length) {
     points.push(null); // Hide the last-value marker while any contributor is missing.
@@ -57,11 +58,13 @@ export function buildOiSpec(data: PositioningData | null): PaneSpec {
 
   const note = latest && !complete ? `Partial OI ${oiFormat(latest.usd)}`
     : !venues ? 'No tracked perpetual listings' : !latest ? 'Waiting for OI' : undefined;
-  const hint = 'One-sided USD open interest across the tracked perpetual contracts. The line and five-minute changes use complete venue coverage and build from observed data.'
+  const since = history[0] && new Date(history[0].t + 330 * 60_000).toISOString().slice(11, 16);
+  const coverage = history.length && history.length < 30 ? `history since ${since} IST` : undefined;
+  const hint = 'One-sided USD open interest across the tracked perpetual contracts. The line and five-minute changes use complete venue coverage. Shared one-minute observations restore up to eight hours. Missing minutes leave gaps.'
     + (missing.length ? ` Missing OI from ${missing.join(', ')}.` : '');
   return {
-    title: `${OI_TITLE} · ${count}/${venues} perps`, note, hint, format: oiFormat,
-    series: [{ points }], bars, barStepMs: OI_CHANGE_MS, barBand: BARS_SHARE, barTone: 'grey', hoverText,
+    title: `${OI_TITLE} · ${count}/${venues} perps`, note: note ?? (coverage || undefined), hint, format: oiFormat,
+    series: [{ points, markIsolated: true }], minRelativeSpan: 0.0005, bars, barStepMs: OI_CHANGE_MS, barBand: BARS_SHARE, barTone: 'grey', hoverText,
   };
 }
 
@@ -75,6 +78,8 @@ export function mountPositioningPanes(stack: PaneStack, opts: { demo: boolean })
   let history: OiHistory | null = null;
   let view: MapViewDetail | null = stack.view();
   let frame = 0;
+  let refresh: ReturnType<typeof setTimeout> | undefined;
+  let controller: AbortController | undefined;
   let spec: PaneSpec | null = null;
 
   function paint() {
@@ -100,7 +105,29 @@ export function mountPositioningPanes(stack: PaneStack, opts: { demo: boolean })
       if (next === coin) return;
       coin = next;
       spec = null;
-      if (!opts.demo) history = new OiHistory(next, market);
+      clearTimeout(refresh);
+      controller?.abort();
+      if (!opts.demo) {
+        const active = history = new OiHistory(next, market);
+        const base = import.meta.env.VITE_OI_HISTORY_BASE;
+        if (base) {
+          const scope = controller = new AbortController();
+          async function restore() {
+            try {
+              const response = await fetch(`${base}/${encodeURIComponent(next)}`,
+                { signal: AbortSignal.any([scope.signal, AbortSignal.timeout(8000)]) });
+              if (!response.ok) return;
+              const data: unknown = await response.json();
+              if (history !== active) return;
+              active.mergeShared(data, next);
+              spec = null;
+              schedule();
+            } catch { /* Live browser observations continue during a collector outage. */ }
+            finally { if (!scope.signal.aborted) refresh = setTimeout(() => void restore(), OI_SAMPLE_MS); }
+          }
+          void restore();
+        }
+      }
       schedule();
     },
     update(next, contexts) {

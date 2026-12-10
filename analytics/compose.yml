@@ -1,0 +1,21 @@
+services:
+  tape-analytics:
+    image: python:3.11-slim
+    command: ["python", "-B", "/app/server.py"]
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    pids_limit: 48
+    mem_limit: 48m
+    cpus: 0.35
+    volumes:
+      - ./server.py:/app/server.py:ro
+      - ./report-password:/run/secrets/report-password:ro
+      - ./data:/data
+    networks: [proxy]
+networks:
+  proxy:
+    name: tv-forwarder_default
+    external: true
