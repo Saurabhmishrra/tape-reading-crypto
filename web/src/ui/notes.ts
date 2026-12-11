@@ -62,6 +62,7 @@ export function renderNotes(panel: HTMLElement, ref: Scorecard | null, offline =
     <section>
       <h3>Reference sample</h3>
       <p>Before this page had any data of its own, the same grading was run on tape_reader's episodes from 24 Nov to 6 Dec 2026. It is one regime: the 3–5 Dec crash. Read the numbers below as what happened in that window, not as a law.</p>
+      <p>Corrected on 11 Dec 2026. tape_reader counted a liquidation or stop cluster that price was already inside as swept on its first trade, which made those clusters look far weaker than random. Those episodes and their random levels are now left out, and the clusters grade about the same as random. A wall pulled before price arrived is left out of the hold comparison, because a random level cannot be pulled, and the pulled share is shown on its own.</p>
       ${headlineTable(ref, offline)}
     </section>
     <section>
