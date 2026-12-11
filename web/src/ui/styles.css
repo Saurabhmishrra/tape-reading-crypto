@@ -336,6 +336,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .price-auto:hover { background: var(--rule-2); }
 .map-toolbar .seg { max-width: 100%; flex-wrap: wrap; }
 .map-toolbar .seg button { padding: 3px 9px; font-size: 11px; }
+.map-toolbar [data-layer="sma"][aria-pressed="true"] { color: #a9a3ff; }
 .map-toolbar .seg button:hover { color: var(--text); }
 
 .venue-scroll { overflow-x: auto; }

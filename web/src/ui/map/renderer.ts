@@ -12,11 +12,12 @@ import { mergeTags, TAG_H, type MergedTag } from './tags';
 import { FONT_NUM, FONT_UI, PALETTE } from './palette';
 import { PHONE_QUERY } from '../phone';
 import { HOVER_STROKE, currentHover, drawHoverLine, onHover, setHover } from '../crosshair';
+import { sma20 } from '../../engine/sma';
 import { candleMsFor, mergeCandles } from '../../engine/candles';
 import { CLICK_PX, clampTime, liveWindow, type DataSpan } from './viewLimits';
 
 export interface View { t0: number; t1: number; p0: number; p1: number }
-export type ChartLayer = 'trades' | 'liquidations' | 'sweeps' | 'levels';
+export type ChartLayer = 'trades' | 'liquidations' | 'sweeps' | 'levels' | 'sma';
 type Plot = { l: number; t: number; w: number; h: number };
 type PriceTick = { price: number; label: string };
 export type GradedLevel = Level & { grade: Grade };
@@ -24,6 +25,7 @@ export type GradedLevel = Level & { grade: Grade };
 export interface MapViewDetail { t0: number; t1: number; plotLeft: number; plotWidth: number }
 export interface MapHooks {
   /** Low and high USD of the heat scale, when it changes. */
+  average?: (value: number | null, ms: number) => void;
   legend?: (lo: number, hi: number) => void;
   /** What the map is doing ('live', 'paused', ...), when it changes. */
   status?: (text: string, tone: 'ok' | 'warn' | 'idle') => void;
@@ -97,7 +99,7 @@ export class MapRenderer {
   private timeWindow: number;
   private lastPrice = 0;
   private snapshotPrice = 0;
-  private layers: Record<ChartLayer, boolean> = { trades: true, liquidations: true, sweeps: true, levels: true };
+  private layers: Record<ChartLayer, boolean> = { trades: true, liquidations: true, sweeps: true, levels: true, sma: true };
 
   private cols: Array<GridColumn | undefined> = [];
   private colT0 = 0;
@@ -116,6 +118,7 @@ export class MapRenderer {
   private winView = '';
 
   private candles: Candle[] = [];
+  private smaCache: { bars: Candle[]; ms: number; values: Array<number | null> } | null = null;
   private shortCandles: Candle[] = [];
   private mergedShort: { src: Candle[]; len: number; last: Candle | undefined; lastC?: number; lastV?: number; bars: Candle[] } | null = null;
   private prints: Trade[] = [];
@@ -131,6 +134,7 @@ export class MapRenderer {
   private plotLeft = 0; // the plot's left edge, CSS px from the map root
   private sent: MapViewDetail | null = null;
   private shownLegend = '';
+  private shownAverage = '';
   private shownStatus = '';
 
   private mouse: { x: number; y: number } | null = null;
@@ -167,6 +171,7 @@ export class MapRenderer {
 
   setHooks(hooks: MapHooks): void {
     this.hooks = hooks;
+    this.shownAverage = '';
     this.shownLegend = '';
     this.shownStatus = '';
     this.shownMode = '';
@@ -187,6 +192,7 @@ export class MapRenderer {
     this.colT0 = 0;
     this.bin = bin;
     this.receivedColumn = false;
+    this.smaCache = null;
     this.candles = [];
     this.shortCandles = [];
     this.mergedShort = null;
@@ -232,7 +238,7 @@ export class MapRenderer {
 
   setLayer(layer: ChartLayer, visible: boolean): void {
     this.layers[layer] = visible;
-    if (layer === 'levels' && this.live) this.adjustPriceFit(true);
+    if ((layer === 'levels' || layer === 'sma') && this.live) this.adjustPriceFit(true);
     this.invalidate();
   }
 
@@ -332,10 +338,11 @@ export class MapRenderer {
   private fitPrices(t1: number, anchor: number, fallbackHalf: number) {
     let low = anchor, high = anchor, visible = false;
     const { bars, ms } = this.drawn(this.timeWindow);
-    for (const bar of bars) {
+    const averages = this.layers.sma ? this.averages(bars, ms) : null;
+    for (const [i, bar] of bars.entries()) {
       if (bar.t + ms <= t1 - this.timeWindow || bar.t >= t1) continue;
-      low = Math.min(low, bar.l);
-      high = Math.max(high, bar.h);
+      low = Math.min(low, bar.l, averages?.[i] ?? bar.l);
+      high = Math.max(high, bar.h, averages?.[i] ?? bar.h);
       visible = true;
     }
     for (const bar of this.dimHistory(this.timeWindow)) {
@@ -394,6 +401,8 @@ export class MapRenderer {
   candleMs(): number { return this.drawn(this.view.t1 - this.view.t0).ms; }
 
   setCandles(c: Candle[], short: Candle[] = []): void {
+    this.smaCache = null;
+    this.mergedShort = null;
     this.candles = c;
     this.shortCandles = short;
     const last = c.at(-1);
@@ -797,6 +806,12 @@ export class MapRenderer {
 
   /** Tell the DOM what changed (legend, status) and the panes where the plot is; at most once per frame. */
   private publish(): void {
+    if (this.layers.sma && this.hooks.average) {
+      const { bars, ms } = this.drawn(this.view.t1 - this.view.t0);
+      const value = this.averages(bars, ms).at(-1) ?? null;
+      const key = `${ms}|${value}`;
+      if (key !== this.shownAverage) { this.shownAverage = key; this.hooks.average(value, ms); }
+    }
     const legend = `${Math.round(this.win.lo)}|${Math.round(this.win.hi)}`;
     if (legend !== this.shownLegend) { this.shownLegend = legend; this.hooks.legend?.(this.win.lo, this.win.hi); }
     const mode = `${this.live}|${this.autoPrice}`;
@@ -988,6 +1003,41 @@ export class MapRenderer {
       g.restore();
     }
     if (bars.length) this.drawBars(g, p, bars, ms);
+    if (this.layers.sma) this.drawAverage(g, bars, ms);
+  }
+
+  private averages(bars: Candle[], ms: number) {
+    if (this.smaCache?.bars !== bars || this.smaCache.ms !== ms) {
+      this.smaCache = { bars, ms, values: sma20(bars, ms) };
+    }
+    return this.smaCache.values;
+  }
+
+  private drawAverage(g: CanvasRenderingContext2D, bars: Candle[], ms: number) {
+    const values = this.averages(bars, ms);
+    const { t0, t1 } = this.view;
+    let joined = false;
+    g.save();
+    g.strokeStyle = PALETTE.sma;
+    g.fillStyle = PALETTE.sma;
+    g.lineWidth = 1.75;
+    g.beginPath();
+    for (const [i, bar] of bars.entries()) {
+      const t = bar.t + ms / 2;
+      if (t < t0 - ms) continue;
+      if (t > t1 + ms) break;
+      const value = values[i];
+      if (value == null) { joined = false; continue; }
+      const x = this.xOf(t), y = this.yOf(value);
+      if (joined) g.lineTo(x, y);
+      else {
+        g.moveTo(x, y);
+        if (values[i + 1] == null) g.fillRect(x - 1, y - 1, 2, 2);
+      }
+      joined = true;
+    }
+    g.stroke();
+    g.restore();
   }
 
   private drawBars(g: CanvasRenderingContext2D, p: Plot, bars: Candle[], ms: number): void {

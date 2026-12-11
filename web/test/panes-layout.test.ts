@@ -72,8 +72,11 @@ describe('chart header', () => {
   it('offers Trades, Liquidations, Sweeps and Levels, and Sweeps toggles its layer (on by default)', () => {
     const { header, map } = mountMap();
     const buttons = [...header.querySelectorAll<HTMLButtonElement>('[data-layer]')];
-    expect(buttons.map(b => b.textContent)).toEqual(['Trades', 'Liquidations', 'Sweeps', 'Levels']);
+    expect(buttons.map(b => b.textContent)).toEqual(['Trades', 'Liquidations', 'Sweeps', 'Levels', 'SMA 20']);
     const layers = () => (map as unknown as { layers: Record<string, boolean> }).layers;
+    expect(layers().sma).toBe(true);
+    buttons[4]!.click();
+    expect(layers().sma).toBe(false);
     expect(layers().sweeps).toBe(true);
     buttons[2]!.click();
     expect(layers().sweeps).toBe(false);

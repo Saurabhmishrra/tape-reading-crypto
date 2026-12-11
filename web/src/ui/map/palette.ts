@@ -9,6 +9,7 @@ export const PALETTE = {
   muted: '#8B929A',
   /** Spot CVD line. */
   spot: '#FFA94D',
+  sma: '#A9A3FF',
   faint: '#555C64',
   buy: '#1FCB7A',
   sell: '#F2475B',

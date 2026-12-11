@@ -1,3 +1,4 @@
+import { candleSizeLabel } from '../../engine/candles';
 import type { Coin } from '../../types';
 import { fmtUsd } from '../../util/format';
 import { fullPrice } from '../../app/ladderModel';
@@ -33,6 +34,7 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
         <button type="button" data-layer="liquidations" aria-pressed="true">Liquidations</button>
         <button type="button" data-layer="sweeps" aria-pressed="true">Sweeps</button>
         <button type="button" data-layer="levels" aria-pressed="true">Levels</button>
+        <button type="button" data-layer="sma" aria-pressed="true" title="Simple moving average of 20 consecutive candle closes at the displayed candle interval. Updates with the live candle.">SMA 20</button>
       </div>
     </div>
     <div class="legend" title="Heat: resting bids (green) and resting asks (red), dark to bright from the lowest to the highest size in view">
@@ -77,7 +79,13 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
   }
   backToLive.querySelector('button')!.addEventListener('click', () => map.goLive());
   autoButton.addEventListener('click', () => map.setAutoPrice(true));
+  const sma = header.querySelector<HTMLButtonElement>('[data-layer="sma"]')!;
   map.setHooks({
+    average(value, ms) {
+      const interval = candleSizeLabel(ms);
+      sma.title = value === null ? `Waiting for 20 consecutive ${interval} candles`
+        : `SMA 20 · ${interval} candles · latest ${fullPrice(value)} (includes the live close)`;
+    },
     legend(low, high) { lo.textContent = fmtUsd(low); hi.textContent = fmtUsd(high); },
     mode(m) { backToLive.hidden = m.live; autoButton.hidden = m.autoPrice; },
     status(text, tone) { status.dataset.tone = tone; status.querySelector('span')!.textContent = text; },

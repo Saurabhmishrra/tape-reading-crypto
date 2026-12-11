@@ -162,6 +162,36 @@ describe('range buttons and short-candle drawing', () => {
     expect(w1).toBeGreaterThanOrEqual(2);
   });
 
+  it('switches the SMA source with the view and drops old prices on market reset', () => {
+    const { root, map } = mount();
+    const sma = root.querySelector<HTMLButtonElement>('[data-layer=sma]')!;
+    const end = Math.floor(now / MIN) * MIN;
+    const series = (n: number, ms: number, offset: number) => Array.from({ length: n }, (_, i) => {
+      const c = offset + i + 1;
+      return { t: end - (n - i) * ms, o: c, h: c, l: c, c, v: 1 };
+    });
+    const minutes = series(25, MIN, 100), short = series(60, 5000, 0);
+    map.setCandles(minutes, short);
+    function range(mins: number) {
+      root.querySelector<HTMLButtonElement>(`[data-range="${mins}"]`)!.click();
+      map.setView({ t0: end - mins * MIN, t1: end, p0: 0, p1: 200 });
+      map.draw();
+    }
+    range(1);
+    expect(sma.title).toContain('5s candles · latest 50.5');
+    range(5);
+    expect(sma.title).toContain('15s candles · latest 31.5');
+    short[2]!.c += 20; // Late correction to a previous merged candle.
+    map.setCandles(minutes, short);
+    map.draw();
+    expect(sma.title).toContain('15s candles · latest 32.5');
+    range(30);
+    expect(sma.title).toContain('1m candles · latest 115.5');
+    map.reset();
+    map.draw();
+    expect(sma.title).toContain('Waiting for 20 consecutive');
+  });
+
   it('labels where the short candles begin, only when that point is in view', () => {
     const { root, map } = mount();
     const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-range]')];
