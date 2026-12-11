@@ -22,7 +22,7 @@ SPLIT_TYPES = ("stop_cluster", "forced_flow", "tp_cluster")
 WEEK_MS = 7 * 24 * 3600 * 1000
 COLS = ("id", "ts_open", "coin", "placebo", "parent_id", "level_type", "subtype", "side", "level_px", "open_px",
         "size_usd", "size_bucket", "status", "touched", "label", "t_label_s", "mfe15", "mae15", "mfe60", "mae60",
-        "swept", "t_swept_s", "rev15", "rev60")
+        "swept", "t_swept_s", "rev15", "rev60", "name")
 
 
 def map_bucket(label):
@@ -45,13 +45,30 @@ def load(db_path):
         con.close()
 
 
+def wrong_side_cluster(r):
+    """tape_reader set a cluster's far edge from the cluster's side (long clusters below price), not from where
+    price was, so a cluster already under/over price was 'swept' on its first print. The live grader skips these
+    (episodes._open); a long cluster is support, a short one resistance."""
+    if r["level_type"] not in ("stop_cluster", "forced_flow") or r["placebo"]:
+        return False
+    m = re.match(r"\s*\w+\s+(long|short)\s", r.get("name") or "")
+    return bool(m) and r["side"] == ("resistance" if m.group(1) == "long" else "support")
+
+
 def to_rows(raw):
     """tape_reader rows -> episode rows. Returns (rows, dropped Counter, bucket-source Counter)."""
     dropped, src = Counter(), Counter()
     real_bucket = {}
     out = []
+    bad = {r["id"] for r in raw if wrong_side_cluster(r)}
     for r in sorted(raw, key=lambda r: r["placebo"]):  # reals first so placebos can copy the parent bucket
         typ = r["level_type"]
+        if r["id"] in bad:
+            dropped["wrong-side cluster"] += 1
+            continue
+        if r["placebo"] and r["parent_id"] in bad:
+            dropped["wrong-side cluster placebo"] += 1
+            continue
         if typ not in LEVEL_TYPES or r["coin"] not in COINS:
             dropped[typ if typ not in LEVEL_TYPES else "coin:%s" % r["coin"]] += 1
             continue

@@ -38,6 +38,16 @@ def holdout_k(n_blocks):
     return min(max(1, round(0.3 * n_blocks)), n_blocks - 1)
 
 
+def excluded_from_hold(row):
+    """A real wall labelled 'pulled' lost its size by cancellation before price came; placebos cannot be pulled,
+    so such a pair says nothing about holding and is left out of the hold comparison."""
+    return row["type"] == "wall" and row["label"] == "pulled"
+
+
+def hold_pairs(pairs):
+    return [p for p in pairs if not excluded_from_hold(p[2])]
+
+
 def pair_up(rows):
     """One pair per real episode with at least one closed placebo (matched by parent_id)."""
     kids = defaultdict(list)
@@ -235,12 +245,14 @@ def _median(xs):
     return xs[m] if len(xs) % 2 else (xs[m - 1] + xs[m]) / 2
 
 
-def _row(coin, typ, scope, side, bucket, pairs, plac_by_parent):
+def _row(coin, typ, scope, side, bucket, all_pairs, plac_by_parent):
+    pairs = hold_pairs(all_pairs)
     b = bootstrap(pairs)
+    all_reals = [p[2] for p in all_pairs]
     reals = [p[2] for p in pairs]
     plcs = [q for r in reals for q in plac_by_parent[r["id"]]]
-    d = b["mean"]
-    held_real = sum(1.0 for r in reals if held(r)) / len(reals)
+    d = b["mean"] if reals else 0.0
+    held_real = sum(1.0 for r in reals if held(r)) / len(reals) if reals else 0.0
     row = {"coin": coin, "type": typ, "scope": scope, "side": side, "bucket": bucket,
            "n": b["n"], "blocks": b["blocks"], "held_real": round(held_real, 6),
            "held_placebo": round(held_real - d, 6), "d_held": round(d, 6),
@@ -249,7 +261,7 @@ def _row(coin, typ, scope, side, bucket, pairs, plac_by_parent):
            "verdict": b["verdict"], "confirmed": b["verdict"] in ("beats", "worse") and b["n"] >= MIN_N,
            "swept_real": None, "swept_placebo": None, "rev15_median_bps": None, "rev60_median_bps": None,
            "pulled_share": None}
-    if typ in FAR_TYPES:
+    if typ in FAR_TYPES and reals:
         row["swept_real"] = round(sum(swept(r) for r in reals) / len(reals), 6)
         row["swept_placebo"] = round(sum(swept(q) for q in plcs) / len(plcs), 6)
         hits = [r for r in reals if swept(r)]
@@ -257,7 +269,7 @@ def _row(coin, typ, scope, side, bucket, pairs, plac_by_parent):
             m = _median([r[col] for r in hits if r.get(col) is not None])
             row[key] = None if m is None else round(m, 6)
     if typ == "wall":
-        row["pulled_share"] = round(sum(r["label"] == "pulled" for r in reals) / len(reals), 6)
+        row["pulled_share"] = round(sum(r["label"] == "pulled" for r in all_reals) / len(all_reals), 6)
     return row
 
 
@@ -285,7 +297,7 @@ def scorecard(rows, now_ms, window_days=28, source="grader"):
                                          order.get(k[4], 1), k[4]))
     out = [_row(*k, groups[k], plac_by_parent) for k in keys]
     if source != "tape_reader":
-        per_block = {row_key(row): purged_block_sums(groups[k], plac_by_parent) for k, row in zip(keys, out)}
+        per_block = {row_key(row): purged_block_sums(hold_pairs(groups[k]), plac_by_parent) for k, row in zip(keys, out)}
         confirm(out, per_block)
     return {"version": 1, "source": source, "generated_ms": now_ms,
             "window": {"from_ms": start, "to_ms": now_ms, "days": window_days}, "rows": out}

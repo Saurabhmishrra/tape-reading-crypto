@@ -67,7 +67,7 @@ describe('on-device wall grading', () => {
     let rows;
     for (let i = 1; i <= 60; i++) rows = later.onPrice(100_150, t0 + i * 60_000, []);
     expect(rows!.filter(r => r.label === 'pulled')).toHaveLength(1);
-    expect(scorecardFromRows(rows!, t0 + 3_600_000).rows[0]).toMatchObject({ n: 1, pulled_share: 1 });
+    expect(scorecardFromRows(rows!, t0 + 3_600_000).rows[0]).toMatchObject({ n: 0, pulled_share: 1, verdict: 'too_few' });
     vi.stubGlobal('IDBKeyRange', IDBKeyRange);
     try {
       const db = new DeviceStorage(new IDBFactory());

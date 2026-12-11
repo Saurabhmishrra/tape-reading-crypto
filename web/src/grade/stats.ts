@@ -44,6 +44,9 @@ const median = (values: (number | null)[]) => {
   return valid.length ? (valid[(valid.length - 1) >> 1]! + valid[valid.length >> 1]!) / 2 : null;
 };
 
+/** A real wall labelled 'pulled' lost its size by cancellation; placebos cannot be pulled, so the pair is left out of the hold comparison. */
+const leftOut = (pair: Observation) => pair.real.type === 'wall' && pair.real.label === 'pulled';
+
 function purgedBlockSums(pairs: Observation[]): BlockSum[] {
   const windows = pairs.map(pair => {
     const episodes = [pair.real, ...pair.placebos];
@@ -92,13 +95,14 @@ export function scorecardFromRows(rows: EpisodeRow[], now: number): Scorecard {
     }
   }
   const perBlock: Record<string, BlockSum[]> = {};
-  const result = [...groups.values()].map(({ key, pairs }): ScoreRow => {
+  const result = [...groups.values()].map(({ key, pairs: allPairs }): ScoreRow => {
+    const pairs = allPairs.filter(p => !leftOut(p));
     const stats = summarize(pairs);
     perBlock[rowKey(key)] = purgedBlockSums(pairs);
     const reals = pairs.map(p => p.real);
     const placebos = pairs.flatMap(p => p.placebos);
-    const heldReal = average(reals.map(held));
-    const hasSweep = key.type === 'stop_cluster' || key.type === 'forced_flow';
+    const heldReal = reals.length ? average(reals.map(held)) : 0;
+    const hasSweep = (key.type === 'stop_cluster' || key.type === 'forced_flow') && reals.length > 0;
     const hits = reals.filter(swept);
     return { ...key, n: stats.n, blocks: stats.blocks, held_real: heldReal, held_placebo: heldReal - stats.mean,
       d_held: stats.mean, ci: stats.ci, holdout_mean: stats.holdout_mean, verdict: stats.verdict,
@@ -107,7 +111,7 @@ export function scorecardFromRows(rows: EpisodeRow[], now: number): Scorecard {
       swept_placebo: hasSweep ? average(placebos.map(swept)) : null,
       rev15_median_bps: hasSweep ? median(hits.map(r => r.rev15_bps)) : null,
       rev60_median_bps: hasSweep ? median(hits.map(r => r.rev60_bps)) : null,
-      pulled_share: key.type === 'wall' ? average(reals.map(r => Number(r.label === 'pulled'))) : null };
+      pulled_share: key.type === 'wall' ? average(allPairs.map(p => Number(p.real.label === 'pulled'))) : null };
   });
   confirm(result, perBlock);
   return { version: 1, source: 'device', generated_ms: now, window: { from_ms: from, to_ms: now, days: 28 }, rows: result };
