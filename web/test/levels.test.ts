@@ -11,31 +11,31 @@ const level = (grade: Grade, over: Partial<GradedLevel> = {}): GradedLevel => ({
 });
 
 describe('levelStyle', () => {
-  it('random is grey and dotted [2,4]', () => {
+  it('random is grey and dashed [6,3]', () => {
     const s = levelStyle({ state: 'random', d: 0, n: 80, source: 'live' });
-    expect(s.dash).toEqual([2, 4]);
-    expect(s.alpha).toBe(0.8);
+    expect(s.dash).toEqual([6, 3]);
+    expect(s.alpha).toBe(0.95);
     expect(s.width).toBe(1.5);
     expect(s.color).toBe('#8B929A');
   });
-  it('breaks is amber dashed [8,5]; holds is bone solid', () => {
+  it('breaks is amber dashed [10,4]; holds is bone solid', () => {
     const b = levelStyle({ state: 'breaks', d: -0.4, n: 212, source: 'live' });
     const h = levelStyle({ state: 'holds', d: 0.12, n: 50, source: 'ref' });
-    expect(b.dash).toEqual([8, 5]);
+    expect(b.dash).toEqual([10, 4]);
     expect(h.dash).toEqual([]);
     expect(b.width).toBe(2);
-    expect(b.alpha).toBe(0.95);
+    expect(b.alpha).toBe(1);
     expect(b.color).toBe('#F5B83D');
     expect(h.width).toBe(1.5);
-    expect(h.alpha).toBe(0.85);
+    expect(h.alpha).toBe(1);
     expect(h.color).toBe('#F2EDE4');
   });
-  it('collecting is faint and dotted [1,5]; exploratory draws as random', () => {
+  it('collecting is dimmer and dashed [4,4]; exploratory draws as random', () => {
     const c = levelStyle({ state: 'collecting', d: null, n: 7, source: 'live' });
-    expect(c.dash).toEqual([1, 5]);
-    expect(c.alpha).toBe(0.6);
-    expect(c.width).toBe(1);
-    expect(levelStyle({ state: 'exploratory', d: 0.2, n: 70, source: 'live' }).dash).toEqual([2, 4]);
+    expect(c.dash).toEqual([4, 4]);
+    expect(c.alpha).toBe(0.8);
+    expect(c.width).toBe(1.5); // every level line is at least 1.5 px
+    expect(levelStyle({ state: 'exploratory', d: 0.2, n: 70, source: 'live' }).dash).toEqual([6, 3]);
   });
 });
 

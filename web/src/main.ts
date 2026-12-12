@@ -10,7 +10,7 @@ import { createStore } from './app/state';
 import { detectHits } from './app/hits';
 import { DATA_POLL_MS, loadRemote } from './data/remote';
 import { HeatHistory } from './data/heatHistory';
-import { depthWindows, fetchSharedDepth, SHARED_DEPTH_COINS } from './data/sharedDepth';
+import { depthWindows, fetchBookMinutes, fetchSharedDepth, minuteWindows, SHARED_DEPTH_COINS } from './data/sharedDepth';
 import { isGraderCoin, loadMarketCatalog, MARKET_REFRESH_MS, marketFor, rememberMarket, type MarketCatalog } from './data/markets';
 import { binFor } from './book/grid';
 import { candleSizeLabel, fetchVenueKlines } from './engine/candles';
@@ -24,6 +24,7 @@ import { mountMusic } from './ui/music';
 import { mountChartControls } from './ui/map/controls';
 import { mountLab } from './ui/lab/lab';
 import { MapRenderer } from './ui/map/renderer';
+import { isLiqCoin, parseLiqMapCached } from './ui/map/liqmap';
 import { mountBookLadder } from './ui/rail/bookLadder';
 import { TapeList } from './ui/rail/tapeList';
 import { mountResearch } from './ui/research';
@@ -164,6 +165,12 @@ store.on('gradedLevels', graded => {
   const graderPrice = remote?.levels?.coins[coin]?.price;
   const price = graderPrice || marketFor(coin)?.price || 0;
   map.setLevels(graded, price);
+  if (!demoMode) {
+    const levels = remote?.levels;
+    map.setLiqSupported(isLiqCoin(coin));
+    map.setLiqMap(isLiqCoin(coin) ? parseLiqMapCached(levels?.coins[coin]?.map) : null,
+      levels?.coins[coin]?.coverage?.share ?? null, levels?.generated_ms ?? null);
+  }
   if (!demoMode && price > 0 && !lastPx && !candleVenue) {
     chart.setQuote(coin, price);
     chart.setSource(graderPrice ? 'Grader snapshot' : 'Market snapshot');
@@ -193,6 +200,24 @@ async function restoreSharedDepth(after: number | null = null) {
     }
   }
 }
+
+/** The 24 h 1-minute book layer: newest 6 h first, then older. A failed fetch only means no coarse layer. */
+async function restoreBookMinutes(coin: Coin, epoch: number, after: number | null = null) {
+  if (demoMode || !SHARED_DEPTH_COINS.some(market => market === coin)) return;
+  for (const range of minuteWindows(Date.now(), after)) {
+    if (store.get().epoch !== epoch) return;
+    try {
+      const columns = await fetchBookMinutes(coin, range.after, range.until);
+      if (store.get().epoch !== epoch) return;
+      map.restoreMinutes(columns);
+    } catch { /* no coarse layer this round */ }
+  }
+}
+setInterval(() => {
+  if (demoMode || document.visibilityState === 'hidden') return;
+  const { coin, epoch } = store.get();
+  void restoreBookMinutes(coin, epoch, map.lastMinute());
+}, 300_000);
 
 function setCoin(next: Coin) {
   if (next === store.get().coin && store.get().epoch) return;
@@ -231,7 +256,7 @@ function setCoin(next: Coin) {
   worker?.postMessage({ kind: 'setCoin', coin, ...(market ? { market } : {}) } satisfies WorkerIn);
   // The worker builds a new market with the ladder on 'all'; put the user's choice back.
   worker?.postMessage({ kind: 'ladderVenue', venue: store.get().ladderVenue } satisfies WorkerIn);
-  void restoreSharedDepth();
+  void restoreSharedDepth().then(() => restoreBookMinutes(coin, request));
   void Promise.resolve(heatHistory?.read(coin)).then(columns => {
     if (request !== store.get().epoch) return;
     map.restoreColumns(columns?.filter(column => column.bin === binFor(coin)) ?? []);
@@ -264,6 +289,7 @@ async function refreshMarkets() {
 async function startDemo(active: Coin, request: number) {
   clearInterval(demoTimer);
   const { synthetic, SYNTH_LIVE_START, demoLiveScorecard } = await import('./dev/synthetic');
+  const { syntheticLiqMap } = await import('./ui/map/liqmap');
   if (request !== store.get().epoch) return;
   const data = synthetic(1);
   const scale = active === 'ETH' ? .035 : 1;
@@ -272,6 +298,8 @@ async function startDemo(active: Coin, request: number) {
   const liqs = data.liqs.map(l => ({ ...l, coin: active, px: l.px * scale }));
   demoLevels = data.levels.map(l => ({ ...l, coin: active, price: l.price * scale,
     lo: l.lo * scale, hi: l.hi * scale, far: l.far === null ? null : l.far * scale }));
+  map.setLiqSupported(true);
+  map.setLiqMap(syntheticLiqMap(candles[Math.floor(SYNTH_LIVE_START / 12)]?.c ?? candles.at(-1)?.c ?? 97_000, active === 'ETH' ? 2 : 25), 0.23, null);
   const card = demoLiveScorecard();
   demoLive = { ...card, rows: card.rows.map(r => ({ ...r, coin: active })) };
   const column = (i: number): GridColumn => {

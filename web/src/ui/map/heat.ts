@@ -36,7 +36,7 @@ export function heatColor(usd: number, lo: number, hi: number, side: 'bid' | 'as
 /** The colour window used when nothing is visible yet. */
 export const EMPTY_WINDOW: Readonly<{ lo: number; hi: number }> = { lo: 1e4, hi: 1e7 };
 
-/** The 50th and 99.5th percentiles of the non-zero cells: the colour window that keeps the map readable. */
+/** The 20th and 99.5th percentiles of the non-zero cells: the colour window that keeps the map readable. */
 export function autoWindow(values: Float32Array[]): { lo: number; hi: number } {
   const nz: number[] = [];
   let total = 0;
@@ -52,7 +52,7 @@ export function autoWindow(values: Float32Array[]): { lo: number; hi: number } {
   if (nz.length === 0) return { ...EMPTY_WINDOW };
   nz.sort((a, b) => a - b);
   const q = (p: number) => nz[Math.min(nz.length - 1, Math.floor(p * nz.length))]!;
-  const lo = q(0.5);
+  const lo = q(0.35);
   const hi = Math.max(q(0.995), lo * 1.5);
   return { lo, hi };
 }
@@ -60,7 +60,7 @@ export function autoWindow(values: Float32Array[]): { lo: number; hi: number } {
 type WindowCol = { p0: number; bin: number; bids: Float32Array; asks: Float32Array } | undefined;
 
 /**
- * The colour window for what is on screen: 60th and 99.5th percentile of the non-zero cells in columns
+ * The colour window for what is on screen: 20th and 99.5th percentile of the non-zero cells in columns
  * `i0..i1` whose price (`p0 + (k + 1) * bin`) lies in `[pLo, pHi]`. Zoomed out, walls would otherwise vanish
  * into the whole day's quiet liquidity; this keeps them bright at any zoom.
  */
@@ -96,6 +96,6 @@ export function visibleWindow(cols: ReadonlyArray<WindowCol>, i0: number, i1: nu
   if (nz.length === 0) return { ...EMPTY_WINDOW };
   nz.sort((x, y) => x - y);
   const q = (p: number) => nz[Math.min(nz.length - 1, Math.floor(p * nz.length))]!;
-  const lo = q(0.6);
+  const lo = q(0.35);
   return { lo, hi: Math.max(q(0.995), lo * 1.5) };
 }

@@ -35,10 +35,24 @@ export interface Level {
   source: 'hyperliquid' | VenueId;
 }
 
+/** Position skew of the tracked Hyperliquid wallets (whole USD, upnl may be negative). */
+export interface LiqSkew {
+  long_usd: number; short_usd: number; long_upnl_usd: number; short_upnl_usd: number;
+  long_in_profit_usd: number; short_in_profit_usd: number; long_wallets: number; short_wallets: number;
+}
+/** Liquidation map: bin i covers [p0 + i * bin, p0 + (i + 1) * bin); every array has `n` whole-USD entries. */
+export interface LiqMap {
+  bin: number; p0: number; n: number; range: number;
+  long_liq: number[]; short_liq: number[]; long_stop: number[]; short_stop: number[];
+  long_tp: number[]; short_tp: number[]; long_entry: number[]; short_entry: number[];
+  skew: LiqSkew;
+}
 export interface CoinLevels {
   price: number;
   coverage: { map_usd: number; oi_usd: number; share: number };
   levels: Level[];
+  /** Optional: older grader output has none. Validate with `parseLiqMap` before use. */
+  map?: LiqMap;
 }
 export interface LevelsFile {
   version: 1;

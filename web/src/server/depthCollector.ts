@@ -9,6 +9,7 @@ import { DEPTH_HISTORY_MS } from '../data/heatHistory';
 import { decodeSharedDepth, SHARED_DEPTH_COINS } from '../data/sharedDepth';
 import type { GridColumn } from '../types';
 import type { WorkerOut } from '../worker/protocol';
+import { BookMinutes, restoreBookMinutesText } from './bookMinutes';
 import { cvdPayload, restoreCvdText } from './cvdHistory';
 
 type Market = typeof SHARED_DEPTH_COINS[number];
@@ -18,6 +19,7 @@ const dir = process.env.DEPTH_DIR;
 const gzip = promisify(zip);
 const saveEveryMs = 30_000;
 const configuredVenues = (process.env.DEPTH_VENUES ?? 'binance_perp,bybit_perp,okx_perp,hyperliquid_perp').split(',');
+const minutes = new Map<string, BookMinutes>(SHARED_DEPTH_COINS.map(coin => [coin, new BookMinutes()]));
 const cvd = new Map<string, CvdSeries>(SHARED_DEPTH_COINS.map(coin => [coin, new CvdSeries()]));
 const laneKinds = VENUES.map(venue => venue.kind);
 const archiveVenues = new Set(VENUES.filter(venue => configuredVenues.includes(venue.id)).map(venue => venue.id));
@@ -33,6 +35,10 @@ function capture(samples: Sample[], col: GridColumn) {
   if (!col.archivedVenues || col.t <= (samples.at(-1)?.t ?? 0)) return;
   trim(samples, col.t);
   samples.push(snapshot(col));
+}
+
+function captureMinute(coin: string, col: GridColumn) {
+  if (col.archivedVenues) minutes.get(coin)?.add(col);
 }
 
 function snapshot(col: GridColumn): Sample {
@@ -76,6 +82,20 @@ async function restoreCvd(coin: Market) {
   else console.error(`Ignoring saved ${coin} CVD file: ${reason}`);
 }
 
+async function restoreMinutes(coin: Market) {
+  if (!dir) return;
+  let text: string;
+  try { text = await readFile(join(dir, `${coin}.1m.json`), 'utf8'); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') console.log(`No saved ${coin} minute file, starting empty`);
+    else console.error(`Unable to read ${coin} minute file`, error);
+    return;
+  }
+  let reason = '';
+  const saved = restoreBookMinutesText(text, coin, Date.now(), why => { reason = why; });
+  if (saved) { minutes.get(coin)!.restore(saved); console.log(`Restored ${saved.length} ${coin} minutes`); }
+  else console.error(`Ignoring saved ${coin} minute file: ${reason}`);
+}
+
 let writing: Promise<unknown> | undefined;
 function checkpoint() {
   if (!dir || writing) return writing;
@@ -86,6 +106,9 @@ function checkpoint() {
     const cvdFile = join(dir, `${coin}.cvd.json`);
     await writeFile(`${cvdFile}.tmp`, cvdPayload(coin, cvd.get(coin)!));
     await rename(`${cvdFile}.tmp`, cvdFile);
+    const minuteFile = join(dir, `${coin}.1m.json`);
+    await writeFile(`${minuteFile}.tmp`, minutes.get(coin)!.payload(coin));
+    await rename(`${minuteFile}.tmp`, minuteFile);
   })).catch(error => console.error('Unable to save depth history', error)).finally(() => { writing = undefined; });
   return writing;
 }
@@ -94,6 +117,7 @@ if (dir) {
   await mkdir(dir, { recursive: true });
   await Promise.all(SHARED_DEPTH_COINS.map(coin => restore(coin)));
   await Promise.all(SHARED_DEPTH_COINS.map(coin => restoreCvd(coin)));
+  await Promise.all(SHARED_DEPTH_COINS.map(coin => restoreMinutes(coin)));
 }
 
 // Host the same market engine that builds the browser heatmap. Only aggregated book columns are retained.
@@ -101,7 +125,7 @@ Object.assign(globalThis, { self: {
   postMessage(message: WorkerOut) {
     if (message.kind === 'column') {
       const samples = history.get(message.coin);
-      if (samples) capture(samples, message.col);
+      if (samples) { capture(samples, message.col); captureMinute(message.coin, message.col); }
     } else if (message.kind === 'lanes') {
       cvd.get(message.coin)?.addLanes(message, laneKinds);
     }
@@ -119,12 +143,13 @@ const server = createServer(async (req, res) => {
   if (req.method !== 'GET' || !samples) { res.writeHead(404).end(); return; }
   const params = new URLSearchParams(query);
   const series = params.get('series');
-  if (series !== null && series !== 'cvd') { res.writeHead(400).end(); return; }
+  if (series !== null && series !== 'cvd' && series !== 'book1m') { res.writeHead(400).end(); return; }
   const requestedAfter = params.get('after');
   const after = requestedAfter === null ? -1 : Number(requestedAfter);
   const until = params.has('until') ? Number(params.get('until')) : Number.MAX_SAFE_INTEGER;
   if (!Number.isSafeInteger(after) || !Number.isSafeInteger(until) || until < after) { res.writeHead(400).end(); return; }
-  const body = series === 'cvd' ? cvdPayload(coin, cvd.get(coin)!) : publication(coin, after, until);
+  const body = series === 'cvd' ? cvdPayload(coin, cvd.get(coin)!)
+    : series === 'book1m' ? minutes.get(coin)!.payload(coin, after, until) : publication(coin, after, until);
   const headers: Record<string, string> = {
     'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3',
     'Vary': 'Accept-Encoding', 'X-Content-Type-Options': 'nosniff',
@@ -152,6 +177,8 @@ async function stop() {
   server.close();
   await writing;
   await checkpoint();
+  // Sockets and timers would keep the process alive, so docker would wait out its 10 s and kill it.
+  process.exit(0);
 }
 process.once('SIGINT', () => void stop());
 process.once('SIGTERM', () => void stop());

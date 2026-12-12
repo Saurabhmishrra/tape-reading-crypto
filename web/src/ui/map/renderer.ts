@@ -6,6 +6,8 @@ import { sweepStep, type Sweep } from '../../engine/sweeps';
 import { noteFor } from '../rail/notes';
 import { fullPrice } from '../../app/ladderModel';
 import { autoWindow, EMPTY_WINDOW, heatColor, visibleWindow } from './heat';
+import type { BookMinute } from '../../data/sharedDepth';
+import { historyStartTime, MINUTE_MS, minuteDrawSpan, minuteStripSpan, paintMinuteColumn } from './minuteLayer';
 import { pruneBefore, stripGeometry } from './strip';
 import { HIT_FADE_MS, hitMark, levelName, levelState, levelStyle } from './levels';
 import { mergeTags, TAG_H, type MergedTag } from './tags';
@@ -15,9 +17,14 @@ import { HOVER_STROKE, currentHover, drawHoverLine, onHover, setHover } from '..
 import { sma20 } from '../../engine/sma';
 import { candleMsFor, mergeCandles } from '../../engine/candles';
 import { CLICK_PX, clampTime, liveWindow, type DataSpan } from './viewLimits';
+import {
+  barLen, entryOf, ENTRY_COLOR, ladderCaption, ladderRows, ladderScale, LADDER_MIN_PLOT_W, LADDER_W, liqOf, LIQ_COLOR, mapAge,
+  rowTipRows, skewText, STOP_COLOR, stopOf, topZones, TP_COLOR, tpOf, zoneLabel, type LadderRow,
+} from './liqmap';
+import type { LiqMap } from '../../types';
 
 export interface View { t0: number; t1: number; p0: number; p1: number }
-export type ChartLayer = 'trades' | 'liquidations' | 'sweeps' | 'levels' | 'sma';
+export type ChartLayer = 'trades' | 'liquidations' | 'sweeps' | 'levels' | 'sma' | 'liqmap';
 type Plot = { l: number; t: number; w: number; h: number };
 type PriceTick = { price: number; label: string };
 export type GradedLevel = Level & { grade: Grade };
@@ -31,6 +38,8 @@ export interface MapHooks {
   status?: (text: string, tone: 'ok' | 'warn' | 'idle') => void;
   /** Whether the view follows the latest data and whether price fits itself, when either changes. */
   mode?: (m: { live: boolean; autoPrice: boolean }) => void;
+  /** The header readout of the liquidation map ("HL longs ... "), or null to hide it; `stale` says how old a stale map is. */
+  liq?: (m: { text: string | null; stale: boolean; minutes: number }) => void;
 }
 
 const MIN_AXIS_W = 69;
@@ -99,7 +108,7 @@ export class MapRenderer {
   private timeWindow: number;
   private lastPrice = 0;
   private snapshotPrice = 0;
-  private layers: Record<ChartLayer, boolean> = { trades: true, liquidations: true, sweeps: true, levels: true, sma: true };
+  private layers: Record<ChartLayer, boolean> = { trades: true, liquidations: true, sweeps: true, levels: true, sma: true, liqmap: true };
 
   private cols: Array<GridColumn | undefined> = [];
   private colT0 = 0;
@@ -117,6 +126,16 @@ export class MapRenderer {
   private winTimer: ReturnType<typeof setTimeout> | null = null;
   private winView = '';
 
+  /** The 24 h 1-minute book layer, left of the 1 s heat: one pixel column per minute from minT0. */
+  private mins: Array<BookMinute | undefined> = [];
+  private minT0 = 0;
+  private minTop = 0;
+  private minRows = 0;
+  private minBin = 1;
+  private minKey = '';
+  private minStrip: HTMLCanvasElement;
+  private minCtx: CanvasRenderingContext2D;
+
   private candles: Candle[] = [];
   private smaCache: { bars: Candle[]; ms: number; values: Array<number | null> } | null = null;
   private shortCandles: Candle[] = [];
@@ -129,6 +148,11 @@ export class MapRenderer {
   /** Where the level tags were drawn last frame, for hover. */
   private tagBoxes: Array<{ x: number; y: number; w: number; tag: MergedTag }> = [];
   private hits: Hit[] = [];
+  /** The Hyperliquid liquidation map for the coin on screen (BTC/ETH only), and when the grader made it (null: never stale). */
+  private liq: { map: LiqMap; share: number | null; generatedMs: number | null } | null = null;
+  private liqSupported = true;
+  private ladderCache: LadderRow[] = [];
+  private shownLiq = '';
 
   private hooks: MapHooks = {};
   private plotLeft = 0; // the plot's left edge, CSS px from the map root
@@ -152,6 +176,8 @@ export class MapRenderer {
     this.ctx = canvas.getContext('2d')!;
     this.strip = document.createElement('canvas');
     this.sctx = this.strip.getContext('2d')!;
+    this.minStrip = document.createElement('canvas');
+    this.minCtx = this.minStrip.getContext('2d')!;
     this.bindEvents();
     onHover(h => { if (h?.source === 'pane' || this.paneHover) this.invalidate(); this.paneHover = h?.source === 'pane'; });
     new ResizeObserver(() => this.resize()).observe(canvas);
@@ -175,6 +201,7 @@ export class MapRenderer {
     this.shownLegend = '';
     this.shownStatus = '';
     this.shownMode = '';
+    this.shownLiq = '';
     this.invalidate();
   }
 
@@ -202,6 +229,8 @@ export class MapRenderer {
     this.sweeps = [];
     this.tagBoxes = [];
     this.hits = [];
+    this.liq = null;
+    this.ladderCache = [];
     this.winAt = 0;
     if (this.winTimer) clearTimeout(this.winTimer);
     this.winTimer = null;
@@ -210,6 +239,12 @@ export class MapRenderer {
     this.stripRows = 0;
     this.strip.width = 0;
     this.strip.height = 0;
+    this.mins = [];
+    this.minT0 = 0;
+    this.minRows = 0;
+    this.minKey = '';
+    this.minStrip.width = 0;
+    this.minStrip.height = 0;
     this.invalidate();
   }
 
@@ -323,6 +358,77 @@ export class MapRenderer {
     this.invalidate();
   }
 
+  /** Merge 1-minute book averages (24 h, from the depth server) into the coarse layer. Live maps only. */
+  restoreMinutes(history: BookMinute[]): void {
+    if (this.source === 'demo' || history.length === 0) return;
+    const bin = this.mins.find(m => m)?.bin ?? history[0]!.bin;
+    const merged = new Map<number, BookMinute>();
+    for (const m of this.mins) if (m) merged.set(m.t, m);
+    for (const m of history) if (m.bin === bin) merged.set(m.t, m);
+    const list = [...merged.values()].sort((a, b) => a.t - b.t);
+    const newest = list.at(-1)!.t;
+    const kept = list.filter(m => m.t >= newest - 24 * 3_600_000);
+    const span = minuteStripSpan(kept, bin)!;
+    this.minT0 = kept[0]!.t;
+    this.minBin = bin;
+    this.minTop = span.top;
+    this.minRows = span.rows;
+    this.mins = [];
+    for (const m of kept) this.mins[(m.t - this.minT0) / MINUTE_MS] = m;
+    this.minStrip.width = Math.floor(24 * 3_600_000 / MINUTE_MS) + 1;
+    this.minStrip.height = span.rows;
+    this.minKey = '';
+    if (this.refreshWindow() && this.cols.some(c => c)) this.rebuildStrip();
+    this.invalidate();
+  }
+
+  /** Newest minute held, or null: the `after` for the next refresh. */
+  lastMinute(): number | null {
+    return this.mins.length ? this.minT0 + (this.mins.length - 1) * MINUTE_MS : null;
+  }
+
+  private firstSecond(): number | null {
+    const i = this.cols.findIndex(c => c);
+    return i < 0 ? null : this.colT0 + i * this.colMs;
+  }
+
+  /** Minutes on screen that lie before the first 1 s column (the part the coarse layer draws). */
+  private visibleMinutes(t0: number, t1: number): BookMinute[] {
+    const first = this.firstSecond() ?? Infinity;
+    return this.mins.filter((m): m is BookMinute => !!m && m.t + MINUTE_MS > t0 && m.t < t1 && m.t < first);
+  }
+
+  private paintMinutes(): void {
+    const key = `${this.win.lo}|${this.win.hi}`;
+    if (!this.minRows || key === this.minKey) return;
+    this.minKey = key;
+    this.minCtx.clearRect(0, 0, this.minStrip.width, this.minStrip.height);
+    for (let i = 0; i < this.mins.length; i++) {
+      const m = this.mins[i];
+      if (!m) continue;
+      const img = this.minCtx.createImageData(1, this.minRows);
+      paintMinuteColumn(img.data, m, this.minTop, this.minRows, this.win);
+      this.minCtx.putImageData(img, i, 0);
+    }
+  }
+
+  private drawMinutes(g: CanvasRenderingContext2D, p: Plot): void {
+    if (!this.minRows || this.mins.length === 0) return;
+    const v = this.view;
+    const span = minuteDrawSpan(v, this.minT0, this.lastMinute(), this.firstSecond());
+    if (!span) return;
+    this.paintMinutes();
+    const sx0 = (span.t0 - this.minT0) / MINUTE_MS, sx1 = (span.t1 - this.minT0) / MINUTE_MS;
+    const sy0 = (this.minTop - v.p1) / this.minBin, sy1 = (this.minTop - v.p0) / this.minBin;
+    const fy = p.h / (sy1 - sy0);
+    const cy0 = Math.max(0, sy0), cy1 = Math.min(this.minRows, sy1);
+    if (cy1 <= cy0 || sx1 <= sx0) return;
+    const x0 = this.xOf(span.t0), x1 = this.xOf(span.t1);
+    g.imageSmoothingEnabled = (x1 - x0) / (sx1 - sx0) < 1 || fy < 1;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(this.minStrip, sx0, cy0, sx1 - sx0, cy1 - cy0, x0, p.t + (cy0 - sy0) * fy, x1 - x0, (cy1 - cy0) * fy);
+  }
+
   private initView(c: GridColumn): void {
     this.fitView(c.t + this.colMs, c.p0 + c.bids.length * c.bin / 2, c.bids.length * c.bin / 4);
   }
@@ -424,6 +530,22 @@ export class MapRenderer {
     } else if (this.live) this.adjustPriceFit();
     this.invalidate();
   }
+  /** The liquidation map for the coin on screen (null: none published). `generatedMs` null never goes stale. */
+  setLiqMap(map: LiqMap | null, share: number | null = null, generatedMs: number | null = null): void {
+    this.liq = map ? { map, share, generatedMs } : null;
+    this.invalidate();
+  }
+  /** False for markets the grader does not map: the plot says "Liq map: BTC and ETH" instead of a ladder. */
+  setLiqSupported(supported: boolean): void {
+    if (this.liqSupported === supported) return;
+    this.liqSupported = supported;
+    this.invalidate();
+  }
+  /** Width in CSS px of the ladder at the plot's right edge (0 when it is hidden). */
+  ladderWidth(): number {
+    const p = this.plot();
+    return this.layers.liqmap && this.liq && this.liqSupported && !this.phone && p.w >= LADDER_MIN_PLOT_W ? LADDER_W : 0;
+  }
   /** Level hits from the store (any order). */
   setHits(h: Hit[]): void { this.hits = h; this.invalidate(); }
 
@@ -501,7 +623,12 @@ export class MapRenderer {
     const i0 = seen ? Math.floor((v.t0 - this.colT0) / this.colMs) : 0;
     const i1 = seen ? Math.floor((v.t1 - this.colT0 - 1) / this.colMs) : this.cols.length - 1;
     const cols = this.cols.map((c, i) => (c && !this.isFill(i) ? c : undefined));
-    const w = seen ? visibleWindow(cols, i0, i1, v.p0, v.p1) : visibleWindow(cols, i0, i1, -Infinity, Infinity);
+    const [pLo, pHi] = seen ? [v.p0, v.p1] : [-Infinity, Infinity];
+    const extra = this.visibleMinutes(seen ? v.t0 : -Infinity, seen ? v.t1 : Infinity);
+    // The coarse layer is coloured with the same window, so its cells count with the 1 s ones.
+    const w = extra.length
+      ? visibleWindow([...extra, ...cols.slice(Math.max(0, i0), Math.max(0, i1 + 1))], 0, extra.length + cols.length, pLo, pHi)
+      : visibleWindow(cols, i0, i1, pLo, pHi);
     if (w.lo === EMPTY_WINDOW.lo && w.hi === EMPTY_WINDOW.hi) return false; // nothing on screen yet: keep what we have
     const moved = Math.abs(Math.log(w.hi / this.win.hi)) > 0.15 || Math.abs(Math.log(w.lo / this.win.lo)) > 0.15;
     if (moved) this.win = w;
@@ -558,7 +685,7 @@ export class MapRenderer {
   dataSpan(): DataSpan | null {
     const last = this.lastColumn();
     const firstCol = this.cols.findIndex((c) => c);
-    const oldestCol = firstCol >= 0 ? this.colT0 + firstCol * this.colMs : Infinity;
+    const oldestCol = historyStartTime(firstCol >= 0 ? this.colT0 + firstCol * this.colMs : null, this.mins.length ? this.minT0 : null) ?? Infinity;
     const oldest = Math.min(this.candles[0]?.t ?? Infinity, oldestCol);
     const newestCandle = this.candles.at(-1);
     const newest = last ? last.t + this.colMs : newestCandle ? newestCandle.t + CANDLE_MS : null;
@@ -782,10 +909,12 @@ export class MapRenderer {
     this.drawHistoryStart(g, p);
     this.drawShortStart(g, p);
     this.drawGrid(g, p, ticks);
-    this.drawCandles(g, p);
     const now = Date.now();
+    this.drawBands(g, p, now);
+    this.drawCandles(g, p);
     if (this.layers.levels) this.drawLevels(g, p, now); else this.tagBoxes = [];
     this.drawMarks(g, p);
+    this.drawLadder(g, p, now);
     this.drawPriceLine(g, p);
     g.restore();
     this.drawAxes(g, p, ticks);
@@ -819,6 +948,12 @@ export class MapRenderer {
     const status = this.statusText();
     const key = `${status.text}|${status.tone}`;
     if (key !== this.shownStatus) { this.shownStatus = key; this.hooks.status?.(status.text, status.tone); }
+    if (this.hooks.liq) {
+      const age = this.liq?.generatedMs != null ? mapAge(this.liq.generatedMs, Date.now()) : { minutes: 0, stale: false };
+      const text = this.layers.liqmap && this.liqSupported && this.liq ? skewText(this.liq.map.skew) : null;
+      const key = `${text}|${age.stale}|${age.stale ? age.minutes : 0}`;
+      if (key !== this.shownLiq) { this.shownLiq = key; this.hooks.liq({ text, stale: age.stale, minutes: age.minutes }); }
+    }
     const detail: MapViewDetail = { t0: this.view.t0, t1: this.view.t1, plotLeft: this.plotLeft, plotWidth: this.plot().w };
     const last = this.sent;
     if (last && last.t0 === detail.t0 && last.t1 === detail.t1 && last.plotLeft === detail.plotLeft && last.plotWidth === detail.plotWidth) return;
@@ -844,6 +979,7 @@ export class MapRenderer {
   }
 
   private drawHeat(g: CanvasRenderingContext2D, p: Plot): void {
+    this.drawMinutes(g, p);
     if (!this.stripRows || this.cols.length === 0) return;
     const v = this.view;
     // visible window in strip pixels (x: columns, y: rows from the top price)
@@ -859,7 +995,7 @@ export class MapRenderer {
     if (cx1 <= cx0 || cy1 <= cy0) return;
     g.imageSmoothingEnabled = fx < 1 || fy < 1; // sharp cells when zoomed in, soft when minified
     g.imageSmoothingQuality = 'high';
-    g.globalAlpha = 0.92;
+    g.globalAlpha = 1;
     g.drawImage(this.strip, cx0, cy0, cx1 - cx0, cy1 - cy0,
       p.l + (cx0 - sx0) * fx, p.t + (cy0 - sy0) * fy, (cx1 - cx0) * fx, (cy1 - cy0) * fy);
     g.globalAlpha = 1;
@@ -885,7 +1021,7 @@ export class MapRenderer {
     const cy0 = Math.max(0, sy0), cy1 = Math.min(this.stripRows, sy1);
     if (cy1 <= cy0) return;
     g.imageSmoothingEnabled = fy < 1;
-    g.globalAlpha = 0.55;
+    g.globalAlpha = 0.7;
     g.drawImage(this.strip, idx, cy0, 1, cy1 - cy0, from, p.t + (cy0 - sy0) * fy, right - from, (cy1 - cy0) * fy);
     g.globalAlpha = 1;
     if (x >= p.l) {
@@ -896,10 +1032,8 @@ export class MapRenderer {
 
   /** Hatch the plot left of the oldest heat column and say when book history starts. */
   private drawHistoryStart(g: CanvasRenderingContext2D, p: Plot): void {
-    const first = this.cols.findIndex(c => c);
-    if (first < 0) return;
-    const oldest = this.colT0 + first * this.colMs;
-    if (this.view.t0 >= oldest) return;
+    const oldest = historyStartTime(this.firstSecond(), this.mins.length ? this.minT0 : null);
+    if (oldest === null || this.view.t0 >= oldest) return;
     const right = Math.min(p.l + p.w, this.xOf(oldest));
     if (right <= p.l) return;
     g.save();
@@ -1136,7 +1270,7 @@ export class MapRenderer {
       g.setLineDash(st.dash);
       g.beginPath(); g.moveTo(p.l, y); g.lineTo(p.l + p.w, y);
       g.globalAlpha = 1;
-      g.strokeStyle = 'rgb(10 11 13 / 0.65)'; g.lineWidth = st.width + 2; g.stroke();
+      g.strokeStyle = 'rgb(10 11 13 / 0.9)'; g.lineWidth = st.width + 3; g.stroke();
       g.globalAlpha = st.alpha;
       g.strokeStyle = st.color; g.lineWidth = st.width; g.stroke();
       g.setLineDash([]);
@@ -1167,17 +1301,122 @@ export class MapRenderer {
   /** Right-aligned names, each on its own price. Tags whose boxes would overlap merge (recomputed every frame). */
   private drawTags(g: CanvasRenderingContext2D, p: Plot, levels: GradedLevel[]): void {
     this.tagBoxes = [];
-    g.textBaseline = 'middle'; g.textAlign = 'left'; g.font = `500 12px ${FONT_UI}`;
+    g.textBaseline = 'middle'; g.textAlign = 'left';
+    const right = p.l + p.w - this.ladderWidth(); // tags stay left of the ladder
     for (const tag of mergeTags(levels, price => this.yOf(price))) {
       const y = Math.round(tag.y) + 0.5;
       if (y < TAG_H / 2 || y > p.h - TAG_H / 2) continue;
-      const width = Math.min(g.measureText(tag.name).width, Math.max(1, p.w - 24));
-      const x = Math.max(p.l + 8, p.l + p.w - 10 - width);
+      const priceText = fullPrice(tag.price);
+      g.font = `500 11px ${FONT_NUM}`;
+      const priceW = g.measureText(priceText).width;
+      g.font = `600 12px ${FONT_UI}`;
+      const room = Math.max(1, right - p.l - 24 - priceW - 8);
+      const nameW = Math.min(g.measureText(tag.name).width, room);
+      const width = nameW + 8 + priceW;
+      const x = Math.max(p.l + 8, right - 10 - width);
       const half = TAG_H / 2;
-      g.fillStyle = 'rgb(10 11 13 / 0.86)'; g.fillRect(x - 6, y - half, width + 12, TAG_H);
+      g.fillStyle = 'rgb(10 11 13 / 0.94)'; g.fillRect(x - 6, y - half, width + 12, TAG_H);
       g.fillStyle = tagColor(tag); g.fillRect(x - 6, y - half, 2, TAG_H);
-      g.fillStyle = PALETTE.text; g.fillText(tag.name, x, y + 0.5, width);
+      g.fillStyle = PALETTE.text; g.fillText(tag.name, x, y + 0.5, nameW);
+      g.font = `500 11px ${FONT_NUM}`; g.fillText(priceText, x + nameW + 8, y + 0.5, priceW);
       this.tagBoxes.push({ x: x - 6, y: y - half, w: width + 12, tag });
+    }
+  }
+
+  /** The map's age: stale (past the page's grader threshold) dims the ladder and bands and says so. */
+  private liqAge(now: number) {
+    return this.liq?.generatedMs != null ? mapAge(this.liq.generatedMs, now) : { minutes: 0, stale: false };
+  }
+
+  /** The 3 biggest liquidation zones in view as faint yellow bands across the plot, each with a right-hand label. */
+  private drawBands(g: CanvasRenderingContext2D, p: Plot, now: number): void {
+    if (!this.layers.liqmap || !this.liq || !this.liqSupported) return;
+    const { map } = this.liq;
+    const dim = this.liqAge(now).stale ? 0.45 : 1;
+    const left = p.l + 8; // labels sit at the left edge: the level tags own the right
+    g.font = `600 11px ${FONT_NUM}`; g.textBaseline = 'middle'; g.textAlign = 'left';
+    for (const z of topZones(map, this.view.p0, this.view.p1)) {
+      const yTop = this.yOf(z.hi), yBot = this.yOf(z.lo);
+      const h = Math.max(2, yBot - yTop);
+      if (yTop > p.h || yTop + h < 0) continue;
+      g.globalAlpha = 0.09 * dim; g.fillStyle = LIQ_COLOR; g.fillRect(p.l, yTop, p.w, h);
+      g.globalAlpha = 0.5 * dim; g.fillRect(p.l, Math.round(yTop), p.w, 1); g.fillRect(p.l, Math.round(yTop + h) - 1, p.w, 1);
+      g.globalAlpha = dim;
+      const label = zoneLabel(z);
+      const ly = Math.min(p.h - 8, Math.max(8, yTop + Math.min(h, 16) / 2 + 2));
+      const w = g.measureText(label).width;
+      g.fillStyle = 'rgb(10 11 13 / 0.85)'; g.fillRect(left - 5, ly - 8, w + 10, 16);
+      g.fillStyle = LIQ_COLOR; g.fillText(label, left, ly);
+    }
+    g.globalAlpha = 1; g.textAlign = 'left';
+  }
+
+  /**
+   * The ladder at the plot's right edge, left of the price axis: per price row, a yellow liquidation bar (below the
+   * price longs, above shorts), a thinner magenta stop bar, a grey-outlined take-profit bar and a short muted
+   * entry tick, all growing leftward and sqrt-scaled to the visible maximum.
+   */
+  private drawLadder(g: CanvasRenderingContext2D, p: Plot, now: number): void {
+    this.ladderCache = [];
+    g.textBaseline = 'middle'; g.textAlign = 'left';
+    if (this.layers.liqmap && !this.liqSupported && !this.phone && p.w >= LADDER_MIN_PLOT_W) {
+      g.font = `400 11px ${FONT_UI}`;
+      const text = 'Liq map: BTC and ETH', w = g.measureText(text).width;
+      g.fillStyle = 'rgb(10 11 13 / 0.7)'; g.fillRect(p.l + p.w - w - 18, 6, w + 12, 18);
+      g.fillStyle = PALETTE.muted; g.fillText(text, p.l + p.w - w - 12, 15);
+      return;
+    }
+    const lw = this.ladderWidth();
+    if (!lw || !this.liq) return;
+    const { map, share } = this.liq;
+    const age = this.liqAge(now);
+    const x0 = p.l + p.w - lw;
+    const rows = ladderRows(map, this.view.p0, this.view.p1, price => this.yOf(price));
+    this.ladderCache = rows;
+    const scale = ladderScale(rows);
+    const barMax = lw - 10;
+    g.save();
+    g.beginPath(); g.rect(x0, p.t, lw, p.h); g.clip();
+    g.fillStyle = 'rgb(10 11 13 / 0.8)'; g.fillRect(x0, p.t, lw, p.h);
+    if (age.stale) g.globalAlpha = 0.4;
+    const xr = p.l + p.w;
+    for (const r of rows) {
+      const top = Math.min(r.yTop, r.yBot), height = Math.abs(r.yBot - r.yTop);
+      const h = Math.max(1, height - (height > 4 ? 1 : 0));
+      const mid = top + height / 2;
+      const liq = liqOf(r), stop = stopOf(r), tp = tpOf(r), entry = entryOf(r);
+      if (tp > 0) {
+        const len = barLen(tp, scale.bars, barMax);
+        g.strokeStyle = TP_COLOR; g.lineWidth = 1;
+        g.strokeRect(xr - len + 0.5, mid - Math.max(1, h * 0.35) + 0.5, Math.max(1, len - 1), Math.max(1, h * 0.7) - 1);
+      }
+      if (liq > 0) {
+        g.fillStyle = LIQ_COLOR;
+        g.fillRect(xr - barLen(liq, scale.bars, barMax), top + (height - h) / 2, barLen(liq, scale.bars, barMax), h);
+      }
+      if (stop > 0) {
+        const sh = Math.max(1.5, h * 0.4), len = barLen(stop, scale.bars, barMax);
+        g.fillStyle = STOP_COLOR; g.fillRect(xr - len, mid - sh / 2, len, sh);
+      }
+      if (entry > 0) {
+        const eh = Math.max(2, Math.min(4, h * 0.3)), len = barLen(entry, scale.entries, barMax * 0.7);
+        g.fillStyle = ENTRY_COLOR; g.fillRect(xr - len, mid - eh / 2, len, eh);
+      }
+    }
+    g.globalAlpha = 1;
+    g.restore();
+    g.fillStyle = PALETTE.rule2; g.fillRect(x0, p.t, 1, p.h);
+    // caption (a backing so bars never run under the text)
+    g.fillStyle = 'rgb(10 11 13 / 0.92)'; g.fillRect(x0 + 1, p.t, lw - 1, age.stale ? 40 : 28);
+    g.font = `500 10px ${FONT_UI}`; g.fillStyle = PALETTE.muted;
+    const [first, second] = ladderCaption(share).split(' · ');
+    g.fillText(first!, x0 + 7, p.t + 9, lw - 12);
+    if (second) g.fillText(second, x0 + 7, p.t + 21, lw - 12);
+    if (age.stale) { g.fillStyle = PALETTE.breaks; g.fillText(`stale ${age.minutes} min`, x0 + 7, p.t + 33, lw - 12); }
+    if (!rows.some(r => liqOf(r) > 0)) {
+      const y = p.t + (age.stale ? 45 : 33);
+      g.fillStyle = 'rgb(10 11 13 / 0.92)'; g.fillRect(x0 + 1, y - 6, lw - 1, 24);
+      g.fillStyle = PALETTE.muted; g.fillText('no liquidations', x0 + 7, y, lw - 12); g.fillText('in view · grey = entries', x0 + 7, y + 12, lw - 12);
     }
   }
 
@@ -1278,6 +1517,15 @@ export class MapRenderer {
       g.textAlign = 'left';
     }
 
+    // the liquidation ladder: its row under the pointer replaces the plain tooltip
+    const ladW = this.ladderWidth();
+    if (ladW && m.x >= p.w - ladW) {
+      const row = this.ladderCache.find(r => m.y >= Math.min(r.yTop, r.yBot) && m.y <= Math.max(r.yTop, r.yBot));
+      if (row) {
+        this.drawTip(g, p, m, rowTipRows(row, fullPrice));
+        return;
+      }
+    }
     // a sweep under the pointer, or a merged tag, replaces the plain tooltip
     const near = this.sweepAt(m.x, m.y);
     if (near) {
@@ -1295,6 +1543,15 @@ export class MapRenderer {
     const ci = Math.round((t - this.colT0) / this.colMs);
     const col = this.isFill(ci) ? undefined : this.cols[ci];
     let heat = col ? '—' : 'No depth sample';
+    let coarse: BookMinute | undefined;
+    if (!col && this.mins.length && t < (this.firstSecond() ?? Infinity)) {
+      coarse = this.mins[Math.floor((t - this.minT0) / MINUTE_MS)];
+      if (coarse) {
+        const bi = Math.floor((price - coarse.p0) / coarse.bin);
+        const bid = coarse.bids[bi] ?? 0, ask = coarse.asks[bi] ?? 0;
+        heat = bid + ask > 0 ? `${fmtUsd(bid + ask)} ${bid >= ask ? 'bid' : 'ask'}` : '—';
+      }
+    }
     if (col) {
       const bi = Math.floor((price - col.p0) / col.bin);
       const usd = (col.bids[bi] ?? 0) + (col.asks[bi] ?? 0);
@@ -1305,6 +1562,7 @@ export class MapRenderer {
       ['Price', fullPrice(price), PALETTE.text],
       ['Resting', heat, PALETTE.text],
     ];
+    if (coarse) rows.push(['Source', '1-min average', PALETTE.text]);
     if (col?.archivedVenues) rows.push(['History', `${col.archivedVenues} venue${col.archivedVenues === 1 ? '' : 's'}`, PALETTE.text]);
     if (lv) rows.push([levelName(lv), '', PALETTE.text]);
     g.font = `400 11px ${FONT_NUM}`;

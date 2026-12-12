@@ -69,13 +69,14 @@ describe('chart header', () => {
     expect(css).not.toMatch(/\.map-(overlay|head)\b/);
   });
 
-  it('offers Trades, Liquidations, Sweeps and Levels, and Sweeps toggles its layer (on by default)', () => {
+  it('offers Trades, Liquidations, Sweeps, Levels and Liq map, and Sweeps toggles its layer (on by default)', () => {
     const { header, map } = mountMap();
     const buttons = [...header.querySelectorAll<HTMLButtonElement>('[data-layer]')];
-    expect(buttons.map(b => b.textContent)).toEqual(['Trades', 'Liquidations', 'Sweeps', 'Levels', 'SMA 20']);
+    expect(buttons.map(b => b.textContent)).toEqual(['Trades', 'Liquidations', 'Sweeps', 'Levels', 'Liq map', 'SMA 20']);
     const layers = () => (map as unknown as { layers: Record<string, boolean> }).layers;
     expect(layers().sma).toBe(true);
-    buttons[4]!.click();
+    expect(layers().liqmap).toBe(true); // on by default
+    buttons[5]!.click();
     expect(layers().sma).toBe(false);
     expect(layers().sweeps).toBe(true);
     buttons[2]!.click();
@@ -145,7 +146,7 @@ describe('pane stack', () => {
   const view = (plotWidth: number): MapViewDetail => ({ t0: 0, t1: 1_800_000, plotLeft: 0, plotWidth });
   const send = (detail: MapViewDetail) => window.dispatchEvent(new CustomEvent('map:view', { detail }));
 
-  it('replaces the tape strip: two time panes, the axis, and the table below it in the panes row sized by clamp(300px, 36vh, 440px)', () => {
+  it('replaces the tape strip: two time panes, the axis, and the table below it in the panes row sized by clamp(230px, 29vh, 330px), so the map gets the height', () => {
     const c = cell();
     const stack = mountPaneStack(c, 2);
     expect(stack.slots).toHaveLength(2);
@@ -153,9 +154,9 @@ describe('pane stack', () => {
     expect(stack.axis.tagName).toBe('CANVAS');
     expect(stack.slots.every(s => s.canvas.tagName === 'CANVAS' && s.title.textContent === '')).toBe(true);
     expect(c.querySelector('.strip, .strip-canvas')).toBeNull();
-    expect(css).toContain('grid-template-rows: 50px minmax(0, 1fr) clamp(300px, 36vh, 440px) auto');
+    expect(css).toContain('grid-template-rows: 50px minmax(0, 1fr) clamp(230px, 29vh, 330px) auto');
     expect(css).toMatch(/\.panes-stack[^}]*22px auto/);
-    expect(css).toContain("grid-template-rows: minmax(0, 1.6fr) minmax(0, 1fr) 22px auto");
+    expect(css).toContain("grid-template-rows: minmax(0, 2fr) minmax(0, 1fr) 22px auto");
     const kids = [...stack.root.children].map(k => k.className);
     expect(kids).toEqual(['pane', 'pane', 'panes-axis', 'panes-table']); // the table sits below the axis
     expect(stack.tableHost.hidden).toBe(false);

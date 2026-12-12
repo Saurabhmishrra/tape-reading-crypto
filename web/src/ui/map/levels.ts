@@ -15,15 +15,15 @@ export function levelState(g: Grade): LevelState {
 
 /**
  * How a level is drawn, from its grade (the mockup's rules). Real differences from random are solid,
- * and held-less-often is amber and heavier. Random is dotted grey, collecting is fainter and sparser.
+ * and held-less-often is amber and heavier. Random is dashed grey, collecting is dimmer and sparser. All lines are at least 1.5 px with a dark halo so they read on the bright heat.
  */
 export function levelStyle(g: Grade): LevelStyle {
   const state = levelState(g);
   switch (state) {
-    case 'breaks': return { state, dash: [8, 5], alpha: 0.95, width: 2, color: PALETTE.breaks };
-    case 'holds': return { state, dash: [], alpha: 0.85, width: 1.5, color: PALETTE.holds };
-    case 'random': return { state, dash: [2, 4], alpha: 0.8, width: 1.5, color: PALETTE.random };
-    default: return { state, dash: [1, 5], alpha: 0.6, width: 1, color: PALETTE.collecting };
+    case 'breaks': return { state, dash: [10, 4], alpha: 1, width: 2, color: PALETTE.breaks };
+    case 'holds': return { state, dash: [], alpha: 1, width: 1.5, color: PALETTE.holds };
+    case 'random': return { state, dash: [6, 3], alpha: 0.95, width: 1.5, color: PALETTE.random };
+    default: return { state, dash: [4, 4], alpha: 0.8, width: 1.5, color: PALETTE.collecting };
   }
 }
 

@@ -19,6 +19,7 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
       <output class="px num" data-market-price>—</output>
       <span class="src map-reference"></span>
       <div class="map-status" data-tone="idle"><i></i><span></span></div>
+      <span class="liq-readout num" data-liq-readout hidden></span>
     </div>
     <div class="map-toolbar">
       <div class="seg" role="group" aria-label="Chart range">
@@ -34,6 +35,7 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
         <button type="button" data-layer="liquidations" aria-pressed="true">Liquidations</button>
         <button type="button" data-layer="sweeps" aria-pressed="true">Sweeps</button>
         <button type="button" data-layer="levels" aria-pressed="true">Levels</button>
+        <button type="button" data-layer="liqmap" aria-pressed="true" title="Hyperliquid liquidation map: liquidation, stop and take-profit levels of tracked wallets (BTC and ETH)">Liq map</button>
         <button type="button" data-layer="sma" aria-pressed="true" title="Simple moving average of 20 consecutive candle closes at the displayed candle interval. Updates with the live candle.">SMA 20</button>
       </div>
     </div>
@@ -56,6 +58,7 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
   const price = header.querySelector<HTMLOutputElement>('[data-market-price]')!;
   const source = header.querySelector<HTMLElement>('.map-reference')!;
   const status = header.querySelector<HTMLElement>('.map-status')!;
+  const liqReadout = header.querySelector<HTMLElement>('[data-liq-readout]')!;
   const lo = header.querySelector<HTMLElement>('[data-legend-lo]')!;
   const hi = header.querySelector<HTMLElement>('[data-legend-hi]')!;
   const market = header.querySelector<HTMLElement>('.map-market')!;
@@ -88,6 +91,12 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
     },
     legend(low, high) { lo.textContent = fmtUsd(low); hi.textContent = fmtUsd(high); },
     mode(m) { backToLive.hidden = m.live; autoButton.hidden = m.autoPrice; },
+    liq({ text, stale, minutes }) {
+      liqReadout.hidden = text === null;
+      liqReadout.dataset.stale = String(stale);
+      liqReadout.textContent = text === null ? '' : stale ? `${text} · stale ${minutes} min` : text;
+      liqReadout.title = 'Tracked Hyperliquid wallets: long and short notional, and the share of each side currently in profit';
+    },
     status(text, tone) { status.dataset.tone = tone; status.querySelector('span')!.textContent = text; },
   });
 

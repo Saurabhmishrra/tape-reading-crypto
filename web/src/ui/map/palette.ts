@@ -19,12 +19,12 @@ export const PALETTE = {
   breaks: '#F5B83D',
   random: '#8B929A',
   collecting: '#555C64',
-  /** Resting bids: ink, deep green, green, bright green, near white. */
-  bidRamp: ['#0A0B0D', '#07261A', '#0B5E3B', '#1FCB7A', '#D9FFEA'],
-  /** Resting asks: ink, deep red, red, bright red, near white. */
-  askRamp: ['#0A0B0D', '#2B0B11', '#7A1626', '#F2475B', '#FFE3E7'],
-  /** Where each ramp colour sits on the 0..1 log scale of resting size. */
-  rampStops: [0, 0.45, 0.75, 0.93, 1],
+  /** Resting bids: dim green at the window floor, mid green, clear green, bright green, near white. Empty price is not drawn (black). */
+  bidRamp: ['#0A2A1C', '#0F5E3C', '#19A564', '#5CEBA4', '#E8FFF2'],
+  /** Resting asks: dim red at the window floor, mid red, clear red, bright red, near white. */
+  askRamp: ['#2E101A', '#7E1A2B', '#D6364C', '#FF8A98', '#FFEAED'],
+  /** Where each ramp colour sits on the 0..1 log scale of resting size. Ordinary liquidity (20th-60th pct) lands in the mid colours. */
+  rampStops: [0, 0.3, 0.65, 0.9, 1],
 } as const;
 export const FONT_NUM = "'JetBrains Mono', ui-monospace, monospace";
 export const FONT_UI = "'Space Grotesk', system-ui, sans-serif";

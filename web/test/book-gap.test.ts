@@ -47,7 +47,7 @@ describe('current book in the gap right of now', () => {
   const newest = T0 + 200 * 1000; // end of the newest column
   const gapImages = () => images.filter(i => i.args.length === 8 && i.args[2] === 1);
 
-  it('a view ending past the newest column stretches that column to the plot right edge at alpha 0.55, with a divider', () => {
+  it('a view ending past the newest column stretches that column to the plot right edge at alpha 0.7, with a divider', () => {
     const map = mount();
     map.setView({ t0: T0 + 100_000, t1: T0 + 230_000, p0: 95, p1: 105 });
     images = []; fills = [];
@@ -58,7 +58,7 @@ describe('current book in the gap right of now', () => {
     expect(x).toBeLessThan(right);
     const hit = gapImages();
     expect(hit).toHaveLength(1);
-    expect(hit[0]!.alpha).toBe(0.55);
+    expect(hit[0]!.alpha).toBe(0.7);
     expect(hit[0]!.args[0]).toBe(199); // the newest strip column
     expect(hit[0]!.args[4]).toBeCloseTo(x, 6);
     expect(hit[0]!.args[6]).toBeCloseTo(right - x, 6);

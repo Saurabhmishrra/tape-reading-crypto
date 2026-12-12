@@ -16,7 +16,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 #app {
   display: grid; height: 100vh; height: 100dvh;
   grid-template-columns: minmax(0, 1fr) 396px;
-  grid-template-rows: 50px minmax(0, 1fr) clamp(300px, 36vh, 440px) auto;
+  grid-template-rows: 50px minmax(0, 1fr) clamp(230px, 29vh, 330px) auto;
 }
 
 /* Top bar */
@@ -87,7 +87,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .map-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .panes { grid-column: 1; grid-row: 3; position: relative; min-width: 0; min-height: 0; background: var(--deck); border-right: 1px solid var(--rule); border-top: 1px solid var(--rule-2); }
 .panes-stack { position: absolute; inset: 0; display: grid; grid-template-rows: repeat(var(--pane-count, 2), minmax(0, 1fr)) 22px auto; }
-.panes-stack[data-panes='2'] { grid-template-rows: minmax(0, 1.6fr) minmax(0, 1fr) 22px auto; }
+.panes-stack[data-panes='2'] { grid-template-rows: minmax(0, 2fr) minmax(0, 1fr) 22px auto; }
 .panes-table[hidden] { display: none; }
 .oi-venues { position: relative; overflow-x: auto; padding: 4px 10px 6px; border-top: 1px solid var(--rule); font-size: 11px; color: var(--muted); }
 .oi-head { display: flex; justify-content: space-between; gap: 12px; white-space: nowrap; }
@@ -315,6 +315,8 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .map-market .coin { flex: none; font-weight: 700; font-size: 13px; }
 .map-market .px { flex: none; font-size: 17px; font-weight: 500; letter-spacing: -.02em; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .map-market .src { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
+.map-market .liq-readout { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; align-self: center; font-size: 11px; color: var(--muted); }
+.map-market .liq-readout[data-stale='true'] { color: var(--breaks); }
 .map-status { display: flex; align-self: center; align-items: center; gap: 6px; flex: none; font-size: 11px; color: var(--muted); }
 .map-status i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
 .map-status[data-tone='ok'] i { background: var(--buy); }
@@ -322,8 +324,8 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .legend { display: flex; flex: none; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; cursor: help; }
 .legend-label { color: var(--faint); }
 .legend b { width: 34px; height: 6px; border-radius: 1px; border: 1px solid var(--rule); }
-.legend b.bids { background: linear-gradient(90deg, #0A0B0D, #07261A 25%, #0B5E3B 55%, #1FCB7A 82%, #D9FFEA); }
-.legend b.asks { background: linear-gradient(90deg, #0A0B0D, #2B0B11 25%, #7A1626 55%, #F2475B 82%, #FFE3E7); }
+.legend b.bids { background: linear-gradient(90deg, #0A2A1C, #0F5E3C 30%, #19A564 65%, #5CEBA4 90%, #E8FFF2); }
+.legend b.asks { background: linear-gradient(90deg, #2E101A, #7E1A2B 30%, #D6364C 65%, #FF8A98 90%, #FFEAED); }
 .map-toolbar { display: flex; flex: none; flex-wrap: wrap; gap: 4px 8px; max-width: 100%; }
 .chart-header > [data-back-to-live] { flex: none; }
 .chart-header [hidden] { display: none; }
