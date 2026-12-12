@@ -1,3 +1,4 @@
+import { readBehaviour, readCoverage, type BehaviourRow, type OrderCoverage } from './behaviour';
 import { DATA_BASE, LEVEL_TYPES, STALE_AFTER_MIN } from '../config';
 import type { EpisodeRow, Level, LevelsFile, Meta, Scorecard } from '../types';
 
@@ -7,6 +8,8 @@ export type RemoteData = {
   meta: Meta | null;
   state: 'ok' | 'stale' | 'offline';
   bundled?: boolean;
+  behaviour?: BehaviourRow[];
+  orderCoverage?: Record<string, OrderCoverage>;
   sourceBase?: string;
 };
 
@@ -19,6 +22,18 @@ export function gradeUpdatedAt({ levels, scorecard, meta }: Pick<RemoteData, 'le
   if (!levels || !scorecard || !meta) return null;
   const oldest = Math.min(levels.generated_ms, scorecard.generated_ms);
   return oldest >= meta.run_started_ms ? meta.run_ended_ms : oldest;
+}
+
+/** Wall and chart levels have separate lifetimes from the wallet snapshot. */
+export function freshWalletSnapshot(levels: LevelsFile | null | undefined, now: number): boolean {
+  if (!levels || !Number.isFinite(levels.snapshot_ms)) return false;
+  const age = now - levels.snapshot_ms;
+  return age >= 0 && age <= STALE_AFTER_MIN * 60_000;
+}
+
+const walletTypes = new Set<Level['type']>(['liq_cluster', 'stop_cluster', 'forced_flow', 'tp_cluster']);
+export function visibleLevels(levels: Level[], fresh: boolean): Level[] {
+  return fresh ? levels : levels.filter(l => !walletTypes.has(l.type));
 }
 
 /** Keeps only well-formed levels: finite price, lo <= price <= hi, and a known type. */
@@ -61,6 +76,7 @@ async function readRemote(fetchFn: typeof fetch, now: number, previous: RemoteDa
     };
     const response = await request('bundle');
     let levels, scorecard, meta;
+    let behaviour: BehaviourRow[] | undefined, orderCoverage: Record<string, OrderCoverage> | undefined;
     const bundled = response.ok;
     if (bundled) {
       const bundle = await response.json();
@@ -68,6 +84,8 @@ async function readRemote(fetchFn: typeof fetch, now: number, previous: RemoteDa
         throw new Error('Invalid grader publication');
       }
       ({ levels, scorecard, meta } = bundle);
+      behaviour = readBehaviour(bundle.behaviour);
+      orderCoverage = readCoverage(bundle.order_coverage);
     } else {
       if (!allowLegacy || response.status !== 404 || previous?.bundled) throw new Error(`Grader HTTP ${response.status}`);
       [levels, scorecard, meta] = await Promise.all([read('levels_latest'), read('scorecard'), read('meta')]);
@@ -79,7 +97,7 @@ async function readRemote(fetchFn: typeof fetch, now: number, previous: RemoteDa
       || !Number.isFinite(meta?.run_started_ms) || !Number.isFinite(meta?.run_ended_ms) || meta?.version !== 1
       || scorecard.generated_ms !== meta.run_started_ms || levels.generated_ms < meta.run_started_ms
       || levels.generated_ms > meta.run_ended_ms || meta.run_ended_ms > now + 60_000
-      || !Number.isFinite(meta.watermark_ms) || meta.watermark_ms > meta.run_ended_ms
+      || !Number.isFinite(meta.watermark_ms) || meta.watermark_ms + 60_000 > meta.run_ended_ms
       || previous?.meta && (meta.run_ended_ms < previous.meta.run_ended_ms || meta.watermark_ms < previous.meta.watermark_ms)) {
       throw new Error('Invalid grader bundle');
     }
@@ -91,9 +109,9 @@ async function readRemote(fetchFn: typeof fetch, now: number, previous: RemoteDa
     const updatedAt = gradeUpdatedAt({ levels, scorecard, meta })!;
     const latestClosed = (meta.watermark_ms || 0) + 60_000;
     const state = now - Math.min(updatedAt, latestClosed) > STALE_AFTER_MIN * 60_000 ? 'stale' : 'ok';
-    return { levels, scorecard, meta, state, bundled, sourceBase: base };
+    return { levels, scorecard, meta, state, bundled, sourceBase: base, behaviour, orderCoverage };
   } catch {
-    return { levels: previous?.levels ?? null, scorecard: previous?.scorecard ?? null,
+    return { behaviour: previous?.behaviour, orderCoverage: previous?.orderCoverage, levels: previous?.levels ?? null, scorecard: previous?.scorecard ?? null,
       meta: previous?.meta ?? null, state: 'offline', bundled: previous?.bundled, sourceBase: previous?.sourceBase };
   }
 }

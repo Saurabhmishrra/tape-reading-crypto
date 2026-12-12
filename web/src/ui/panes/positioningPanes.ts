@@ -1,5 +1,5 @@
 import { fmtUsd } from '../../util/format';
-import { OI_CHANGE_MS, OI_SAMPLE_MS, OiHistory, type PositioningData } from '../../data/positioning';
+import { OI_CHANGE_MS, OI_SAMPLE_MS, OiHistory, oiSplit, type PositioningData } from '../../data/positioning';
 import type { MarketEntry } from '../../data/markets';
 import type { DerivativeContext } from '../../research/types';
 import type { Coin } from '../../types';
@@ -53,14 +53,17 @@ export function buildOiSpec(data: PositioningData | null): PaneSpec {
     const current = history.findIndex(p => p.t === minute);
     const base = history[current - OI_CHANGE_MS / OI_SAMPLE_MS];
     const delta = base && base.t === minute - OI_CHANGE_MS ? p.usd - base.usd : null;
-    return delta === null ? oiFormat(p.usd) : `${oiFormat(p.usd)} · ${signedUsd(delta)} 5m`;
+    if (delta === null || !base) return oiFormat(p.usd);
+    const split = oiSplit(base, p);
+    return `${oiFormat(p.usd)} · ${signedUsd(delta)} 5m` + (split
+      ? ` · Size ${signedUsd(split.quantity)} · Mark ${signedUsd(split.price)}` : '');
   };
 
   const note = latest && !complete ? `Partial OI ${oiFormat(latest.usd)}`
     : !venues ? 'No tracked perpetual listings' : !latest ? 'Waiting for OI' : undefined;
   const since = history[0] && new Date(history[0].t + 330 * 60_000).toISOString().slice(11, 16);
   const coverage = history.length && history.length < 30 ? `history since ${since} IST` : undefined;
-  const hint = 'One-sided USD open interest across the tracked perpetual contracts. The line and five-minute changes use complete venue coverage. Shared one-minute observations restore up to eight hours. Missing minutes leave gaps.'
+  const hint = 'One-sided USD open interest across the tracked perpetual contracts. The line and five-minute changes use complete venue coverage. Shared one-minute observations restore up to eight hours. Missing minutes leave gaps. Size uses prior marks. Mark uses current quantities. Fixed USD inverse contracts have no mark effect.'
     + (missing.length ? ` Missing OI from ${missing.join(', ')}.` : '');
   return {
     title: `${OI_TITLE} · ${count}/${venues} perps`, note: note ?? (coverage || undefined), hint, format: oiFormat,

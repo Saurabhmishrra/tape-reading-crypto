@@ -15,42 +15,52 @@ const tr = (venue: VenueId, t: number, usd: number, side: 'buy' | 'sell' = 'buy'
 
 describe('SweepDetector', () => {
   const G = 601; // start + 100 + 500 grace, then one more ms
-  it('two venues in 100 ms at $250K total is a sweep, emitted once, only after the grace', () => {
+  it('a two-venue walk in 100 ms emits once after the grace', () => {
     const d = new SweepDetector('BTC');
     expect(d.add(tr('bybit_perp', 1000, 100_000, 'buy', 100_000))).toBeNull();
     d.add(tr('binance_perp', 1060, 150_000, 'buy', 100_020));
-    d.add(tr('binance_perp', 1100, 10, 'buy', 99_990)); // start + 100 is inside
+    d.add(tr('binance_perp', 1100, 10, 'buy', 100_030)); // start + 100 is inside
     d.add(tr('binance_perp', 1101, 10)); // outside: its own cluster
     expect(d.flush(1000 + G - 1)).toEqual([]);
     const [s, ...rest] = d.flush(1000 + G);
     expect(rest).toEqual([]);
-    expect(s).toMatchObject({ t: 1000, side: 'buy', usd: 250_010, prints: 3, pxFrom: 100_020, pxTo: 100_020 }); // R34: one venue's own move (binance_perp, first non-USD in lane order)
+    expect(s).toMatchObject({ t: 1000, side: 'buy', usd: 250_010, prints: 3, pxFrom: 100_020, pxTo: 100_030 }); // R34: one venue's own move (binance_perp, first non-USD in lane order)
     expect(s!.venues).toEqual(['binance_perp', 'bybit_perp']); // VENUES order
     expect(d.flush(5000)).toEqual([]);
     expect(d.flush(9000)).toEqual([]);
   });
-  it('$249K across two venues is not a sweep; $1M on one venue is', () => {
+  it('requires both sufficient volume and an actual walk on one book', () => {
     const d = new SweepDetector('BTC');
-    d.add(tr('binance_perp', 0, 100_000)); d.add(tr('okx_perp', 10, 149_000));
+    d.add(tr('binance_perp', 0, 100_000));
+    d.add(tr('binance_perp', 1, 50_000, 'buy', 100_010));
+    d.add(tr('okx_perp', 10, 99_000));
     expect(d.flush(700)).toEqual([]);
     d.add(tr('binance_perp', 1000, 1_000_000));
-    const [s] = d.flush(1700);
-    expect(s).toMatchObject({ usd: 1_000_000, venues: ['binance_perp'], prints: 1 });
+    expect(d.flush(1700)).toEqual([]);
+    d.add(tr('binance_perp', 2000, 800_000));
+    d.add(tr('binance_perp', 2020, 200_000));
     expect(d.flush(2700)).toEqual([]);
+    d.add(tr('binance_perp', 3000, 600_000));
+    d.add(tr('binance_perp', 3020, 400_000, 'buy', 99_990));
+    expect(d.flush(3700)).toEqual([]);
+    d.add(tr('binance_perp', 4000, 500_000));
+    d.add(tr('binance_perp', 4020, 500_000, 'buy', 100_010));
+    expect(d.flush(4700)).toMatchObject([{ usd: 1_000_000, venues: ['binance_perp'], prints: 2 }]);
+    expect(d.flush(5700)).toEqual([]);
   });
   it('ETH thresholds, sell pxTo is the lowest price, and sides do not mix', () => {
     const d = new SweepDetector('ETH');
     d.add({ ...tr('binance_perp', 0, 60_000, 'sell', 3000), coin: 'ETH' });
-    d.add({ ...tr('okx_perp', 20, 50_000, 'sell', 2990), coin: 'ETH' });
-    d.add({ ...tr('okx_perp', 30, 900_000, 'buy', 3001), coin: 'ETH' }); // other side, own buffer
-    expect(d.flush(700).map(s => [s.side, s.pxFrom, s.pxTo]).sort()).toEqual([['buy', 3001, 3001], ['sell', 3000, 3000]]);
+    d.add({ ...tr('okx_perp', 20, 30_000, 'sell', 2990), coin: 'ETH' });
+    d.add({ ...tr('binance_perp', 30, 900_000, 'buy', 3001), coin: 'ETH' });
+    d.add({ ...tr('binance_perp', 40, 10_000, 'sell', 2995), coin: 'ETH' });
+    expect(d.flush(700)).toMatchObject([{ side: 'sell', pxFrom: 3000, pxTo: 2995, usd: 100_000 }]);
   });
   it('R34: venue price offsets are not movement; the range comes from one venue', () => {
     const d = new SweepDetector('BTC');
     d.add(tr('coinbase_spot', 0, 400_000, 'buy', 100_200));
     d.add(tr('binance_perp', 10, 400_000, 'buy', 100_000));
-    const [s] = d.flush(700);
-    expect(s).toMatchObject({ pxFrom: 100_000, pxTo: 100_000 }); // move 0, non-USD venue preferred
+    expect(d.flush(700)).toEqual([]);
     const e = new SweepDetector('BTC');
     e.add(tr('binance_perp', 0, 300_000, 'buy', 100_000));
     e.add(tr('binance_perp', 20, 300_000, 'buy', 100_030));
@@ -59,44 +69,51 @@ describe('SweepDetector', () => {
   });
   it('(a) a slow venue print stamped inside the window still joins after a flush has passed 1200', () => {
     const d = new SweepDetector('BTC');
-    d.add(tr('binance_perp', 1000, 150_000));
+    d.add(tr('binance_perp', 1000, 100_000));
+    d.add(tr('binance_perp', 1010, 50_000, 'buy', 100_005));
     expect(d.flush(1200)).toEqual([]); // still inside the grace
     d.add(tr('coinbase_spot', 1050, 150_000)); // arrives locally at ~1300
     expect(d.flush(1300)).toEqual([]);
     const out = d.flush(1601);
     expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ t: 1000, usd: 300_000, prints: 2, venues: ['binance_perp', 'coinbase_spot'] });
+    expect(out[0]).toMatchObject({ t: 1000, usd: 300_000, prints: 3, venues: ['binance_perp', 'coinbase_spot'] });
   });
   it('(b) a fast venue print stamped 1150 arriving first does not split the 1000/1050 cluster', () => {
     const d = new SweepDetector('BTC');
-    d.add(tr('binance_perp', 1000, 150_000));
+    d.add(tr('binance_perp', 1000, 100_000));
+    d.add(tr('binance_perp', 1010, 50_000, 'buy', 100_005));
     d.add(tr('okx_perp', 1150, 1)); // later cluster
     d.add(tr('coinbase_spot', 1050, 150_000));
     const out = d.flush(1800);
     expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ t: 1000, prints: 2, usd: 300_000 });
+    expect(out[0]).toMatchObject({ t: 1000, prints: 3, usd: 300_000 });
   });
   it('(c) an earlier-stamped print is never merged into a later window', () => {
     const d = new SweepDetector('BTC');
     d.add(tr('okx_perp', 5000, 1_000_000, 'buy', 100_010));
     d.add(tr('binance_perp', 4000, 1_000_000, 'buy', 100_000)); // stamped 1 s before
+    d.add(tr('okx_perp', 5030, 50_000, 'buy', 100_030));
+    d.add(tr('binance_perp', 4020, 50_000, 'buy', 100_020));
     const out = d.flush(7000);
-    expect(out.map(s => [s.t, s.prints, s.venues])).toEqual([[4000, 1, ['binance_perp']], [5000, 1, ['okx_perp']]]);
-    for (const s of out) expect(s.t <= s.t + 100).toBe(true);
+    expect(out.map(s => [s.t, s.prints, s.venues])).toEqual([[4000, 2, ['binance_perp']], [5000, 2, ['okx_perp']]]);
+    expect(out.map(s => s.pxTo)).toEqual([100_020, 100_030]);
   });
   it('(d) is emitted exactly once across repeated flushes', () => {
     const d = new SweepDetector('BTC');
     d.add(tr('binance_perp', 1000, 2_000_000));
+    d.add(tr('binance_perp', 1001, 50_000, 'buy', 100_005));
     expect(d.flush(1700)).toHaveLength(1);
     for (const now of [1800, 2000, 3000, 9000]) expect(d.flush(now)).toEqual([]);
   });
   it('keeps volume during bursts and rejects trades in a finalized cluster', () => {
     const d = new SweepDetector('BTC');
-    for (let i = 0; i < 3000; i++) d.add(tr(i % 2 ? 'binance_perp' : 'okx_perp', 1000 + i % 100, 100));
+    for (let i = 0; i < 3000; i++) d.add(tr(i % 2 ? 'binance_perp' : 'okx_perp', 1000 + i % 100, 100, 'buy', 100_000 + i % 100));
     expect(d.flush(1601)).toMatchObject([{ t: 1000, usd: 300_000, prints: 3000 }]);
     d.add(tr('binance_perp', 1030, 2_000_000));
+    d.add(tr('binance_perp', 1040, 50_000, 'buy', 100_010));
     expect(d.flush(1700)).toEqual([]);
     d.add(tr('okx_perp', 1101, 2_000_000));
+    d.add(tr('okx_perp', 1102, 50_000, 'buy', 100_010));
     expect(d.flush(1900)).toHaveLength(1);
   });
 

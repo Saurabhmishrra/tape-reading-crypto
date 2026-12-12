@@ -1,7 +1,7 @@
 import type { Coin, Trade, VenueId } from '../types';
 import type { VenueBook } from '../book/venueBook';
 import { binFor, binIndex } from '../book/grid';
-import { VENUES } from '../config';
+import { VENUES, matchesScope, type MarketScope } from '../config';
 
 export const LADDER_HALF = 40;
 export const LADDER_SIZE = 2 * LADDER_HALF + 1;
@@ -92,12 +92,13 @@ export class TradedRing {
   }
 
   /** Arrays on the ladder's bins for one venue or all of them. */
-  window(venue: VenueId | 'all', p0: number, now: number) {
+  window(venue: VenueId | 'all', p0: number, now: number, scope: MarketScope = 'all') {
     this.prune(Math.floor(now / 1000));
     const buy = new Array<number>(LADDER_SIZE).fill(0), sell = new Array<number>(LADDER_SIZE).fill(0);
     const base = Math.round(p0 / this.bin);
     for (const slot of this.slots.values()) {
       for (const [v, cells] of slot) {
+        if (!matchesScope(v, scope)) continue;
         if (venue !== 'all' && v !== venue) continue;
         for (const [key, [b, s]] of cells) {
           const i = key - base;

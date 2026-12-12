@@ -3,12 +3,18 @@
 from copy import deepcopy
 
 from . import config as cfg
+from .hlmap import matching_exit
 
 
 class Registry:
     def __init__(self, state=None):
         state = state or {}
         self.wallets = deepcopy(state.get("wallets", {}))
+        if state.get("exit_rules") != 2:
+            # Previously cached orders lack proof of exit intent. Require a fresh poll.
+            for wallet in self.wallets.values():
+                if wallet["triggers"]:
+                    wallet["triggers"], wallet["order_ms"] = [], None
         self.rotation = state.get("rotation", 0)
         self.seed_ms = state.get("seed_ms")
 
@@ -54,6 +60,8 @@ class Registry:
     def record_positions(self, addr, positions, now_ms):
         wallet = self.wallets[addr]
         wallet["positions"], wallet["position_ms"] = positions, now_ms
+        # A position that closes or flips cannot resurrect its old stops on reopening.
+        wallet["triggers"] = [o for o in wallet["triggers"] if matching_exit(o, positions)]
         if positions:
             wallet["seen_ms"] = max(wallet["seen_ms"], now_ms)
 
@@ -64,15 +72,27 @@ class Registry:
     def record_pnl(self, addr, pnl, now_ms):
         self.wallets[addr].update(pnl=pnl, pnl_ms=now_ms)
 
+    def order_coverage(self, now_ms, coins):
+        """Denominator matches the positions eligible for this map. A poll can find zero orders."""
+        out = {}
+        for coin in coins:
+            holders = [w for w in self.wallets.values() if w["positions"].get(coin)
+                       and w["position_ms"] is not None and 0 <= now_ms - w["position_ms"] <= cfg.POSITION_MAX_AGE_MS]
+            ages = [now_ms - w["order_ms"] for w in holders if w["order_ms"] is not None
+                    and 0 <= now_ms - w["order_ms"] <= cfg.POSITION_MAX_AGE_MS]
+            out[coin] = {"holders": len(holders), "checked": len(ages),
+                         "oldest_ms": max(ages, default=None)}
+        return out
+
     def wallets_for_map(self, now_ms):
         def fresh(value, age):
-            return value is not None and now_ms - value <= age
+            return value is not None and 0 <= now_ms - value <= age
 
         out = {}
         for addr, w in self.wallets.items():
             positions = w["positions"] if fresh(w["position_ms"], cfg.POSITION_MAX_AGE_MS) else {}
-            triggers = w["triggers"] if fresh(w["order_ms"], cfg.POSITION_MAX_AGE_MS) else []
-            if positions or triggers:
+            if positions:
+                triggers = w["triggers"] if fresh(w["order_ms"], cfg.POSITION_MAX_AGE_MS) else []
                 out[addr] = {"positions": positions, "triggers": triggers,
                              "pnl": w["pnl"] if fresh(w["pnl_ms"], cfg.TAG_VALID_MS) else None}
         return out
@@ -86,4 +106,4 @@ class Registry:
             del self.wallets[addr]
 
     def to_state(self):
-        return {"wallets": deepcopy(self.wallets), "rotation": self.rotation, "seed_ms": self.seed_ms}
+        return {"exit_rules": 2, "wallets": deepcopy(self.wallets), "rotation": self.rotation, "seed_ms": self.seed_ms}

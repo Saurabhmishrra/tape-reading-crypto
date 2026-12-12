@@ -1,14 +1,22 @@
 # Adapted from tape_reader/episodes.py
 """Point-in-time level experiments on closed one-minute candles."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from math import log, log1p
 import random
 
 from . import config as cfg
+from .behaviour import HORIZONS
 from .contract import bucket_label
 
 Candle = tuple[int, float, float, float, float]
+# Prefixes preserve opaque export IDs and distinguish the old same-candle scoring rule.
+RULE_PREFIX = "v2:"
+
+
+def current_rows(rows):
+    """Keep legacy episodes in the archive without pooling incompatible rules in live grades."""
+    return [r for r in rows if r["id"].startswith(RULE_PREFIX)]
 
 
 def placebo_levels(ep_id: str, level: float, ref: float, s: int, far: float | None):
@@ -32,6 +40,43 @@ def level_key(level, t_ms):
     else:
         key = int(price)
     return f'{level["coin"]}:{kind}:{level["scope"] or "-"}:{key}'
+
+
+def verified_path(candle, ticks):
+    """A partial minute, out-of-order feed or conflicting same-time prices cannot resolve order."""
+    if not ticks or len(ticks) < 2:
+        return None
+    t, opened, high, low, close = candle
+    if ticks[0][1] != opened or ticks[-1][1] != close:
+        return None
+    values = []
+    last = t - 1
+    for at, px in ticks:
+        if not t <= at < t + cfg.MINUTE_MS or at < last or (at == last and px != values[-1]):
+            return None
+        if not values or px != values[-1]:
+            values.append(px)
+        last = at
+    return values if max(values) == high and min(values) == low else None
+
+
+def advance_moves(state, t, high, low, side):
+    if not state or t <= state["at"]:
+        return
+    minute = (t - state["at"]) // cfg.MINUTE_MS
+    if minute > max(HORIZONS):
+        return
+    px = state["px"]
+    up, down = (high - px) * 10000 / px, (px - low) * 10000 / px
+    good, bad = (up, down) if side > 0 else (down, up)
+    state["best"] = max(state["best"], good)
+    state["worst"] = max(state["worst"], bad)
+    if minute in HORIZONS:
+        state["moves"][str(minute)] = [round(state["best"], 3), round(state["worst"], 3)]
+
+
+def anchor(t, close):
+    return dict(at=t, px=close, best=0., worst=0., moves={})
 
 
 @dataclass
@@ -63,8 +108,68 @@ class Episode:
     mfe60_bps: float = 0.0
     mae60_bps: float = 0.0
 
-    def advance(self, candle: Candle):
-        t, _, high, low, close = candle
+    ambiguous: bool = False
+    ordered: bool = False
+    first_touch_ms: int | None = None
+    outcome: dict = field(default_factory=dict)
+    recovery: dict = field(default_factory=dict)
+    reclaim: bool | None = None
+    measured: bool = True
+
+    def advance(self, candle: Candle, path=None):
+        t, opened, high, low, close = candle
+        prior = self.label
+        if t <= self.open_ms + cfg.EPISODE_MS and prior is None:
+            near, away = (low, high) if self.s > 0 else (high, low)
+            if path:
+                self.ordered = True
+                # Replay only until the first decisive price. The candle updates excursions once.
+                closest, touched = self.closest, self.touched
+                for px in path:
+                    if self.s * (px - closest) < 0:
+                        closest = px
+                    touched |= self._touches(px)
+                    if self._through(px):
+                        self.label = "swept" if self.far is not None else "broken"
+                        break
+                    if self._reversed(closest, px):
+                        self.label = "held" if touched else "front_run_hold"
+                        break
+            else:
+                anchor_px = min(opened, self.closest) if self.s > 0 else max(opened, self.closest)
+                known = self._reversed(self.closest, opened) or self._through(opened)
+                if not known and self._reversed(near, away):
+                    # Could the favourable extreme have arrived before the adverse one?
+                    if self._through(near):
+                        self.ambiguous |= self._reversed(anchor_px, away)
+                    else:
+                        early_possible = self._reversed(anchor_px, away)
+                        unknown_touch_order = (early_possible and not self.touched and
+                                               not self._touches(opened) and self._touches(near))
+                        self.ambiguous |= unknown_touch_order or (
+                            not early_possible and not self._reversed(near, close))
+        self._advance_bar(candle, bool(path))
+        if self.touched and self.first_touch_ms is None:
+            self.first_touch_ms = t
+        if prior is None and self.label:
+            self.outcome = anchor(t, close)
+        if self.outcome and self.label in ("broken", "swept") and self.reclaim is None:
+            elapsed = (t - self.outcome["at"]) // cfg.MINUTE_MS
+            if 1 <= elapsed <= 5 and self.s * (close - self.level) > 0:
+                self.reclaim = True
+                self.recovery = anchor(t, close)
+            elif elapsed >= 5:
+                self.reclaim = False
+        advance_moves(self.outcome, t, high, low, self.s)
+        advance_moves(self.recovery, t, high, low, self.s)
+
+    def _through(self, px):
+        if self.far is not None:
+            return self.s * (px - self.far) <= 0
+        return self.s * (px - self.level) <= -self.level * cfg.BREAK + 1e-12
+
+    def _advance_bar(self, candle: Candle, ordered=False):
+        t, opened, high, low, close = candle
         near, away = (low, high) if self.s > 0 else (high, low)
         if t <= self.open_ms + cfg.EPISODE_MS:
             adverse = self.s * (self.ref_px - near) / self.ref_px * 10_000
@@ -74,32 +179,52 @@ class Episode:
             if t <= self.open_ms + cfg.CHECKPOINT_MS:
                 self.mfe15_bps, self.mae15_bps = self.mfe60_bps, self.mae60_bps
 
+            # Only the open precedes both extremes. The close follows both. Never infer
+            # low -> high (or high -> low for resistance) from the order of OHLC fields.
+            at_open = min(self.closest, opened) if self.s > 0 else max(self.closest, opened)
+            touched_at_open = self.touched or self._touches(opened)
+            if not ordered and self.label is None and self._reversed(self.closest, opened):
+                self.label = "held" if self.touched else "front_run_hold"
             if self.s * (near - self.closest) < 0:
                 self.closest = near
-            self.touched |= self.s * (near - self.level) <= self.level * cfg.TOUCH + 1e-12
+            self.touched |= self._touches(near)
             if self.swept_ms is None and self.far is not None and self.s * (near - self.far) <= 0:
                 self.swept_ms, self.swept_extreme = t, near
                 self.ends_ms = t + cfg.EPISODE_MS
                 self.label = self.label or "swept"
-            if self.label is None:
+            if not ordered and self.label is None:
                 if self.far is None and self.s * (near - self.level) <= -self.level * cfg.BREAK + 1e-12:
                     self.label = "broken"
-                elif self.s * (away - self.closest) >= self.closest * cfg.REVERSE - 1e-12:
+                elif self._reversed(self.closest, close) or (
+                    self.touched == touched_at_open and self._reversed(at_open, away)
+                ):
                     self.label = "held" if self.touched else "front_run_hold"
 
         if self.swept_ms is not None:
+            # On the sweep candle the opposite extreme could predate the sweep itself.
+            if t > self.swept_ms or self.s * (opened - self.far) <= 0:
+                anchor = min(self.swept_extreme, opened) if self.s > 0 else max(self.swept_extreme, opened)
+                if t == self.swept_ms:
+                    anchor = opened
+                self.best_reversal = max(self.best_reversal, self.s * 10_000 * (away - anchor) / anchor)
             if self.s * (near - self.swept_extreme) < 0:
                 self.swept_extreme = near
             factor = self.s * 10_000 / self.swept_extreme
-            self.best_reversal = max(self.best_reversal, factor * (away - self.swept_extreme))
+            self.best_reversal = max(self.best_reversal, factor * (close - self.swept_extreme))
             elapsed = t - self.swept_ms
             if elapsed == cfg.CHECKPOINT_MS:
                 self.rev15_bps = factor * (close - self.swept_extreme)
             if elapsed == cfg.EPISODE_MS:
                 self.rev60_bps = factor * (close - self.swept_extreme)
 
+    def _touches(self, px):
+        return self.s * (px - self.level) <= self.level * cfg.TOUCH + 1e-12
+
+    def _reversed(self, anchor, px):
+        return self.s * (px - anchor) >= anchor * cfg.REVERSE - 1e-12
+
     def row(self, close_ms, status="closed"):
-        return {
+        row = {
             "id": self.id, "parent_id": self.parent_id, "placebo": self.parent_id is not None,
             "coin": self.coin, "type": self.type, "scope": self.scope,
             "side": "support" if self.s > 0 else "resistance", "bucket": self.bucket,
@@ -110,12 +235,21 @@ class Episode:
             "mfe60_bps": self.mfe60_bps, "mae60_bps": self.mae60_bps,
             "snapshot_age_s": self.snapshot_age_s, "status": status,
         }
+        if self.measured:
+            row["reaction"] = {
+                "touch_ms": self.first_touch_ms, "outcome_ms": self.outcome.get("at"),
+                "elapsed": (self.outcome["at"] - self.open_ms) // cfg.MINUTE_MS if self.outcome else None,
+                "ambiguous": self.ambiguous, "ordered": self.ordered, "reclaim": self.reclaim,
+                "reclaim_min": (self.recovery["at"] - self.outcome["at"]) // cfg.MINUTE_MS if self.recovery else None,
+                "moves": self.outcome.get("moves", {}), "recovery_moves": self.recovery.get("moves", {}),
+            }
+        return row
 
 
 class EpisodeBook:
     def __init__(self, state=None):
         state = state or {}
-        self.active = [Episode(**row) for row in state.get("active", [])]
+        self.active = [Episode(**{"measured": False, **row}) for row in state.get("active", [])]
         self.disarmed = {coin: dict(values) for coin, values in state.get("disarmed", {}).items()}
         self.last_close = dict(state.get("last_close", {}))
         self.last_t = dict(state.get("last_t", {}))
@@ -133,10 +267,14 @@ class EpisodeBook:
             "last_close": self.last_close.copy(), "last_t": self.last_t.copy(),
         }
 
-    def process(self, coin: str, candles: list[Candle], snapshots: list[dict]):
+    def process(self, coin: str, candles: list[Candle], snapshots: list[dict], paths=None):
         other = [e for e in self.active if e.coin != coin]
         active = [e for e in self.active if e.coin == coin]
-        closed = []
+        # An in-flight legacy episode may already have an ambiguous terminal label.
+        # Archive it as stale rather than completing it under a different rule.
+        closed = [e.row(self.last_t.get(coin, e.open_ms), "stale") for e in active
+                  if not e.id.startswith(RULE_PREFIX)]
+        active = [e for e in active if e.id.startswith(RULE_PREFIX)]
         arms = self.disarmed.setdefault(coin, {})
         previous = self.last_close.get(coin)
         last_t = self.last_t.get(coin)
@@ -151,9 +289,10 @@ class EpisodeBook:
                 previous = None
             while snap_idx + 1 < len(snapshots) and snapshots[snap_idx + 1]["snapshot_ms"] < t:
                 snap_idx += 1
+            path = verified_path(candle, paths.get(t)) if paths else None
             remaining = []
             for ep in active:
-                ep.advance(candle)
+                ep.advance(candle, path)
                 if t >= ep.ends_ms:
                     closed.append(ep.row(ep.ends_ms))
                 else:
@@ -192,14 +331,18 @@ class EpisodeBook:
         t, opened, high, low, _ = candle
         px, kind = level["price"], level["type"]
         s = 1 if previous >= px else -1
-        if kind in cfg.CLUSTER_TYPES and level["side"] != ("support" if s > 0 else "resistance"):
+        if kind in cfg.CLUSTER_TYPES:
+            if t - snap_t > cfg.CLUSTER_MAX_AGE_MS or level["side"] != ("support" if s > 0 else "resistance"):
+                return None
+        # A gap through the level cannot establish an approach from the previous side.
+        if s * (opened - px) < 0:
             return None
         lower, upper = px * (1 - cfg.APPROACH), px * (1 + cfg.APPROACH)
         if high < lower or low > upper:
             return None
         ref = opened if lower <= opened <= upper else px * (1 + s * cfg.APPROACH)
         return Episode(
-            f"{key}:{t}", None, level["coin"], kind, level["scope"],
+            f"{RULE_PREFIX}{key}:{t}", None, level["coin"], kind, level["scope"],
             bucket_label(kind, level["coin"], level["usd"]), px,
             level["far"] if kind in cfg.SWEEP_TYPES else None, ref, t, (t - snap_t) / 1000,
             key, s, ref, t + cfg.EPISODE_MS,

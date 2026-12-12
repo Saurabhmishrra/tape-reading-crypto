@@ -53,7 +53,7 @@ describe('chart header', () => {
     expect(header.querySelector('[data-market-price]')!.textContent).not.toBe('—');
     expect(header.querySelector('.map-reference')!.textContent).toContain('Binance perp');
     expect(header.querySelector('.map-status')).not.toBeNull();
-    expect([...header.querySelectorAll('[data-range]')].map(b => b.textContent)).toEqual(['1m', '5m', '15m', '30m', '1h', '4h']);
+    expect([...header.querySelectorAll('[data-range]')].map(b => b.textContent)).toEqual(['1m', '5m', '15m', '30m', '1h', '4h', '24h']);
     expect(header.querySelector('.legend')).not.toBeNull();
     expect(header.querySelector('[data-back-to-live]')).not.toBeNull();
   });

@@ -43,8 +43,9 @@ describe('gradeWords', () => {
   it('says it in words, with the whole-number points', () => {
     expect(gradeWords({ state: 'breaks', d: -0.31, n: 272, source: 'live' })).toBe('held 31 pts less often than random');
     expect(gradeWords({ state: 'holds', d: 0.12, n: 50, source: 'live' })).toBe('held 12 pts more often than random');
-    expect(gradeWords({ state: 'random', d: 0.01, n: 90, source: 'live' })).toBe('held about as often as random');
-    expect(gradeWords({ state: 'exploratory', d: 0.3, n: 90, source: 'live' })).toBe('held about as often as random');
+    expect(gradeWords({ state: 'random', d: 0.01, n: 90, source: 'live' })).toBe('no clear difference from random');
+    expect(gradeWords({ state: 'exploratory', d: 0.3, n: 90, source: 'live' })).toBe('unconfirmed result');
+    expect(gradeWords({ state: 'exploratory', d: -.02, n: 467, source: 'ref' })).toBe('historical result only');
     expect(gradeWords({ state: 'collecting', d: null, n: 7, source: 'live' })).toBe('collecting 7 of 20');
   });
 });

@@ -148,7 +148,7 @@ export class TapeList {
       cursor.remove();
       cursor = next;
     }
-    for (const [k, row] of this.rows) if (!seen.has(k)) this.rows.delete(k);
+    for (const k of this.rows.keys()) if (!seen.has(k)) this.rows.delete(k);
     if (this.mode === 'events') {
       if (this.rows.size === 0 && !this.empty.parentNode) this.list.before(this.empty);
       else if (this.rows.size > 0 && this.empty.parentNode) this.empty.remove();
@@ -191,5 +191,3 @@ export class TapeList {
     clearTimeout(this.timer);
   }
 }
-
-export function mountTapeList(root: HTMLElement, store: Store, mode: TapeMode = 'trades'): TapeList { return new TapeList(root, store, mode); }

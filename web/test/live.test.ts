@@ -137,6 +137,11 @@ describe('grader data and clock', () => {
     const smoke = (async () => Response.json({ version: 1, run_ms: meta.run_started_ms, levels, scorecard, meta })) as typeof fetch;
     const live = await loadRemote(smoke, now, undefined, '/fixtures');
     expect(live.state).toBe('ok');
+    const forming = async () => Response.json({ version: 1, run_ms: meta.run_started_ms, levels, scorecard,
+      meta: { ...meta, watermark_ms: now - 59_999 } });
+    const retained = await loadRemote(forming, now, live, '/fixtures');
+    expect(retained.state).toBe('offline');
+    expect(retained.meta).toBe(live.meta);
     const rows = ladderRows(live.levels!.coins.BTC.levels, live.levels!.coins.BTC.price);
     expect(Math.abs(rows[0]!.distBps)).toBeLessThan(Math.abs(rows.at(-1)!.distBps));
     expect((await loadRemote(smoke, now + 16 * 60_000, undefined, '/fixtures')).state).toBe('stale');
@@ -246,4 +251,42 @@ it('decodes recorded venue traffic through the same adapters', async () => {
       expect(parsed.some(event => event.coin === coin && event.kind === kind && event.venue === name), [name, coin, kind].join(' ')).toBe(true);
     }
   }
+});
+
+describe('depth quantity validation', () => {
+  it('requires resync on a missing Bybit size and deletes on a genuine zero', () => {
+    const book = new VenueBook('bybit_spot');
+    const event = (u: number, size: unknown) => bybit(JSON.stringify({
+      topic: 'orderbook.200.BTCUSDT', type: u === 1 ? 'snapshot' : 'delta', ts: u,
+      data: { u, b: [[99, size]], a: u === 1 ? [[101, '1']] : [] },
+    }), { coin, venue: 'bybit_spot' })[0] as BookMsg;
+    book.apply(event(1, '2'));
+    expect(event(2, null).bids).toEqual([]);
+    expect(book.apply(event(2, null))).toBe('gap');
+    expect(book.needsSnapshot).toBe(true);
+    expect(book.apply(event(3, '  '))).toBe('gap');
+    book.apply(event(1, '2'));
+    expect(book.bestBid()).toBe(99);
+    book.apply(event(4, '0'));
+    expect(book.bestBid()).toBeNull();
+  });
+
+  it('only explicit zero counts and delete actions remove Bitfinex and Deribit levels', () => {
+    const session = bitfinex.session();
+    session.chans.set(1, 'book');
+    const bf = (n: unknown) => bitfinex.parse(JSON.stringify([1, [100, n, 1]]), { coin, session })[0] as BookMsg;
+    expect(bf(null).bids).toEqual([]);
+    expect(bf(false).bids).toEqual([]);
+    expect(bf(0).bids).toEqual([[100, 0]]);
+    const msg = deribit(JSON.stringify({ method: 'subscription', params: { channel: 'book.BTC-PERPETUAL.100ms',
+      data: { type: 'change', bids: [['change', 100, null], ['new', 99, ' '], ['delete', 98]], asks: [] },
+    }}), { coin })[0] as BookMsg;
+    expect(msg.bids).toEqual([[98, 0]]);
+  });
+
+  it('discards empty Kraken quantity strings', () => {
+    const msg = kraken(JSON.stringify({ channel: 'book', type: 'update', data: [{ symbol: 'BTC/USD',
+      bids: [{ price: 100, qty: ' ' }, { price: 99, qty: 0 }], asks: [] }] }), { coin })[0] as BookMsg;
+    expect(msg.bids).toEqual([[99, 0]]);
+  });
 });

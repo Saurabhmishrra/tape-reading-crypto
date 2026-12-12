@@ -47,7 +47,7 @@ describe('nearest levels', () => {
     expect(rows[2]!.querySelector('.grade')!.textContent).toBe('held 12 pts less often than random');
     expect(rows[3]!.querySelector('.pct')!.textContent).toBe('−1.00%');
     expect(rows[3]!.querySelector('.grade')!.textContent).toBe('collecting 7 of 20');
-    expect(rows[0]!.querySelector('.grade')!.textContent).toBe('held about as often as random');
+    expect(rows[0]!.querySelector('.grade')!.textContent).toBe('no clear difference from random');
     expect(rows[1]!.querySelector('.grade')!.textContent).toBe('held 8 pts more often than random');
     expect(rows[2]!.querySelector('.name')!.textContent).toBe('Round');
     expect(el.querySelector('.nearest-summary')).toBeNull();

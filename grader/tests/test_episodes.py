@@ -41,8 +41,62 @@ class EpisodesTests(unittest.TestCase):
 
     def test_held_after_touch(self):
         book, snap = start()
-        book.process("BTC", [candle(1, high=100.5, low=100.04)], snap)
+        book.process("BTC", [candle(1, high=100.5, low=100.04, close=100.36)], snap)
         self.assertEqual(book.open_real()[0].label, "held")
+
+    def test_intrabar_extremes_alone_cannot_prove_a_reversal(self):
+        for side in ("support", "resistance"):
+            with self.subTest(side=side):
+                book, snap = start()
+                if side == "resistance":
+                    ep = book.open_real()[0]
+                    ep.s, ep.ref_px, ep.closest = -1, 99.7, 99.7
+                    first = candle(1, 99.8, 100, 99.6, 99.99)
+                    second = candle(2, 99.99, 99.99, 99.65, 99.9)
+                else:
+                    first = candle(1, 100.2, 100.4, 100, 100.01)
+                    second = candle(2, 100.01, 100.35, 100.01, 100.1)
+                book.process("BTC", [first], snap)
+                self.assertTrue(book.open_real()[0].touched)
+                self.assertIsNone(book.open_real()[0].label)
+                book = EpisodeBook(book.to_state())
+                book.process("BTC", [second], snap)
+                self.assertEqual(book.open_real()[0].label, "held")
+
+    def test_known_open_and_close_order_and_first_touch(self):
+        book, snap = start()
+        book.process("BTC", [candle(1, 100.01, 100.4, 100, 100.02)], snap)
+        self.assertEqual(book.open_real()[0].label, "held")
+        book, snap = start()
+        book.process("BTC", [candle(1, 100.2, 100.55, 100.01, 100.02)], snap)
+        self.assertIsNone(book.open_real()[0].label)
+        book, snap = start()
+        book.process("BTC", [candle(1, 100.2, 100.5, 100.08, 100.2)], snap)
+        self.assertIsNone(book.open_real()[0].label)
+        book.process("BTC", [candle(2, 100.45, 100.5, 100, 100.02)], snap)
+        self.assertEqual(book.open_real()[0].label, "front_run_hold")
+
+    def test_sweep_extreme_cannot_use_a_possibly_earlier_high(self):
+        book, snap = start(level("stop_cluster", 99.8))
+        book.process("BTC", [candle(1, 100.2, 100.5, 99.7, 99.71)], snap)
+        ep = book.open_real()[0]
+        self.assertAlmostEqual(ep.best_reversal, 10_000 * .01 / 99.7)
+        book.process("BTC", [candle(2, 99.71, 100, 99.6, 99.61)], snap)
+        self.assertAlmostEqual(ep.best_reversal, 10_000 * .3 / 99.7)
+
+    def test_skip_gap_through_level(self):
+        for previous, opened, side, far in [(101, 99.85, "support", 99.9), (99, 100.15, "resistance", 100.1)]:
+            book = EpisodeBook({"last_close": {"BTC": previous}, "last_t": {"BTC": T0 - MINUTE_MS}})
+            snap = [{"snapshot_ms": T0 - 1, "levels": [level("stop_cluster", far, side)]}]
+            book.process("BTC", [candle(0, opened, 100.3, 99.7, 100)], snap)
+            self.assertFalse(book.active)
+
+    def test_age_gate_at_approach_applies_only_to_wallet_levels(self):
+        for kind in ("stop_cluster", "liq_cluster", "tp_cluster", "forced_flow"):
+            self.assertEqual(len(start(level(kind), T0 - 15 * MINUTE_MS)[0].active), 4)
+            self.assertFalse(start(level(kind), T0 - 15 * MINUTE_MS - 1)[0].active)
+            self.assertFalse(start(level(kind), T0 - 175 * MINUTE_MS)[0].active)
+        self.assertEqual(len(start(level("round"), T0 - 175 * MINUTE_MS)[0].active), 4)
 
     def test_adverse_first_break_wins(self):
         book, snap = start()
@@ -51,7 +105,7 @@ class EpisodesTests(unittest.TestCase):
 
     def test_front_run_hold(self):
         book, snap = start()
-        book.process("BTC", [candle(1, high=100.5, low=100.08)], snap)
+        book.process("BTC", [candle(1, high=100.5, low=100.08, close=100.4)], snap)
         self.assertEqual(book.open_real()[0].label, "front_run_hold")
 
     def test_far_types_never_break_and_sweep_past_far(self):

@@ -23,12 +23,14 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
     </div>
     <div class="map-toolbar">
       <div class="seg" role="group" aria-label="Chart range">
+        <span class="range-label">Range</span>
         <button type="button" data-range="1">1m</button>
         <button type="button" data-range="5">5m</button>
         <button type="button" data-range="15">15m</button>
         <button type="button" data-range="30">30m</button>
         <button type="button" data-range="60">1h</button>
         <button type="button" data-range="240">4h</button>
+        <button type="button" data-range="1440">24h</button>
       </div>
       <div class="seg" role="group" aria-label="Chart overlays">
         <button type="button" data-layer="trades" aria-pressed="true">Trades</button>
@@ -91,10 +93,10 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
     },
     legend(low, high) { lo.textContent = fmtUsd(low); hi.textContent = fmtUsd(high); },
     mode(m) { backToLive.hidden = m.live; autoButton.hidden = m.autoPrice; },
-    liq({ text, stale, minutes }) {
+    liq({ text, stale, minutes, hasTime }) {
       liqReadout.hidden = text === null;
       liqReadout.dataset.stale = String(stale);
-      liqReadout.textContent = text === null ? '' : stale ? `${text} · stale ${minutes} min` : text;
+      liqReadout.textContent = text === null ? '' : !hasTime ? text : `${text} · ${stale ? 'stale ' : ''}${minutes} min`;
       liqReadout.title = 'Tracked Hyperliquid wallets: long and short notional, and the share of each side currently in profit';
     },
     status(text, tone) { status.dataset.tone = tone; status.querySelector('span')!.textContent = text; },

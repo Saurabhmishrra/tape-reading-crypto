@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CandleBuilder, SHORT_CANDLE_LIMIT, SHORT_CANDLE_MS, candleMsFor, candleSizeLabel, mergeCandles } from '../src/engine/candles';
+import { CandleBuilder, SHORT_CANDLE_LIMIT, SHORT_CANDLE_MS, candleMsFor, candleSizeLabel, longerCandles, mergeCandles } from '../src/engine/candles';
+import { sma20 } from '../src/engine/sma';
 import { MapRenderer, istHms, istLabel, timeStepMs, type View } from '../src/ui/map/renderer';
 import { mountChartControls } from '../src/ui/map/controls';
 import { drawTimeAxis } from '../src/ui/panes/timeAxis';
@@ -8,14 +9,51 @@ import { drawTimeAxis } from '../src/ui/panes/timeAxis';
 const MIN = 60_000;
 
 describe('candleMsFor', () => {
-  it('picks 5 s up to a minute, 15 s up to five, else a minute', () => {
+  it('picks 5 s up to a minute, 15 s up to five, 1m up to 2 h, 5m up to 8 h, 15m up to a day, else 1h', () => {
     expect(candleMsFor(MIN)).toBe(5_000);
     expect(candleMsFor(30_000)).toBe(5_000);
     expect(candleMsFor(MIN + 1)).toBe(15_000);
     expect(candleMsFor(5 * MIN)).toBe(15_000);
     expect(candleMsFor(5 * MIN + 1)).toBe(MIN);
     expect(candleMsFor(15 * MIN)).toBe(MIN);
-    expect(candleMsFor(4 * 60 * MIN)).toBe(MIN);
+    expect(candleMsFor(60 * MIN)).toBe(MIN);
+    expect(candleMsFor(120 * MIN)).toBe(MIN);
+    expect(candleMsFor(120 * MIN + 1)).toBe(5 * MIN);
+    expect(candleMsFor(4 * 60 * MIN)).toBe(5 * MIN); // the 4h range
+    expect(candleMsFor(8 * 60 * MIN + 1)).toBe(15 * MIN);
+    expect(candleMsFor(24 * 60 * MIN + 1)).toBe(60 * MIN);
+  });
+  it('labels every size', () => {
+    expect([5_000, 15_000, MIN, 5 * MIN, 15 * MIN, 60 * MIN].map(candleSizeLabel)).toEqual(['5s', '15s', '1m', '5m', '15m', '1h']);
+  });
+});
+
+describe('longer candles from the 1-minute series', () => {
+  const T = 1_800_000_000_000 - (1_800_000_000_000 % (15 * MIN)); // on a 15-minute (and 5-minute) boundary
+  const minute = (i: number, o: number, h: number, l: number, c: number) => ({ t: T + i * MIN, o, h, l, c, v: 1 });
+  it('merges on UTC epoch boundaries like the exchange: open first, close last, high/low extremes, volume summed', () => {
+    const bars = [0, 1, 2, 3, 4, 5, 6].map(i => minute(i, 100 + i, 110 + i, 90 + i, 101 + i));
+    expect(longerCandles(bars, 5 * MIN)).toEqual([
+      { t: T, o: 100, h: 114, l: 90, c: 105, v: 5 },
+      { t: T + 5 * MIN, o: 105, h: 116, l: 95, c: 107, v: 2 }, // the live, still-forming bucket
+    ]);
+  });
+  it('drops a leading bucket the series only partly covers', () => {
+    const bars = [3, 4, 5, 6].map(i => minute(i, 100, 101, 99, 100));
+    expect(longerCandles(bars, 5 * MIN).map(b => b.t)).toEqual([T + 5 * MIN]);
+  });
+  it('leaves the 1-minute series alone at 1 minute and below', () => {
+    const bars = [minute(0, 1, 2, 0.5, 1.5)];
+    expect(longerCandles(bars, MIN)).toEqual(bars);
+    expect(longerCandles([], 5 * MIN)).toEqual([]);
+  });
+  it('gives the same SMA 20 as 20 exchange 5m closes', () => {
+    const closes = Array.from({ length: 100 }, (_, i) => 100 + Math.sin(i) * 5);
+    const bars = closes.map((c, i) => minute(i, c, c + 1, c - 1, c));
+    const five = longerCandles(bars, 5 * MIN);
+    const sma = sma20(five, 5 * MIN);
+    const expected = [4, 9, 14, 19, 24, 29, 34, 39, 44, 49, 54, 59, 64, 69, 74, 79, 84, 89, 94, 99].map(i => closes[i]!).reduce((a, b) => a + b) / 20;
+    expect(sma.at(-1)).toBeCloseTo(expected, 9);
   });
 });
 
@@ -134,7 +172,7 @@ describe('range buttons and short-candle drawing', () => {
   it('has 1m and 5m buttons before 15m that set windows of 60 000 and 300 000', () => {
     const { root, view } = mount();
     const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-range]')];
-    expect(buttons.map(b => b.textContent)).toEqual(['1m', '5m', '15m', '30m', '1h', '4h']);
+    expect(buttons.map(b => b.textContent)).toEqual(['1m', '5m', '15m', '30m', '1h', '4h', '24h']);
     buttons[0]!.click();
     expect(view().t1 - view().t0).toBe(60_000);
     expect(buttons[0]!.getAttribute('aria-pressed')).toBe('true');

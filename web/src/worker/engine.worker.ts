@@ -1,4 +1,5 @@
-import { VENUES } from '../config';
+import { matchesScope, type MarketScope } from '../config';
+import { CHIP_USD, TAPE_LIMITS, VENUES } from '../config';
 import { rememberMarket, type MarketEntry } from '../data/markets';
 import { hitPrintUsd } from '../app/hits';
 import type { Candle, Coin, EpisodeRow, Liq, Trade, VenueId } from '../types';
@@ -46,7 +47,7 @@ const HIDDEN_STOP_MS = 10 * 60_000;
 const MAX_PENDING_ABSORBS = 200;
 /** Venues with no sequence number: a book that stays stale this long is resubscribed (through the gap throttle). */
 const REFERENCE_HOLD_TICKS = 3;
-const CHART_CANDLE_LIMIT = 300;
+const CHART_CANDLE_LIMIT = 1440;
 const SHORT_KEEP_MS = SHORT_CANDLE_LIMIT * SHORT_CANDLE_MS; // 15 minutes: older short bars are never sent
 const MINUTE_MS = 60_000;
 const MAX_PENDING_SWEEPS = 200;
@@ -61,7 +62,7 @@ const worker = self as unknown as {
 };
 let current: Market | null = null;
 worker.onmessage = ({ data }: MessageEvent<WorkerIn>) => {
-  if (data.kind === 'levels') return;
+  if (data.kind === 'scope') { current?.setScope(data.scope); return; }
   if (data.kind === 'ladderVenue') { current?.setLadderVenue(data.venue); return; }
   if (data.kind === 'record') { current?.setRecording(data.on); return; }
   if (data.kind === 'visibility') { current?.visibility(data.hidden); return; }
@@ -114,6 +115,7 @@ export class Market {
   private latest: Trade | null = null;
   private candleDirty = false;
   private tape: Trade[] = [];
+  private largeOverflow: Trade[] = [];
   private prints: Trade[] = [];
   private liqs: Liq[] = [];
   private writes: EpisodeRow[] = [];
@@ -139,7 +141,7 @@ export class Market {
     this.recorder = new MarketRecorder(coin);
     // The detector always runs in memory; only the recorder is gated by consent.
     this.study = new ReplenishmentStudy(sample => this.recorder.sample(sample), items => {
-      this.absorbs.push(...items);
+      this.absorbs.push(...items.filter(item => matchesScope(item.venue, this.scope)));
       if (this.absorbs.length > MAX_PENDING_ABSORBS) this.absorbs.splice(0, this.absorbs.length - MAX_PENDING_ABSORBS);
     });
     this.wallRegistry = new WallRegistry(coin);
@@ -151,8 +153,19 @@ export class Market {
     this.traded = new TradedRing(binFor(coin), clock);
   }
 
+  private scope: MarketScope = 'all';
+
+  setScope(scope: MarketScope) {
+    if (scope === this.scope) return;
+    this.scope = scope;
+    this.tape.length = this.largeOverflow.length = this.prints.length = 0;
+    this.liqs.length = this.sweeps.length = this.absorbs.length = 0;
+    this.sweepDetector = new SweepDetector(this.coin);
+    this.ladderVenue = 'all';
+  }
+
   setLadderVenue(venue: VenueId | 'all') {
-    this.ladderVenue = venue === 'all' || this.hasFeed(venue) ? venue : 'all';
+    this.ladderVenue = venue === 'all' || (this.hasFeed(venue) && matchesScope(venue, this.scope)) ? venue : 'all';
   }
 
   private get depthOnly() { return this.archiveVenues !== undefined; }
@@ -378,7 +391,7 @@ export class Market {
   }
 
   private send(message: WorkerOut) {
-    if (!this.closed) worker.postMessage(message);
+    if (!this.closed) worker.postMessage(this.scope === 'all' ? message : { ...message, scope: this.scope });
   }
 
   private openBinance(venue: binance.BinanceVenue) {
@@ -620,7 +633,7 @@ export class Market {
           continue;
         }
         this.recorder.record({ at, kind: 'liquidation', liquidation: event });
-        this.liqs.push(event);
+        if (matchesScope(venue, this.scope)) this.liqs.push(event);
         if (this.liqs.length > 1000) this.liqs.shift();
       } else if (this.onBook(event, at)) gap = true;
     }
@@ -672,19 +685,34 @@ export class Market {
     return false;
   }
 
-  private onTrade(event: Trade) {
+  private displayTrade(event: Trade) {
+    this.sweepDetector.add(event);
     this.tape.push(event);
-    if (this.tape.length > 200) this.tape.shift();
+    // A burst of small prints must not evict size-filtered trades before the UI or audio gate sees them.
+    if (this.tape.length > TAPE_LIMITS.tapePrints) {
+      const oldest = this.tape.shift()!;
+      if (oldest.usd >= CHIP_USD(this.coin)) {
+        this.largeOverflow.push(oldest);
+        // Hand off full batches early. The visible tape has a row limit, but the
+        // worker must not silently lose qualifying trades even in an all-large burst.
+        if (this.largeOverflow.length >= TAPE_LIMITS.bigPrints) {
+          this.send({ kind: 'tape', coin: this.coin, items: this.largeOverflow.splice(0) });
+        }
+      }
+    }
+    if (event.usd >= hitPrintUsd(this.coin)) {
+      this.prints.push(event);
+      if (this.prints.length >= 1000) this.send({ kind: 'prints', coin: this.coin, items: this.prints.splice(0) });
+    }
+  }
+
+  private onTrade(event: Trade) {
+    if (matchesScope(event.venue, this.scope)) this.displayTrade(event);
     this.volumes.add(event);
     this.wallRegistry.onTrade(event);
-    this.sweepDetector.add(event);
     this.lanes.add(event);
     this.traded.add(event);
     if (event.venue === this.reference) this.pace.add(event);
-    if (event.usd >= hitPrintUsd(this.coin)) {
-      this.prints.push(event);
-      if (this.prints.length > 1000) this.prints.shift();
-    }
     // Every venue keeps 5-second bars, so a reference handover shows the new venue's full short history.
     if (Date.now() - event.t > 10_000) return;
     this.shortBuilder(event.venue).onTick(event.t, event.px, event.usd);
@@ -699,7 +727,10 @@ export class Market {
 
   private flush() {
     const coin = this.coin;
-    if (this.tape.length) this.send({ kind: 'tape', coin, items: this.tape.splice(0) });
+    if (this.tape.length) {
+      this.send({ kind: 'tape', coin, items: this.largeOverflow.concat(this.tape) });
+      this.largeOverflow.length = this.tape.length = 0;
+    }
     if (this.prints.length) this.send({ kind: 'prints', coin, items: this.prints.splice(0) });
     if (this.liqs.length) this.send({ kind: 'liqs', coin, items: this.liqs.splice(0) });
     if (this.absorbs.length) this.send({ kind: 'absorb', coin, items: this.absorbs.splice(0) });
@@ -817,7 +848,7 @@ export class Market {
 
   /** Book levels around mid for the chosen venue, or summed over every live book like the heat grid. */
   private ladder() {
-    const now = this.clock(), live = [...this.books.values()].filter(b => this.live(b.venue, now));
+    const now = this.clock(), live = [...this.books.values()].filter(b => this.live(b.venue, now) && matchesScope(b.venue, this.scope));
     const books = this.ladderVenue === 'all' ? live : live.filter(b => b.venue === this.ladderVenue);
     const mid = (books.find(b => b.venue === this.reference) ?? books[0])?.mid();
     if (!mid) {
@@ -827,7 +858,7 @@ export class Market {
       return;
     }
     const bins = ladderBins(books, this.coin, mid);
-    this.send({ kind: 'ladder', coin: this.coin, venue: this.ladderVenue, t: now, ...bins, ...this.traded.window(this.ladderVenue, bins.p0, now) });
+    this.send({ kind: 'ladder', coin: this.coin, venue: this.ladderVenue, t: now, ...bins, ...this.traded.window(this.ladderVenue, bins.p0, now, this.scope) });
   }
 
   private column() {
@@ -871,12 +902,13 @@ export class Market {
     const px = reference?.px ?? first?.mid();
     if (px) {
       if (!this.depthOnly) this.send({ kind: 'tick', coin, t, px, venue: reference?.venue ?? first!.venue });
-      if (active.length) {
+      const selected = active.filter(book => matchesScope(book.venue, this.scope));
+      if (selected.length) {
         const roundedLive = this.roundedBook.ready && bookIsLive(this.roundedClock, now);
-        const chartBooks = active.map(b => b.venue === 'hyperliquid_perp' && roundedLive ? this.roundedBook : b);
+        const chartBooks = selected.map(b => b.venue === 'hyperliquid_perp' && roundedLive ? this.roundedBook : b);
         const col = aggregate(chartBooks, coin, px, t);
         if (this.depthOnly) col.archivedVenues = active.length;
-        if (!this.closed) worker.postMessage({ kind: 'column', coin, col }, [col.bids.buffer as ArrayBuffer, col.asks.buffer as ArrayBuffer]);
+        if (!this.closed) worker.postMessage({ kind: 'column', coin, col, scope: this.scope }, [col.bids.buffer as ArrayBuffer, col.asks.buffer as ArrayBuffer]);
       }
     }
     if (this.depthOnly) return;
@@ -908,7 +940,7 @@ export class Market {
       if (this.live(book.venue, now)) this.wallRegistry.sample(book.venue, book, now);
     }
     for (const event of this.wallRegistry.events()) this.episodes.onWall(event);
-    this.send({ kind: 'walls', coin: this.coin, walls: this.wallRegistry.walls() });
+    this.send({ kind: 'walls', coin: this.coin, walls: this.wallRegistry.walls().filter(w => matchesScope(w.venue, this.scope)) });
     if (this.refreshDevice) this.device();
   }
 

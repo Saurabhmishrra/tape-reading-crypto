@@ -1,5 +1,5 @@
 import type { Coin } from '../types';
-import { decode, positive, trade, type BookMsg, type Channels, type FeedEvent, type Order } from './types';
+import { bookSides, bookNumber, decode, positive, trade, type BookMsg, type Channels, type FeedEvent, type Order } from './types';
 
 const venue = 'kraken_spot';
 const symbol = (coin: Coin) => `${coin}/USD`;
@@ -30,7 +30,7 @@ function levels(value: unknown) {
   if (!Array.isArray(value)) return { orders, checksum };
   for (const row of value) {
     const px = row?.price, qty = row?.qty;
-    const price = Number(px), size = Number(qty);
+    const price = bookNumber(px), size = bookNumber(qty);
     if (typeof px !== 'string' || typeof qty !== 'string'
       || !positive(price) || !Number.isFinite(size) || size < 0) continue;
     orders.push([price, size]);
@@ -52,7 +52,7 @@ export function parse(raw: string, { coin }: { coin: Coin }): FeedEvent[] {
     return m.data.filter(d => d.symbol === symbol(coin)).map((d): BookMsg => {
       const bids = levels(d.bids), asks = levels(d.asks);
       return { kind: m.type === 'snapshot' ? 'snapshot' : 'delta', venue, coin, t: Date.parse(d.timestamp),
-        bids: bids.orders, asks: asks.orders,
+        ...bookSides(d.bids === undefined ? [] : d.bids, d.asks === undefined ? [] : d.asks, 1, bids.orders, asks.orders),
         checksum: { expected: Number.isSafeInteger(d.checksum) ? d.checksum : -1, bids: bids.checksum, asks: asks.checksum } };
     });
   }

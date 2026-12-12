@@ -29,12 +29,13 @@ export function levelStyle(g: Grade): LevelStyle {
 
 /** The grade in words: how often the level held against how often a random price would have. */
 export function gradeWords(g: Grade): string {
+  if (g.state === 'exploratory') return g.source === 'ref' ? 'historical result only' : 'unconfirmed result';
   const pts = g.d === null ? 0 : Math.round(Math.abs(g.d) * 100);
   switch (levelState(g)) {
     case 'collecting': return `collecting ${g.n} of ${MIN_N}`;
     case 'breaks': return pts ? `held ${pts} pts less often than random` : 'held about as often as random';
     case 'holds': return pts ? `held ${pts} pts more often than random` : 'held about as often as random';
-    default: return 'held about as often as random';
+    default: return 'no clear difference from random';
   }
 }
 

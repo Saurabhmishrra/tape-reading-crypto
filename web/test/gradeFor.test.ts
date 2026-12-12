@@ -49,11 +49,11 @@ describe('gradeFor', () => {
     const exploratory = card('grader', [row({ verdict: 'beats', confirmed: false, d_held: .1 })]);
     expect(gradeFor(lv, exploratory, null).state).toBe('exploratory');
   });
-  it('falls back to the confirmed reference when the live row is only exploratory', () => {
+  it('keeps a historical fallback neutral even if its older rule marked it confirmed', () => {
     const live = card('grader', [row({ verdict: 'beats', confirmed: false, exploratory: true, d_held: .1, n: 60 })]);
     const ref = card('tape_reader', [row({ verdict: 'worse', d_held: -0.2, n: 300 })]);
     const g = gradeFor(lv, live, ref);
-    expect(g).toMatchObject({ source: 'ref', state: 'breaks', n: 300 });
+    expect(g).toMatchObject({ source: 'ref', state: 'exploratory', n: 300 });
   });
   it('uses the live row when it is confirmed', () => {
     const live = card('grader', [row({ verdict: 'beats', confirmed: true, exploratory: true, d_held: .1, n: 60 })]);

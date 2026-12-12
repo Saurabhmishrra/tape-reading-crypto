@@ -34,6 +34,14 @@ describe('parseLiqMap', () => {
 });
 
 describe('zones', () => {
+  it('does not attribute a combined zone to its larger side', () => {
+    const map = mk();
+    map.long_liq[9] = 6e6;
+    map.short_liq[10] = 5e6;
+    const zones = topZones(map, 90, 110);
+    expect(zones).toHaveLength(1);
+    expect(zoneLabel(zones[0]!)).toBe('Mixed liq $11.0M');
+  });
   it('centres a zone on its peak: neighbours with at least 20% of the peak, at most 3 bins either side', () => {
     const long_liq = zeros(30);
     [[6, 5e6], [7, 2.5e6], [8, 2.5e6], [9, 3e6], [10, 10e6], [11, 2e6], [12, 1e6]].forEach(([i, v]) => { long_liq[i!] = v!; });

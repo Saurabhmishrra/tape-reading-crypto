@@ -14,8 +14,8 @@ function find(card: Scorecard | null | undefined, l: { coin: Coin; type: LevelTy
 }
 const enough = (r: ScoreRow | null): r is ScoreRow => !!r && r.n >= MIN_N && r.verdict !== 'too_few';
 
-function toState(r: ScoreRow): Grade['state'] {
-  if (!r.confirmed && (r.verdict === 'beats' || r.verdict === 'worse')) return 'exploratory';
+function toState(r: ScoreRow, source: Grade['source']): Grade['state'] {
+  if ((source === 'ref' || !r.confirmed) && (r.verdict === 'beats' || r.verdict === 'worse')) return 'exploratory';
   if (r.verdict === 'beats') return 'holds';
   if (r.verdict === 'worse') return 'breaks';
   return 'random';
@@ -38,10 +38,10 @@ export function gradeFor(
   // Rows computed from our own data (live, device) count only when confirmed (R16); otherwise the reference
   // row speaks. An unconfirmed row is shown (exploratory or random) only when no reference row has enough data.
   for (const [source, r] of order) {
-    if (enough(r) && (source === 'ref' || r.confirmed)) return { state: toState(r), d: r.d_held, n: r.n, source };
+    if (enough(r) && (source === 'ref' || r.confirmed)) return { state: toState(r, source), d: r.d_held, n: r.n, source };
   }
   for (const [source, r] of order) {
-    if (enough(r)) return { state: toState(r), d: r.d_held, n: r.n, source };
+    if (enough(r)) return { state: toState(r, source), d: r.d_held, n: r.n, source };
   }
   const n = Math.max(0, ...order.map(([, r]) => r?.n ?? 0));
   return { state: 'collecting', d: null, n, source: order[0]![0] };

@@ -38,6 +38,9 @@ export function mountNearest(store: Store): HTMLElement {
   function row(level: GradedLevel, price: number): HTMLElement {
     const r = document.createElement('div');
     r.className = `nearest-row ${levelState(level.grade)}`;
+    r.dataset.levelId = level.id;
+    r.tabIndex = 0;
+    r.setAttribute('role', 'button');
     const dist = (level.price / price - 1) * 100;
     r.append(
       span('name', levelName(level)),

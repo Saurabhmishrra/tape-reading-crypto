@@ -32,7 +32,7 @@ describe('B1: Lab verdicts in grade words, status on its own', () => {
   it('uses the grade words for worse, beats, unclear and too few', () => {
     expect(verdictWords(fr({}))).toBe('held 31 pts less often than random');
     expect(verdictWords(fr({ verdict: 'beats', d: 0.12 }))).toBe('held 12 pts more often than random');
-    expect(verdictWords(fr({ verdict: 'unclear', d: 0.01 }))).toBe('held about as often as random');
+    expect(verdictWords(fr({ verdict: 'unclear', d: 0.01 }))).toBe('no clear difference from random');
     expect(verdictWords(fr({ collecting: true, verdict: 'too_few', n: 7, d: null }))).toBe('collecting 7 of 20');
   });
   it('status is historical for the reference, else confirmed or exploratory, only for a real difference', () => {

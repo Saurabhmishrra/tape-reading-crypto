@@ -1,5 +1,5 @@
 import type { Coin } from '../types';
-import { decode, orders, trade, type BookMsg, type Channels, type FeedEvent } from './types';
+import { bookSides, decode, trade, type BookMsg, type Channels, type FeedEvent } from './types';
 
 const venue = 'bitget_perp';
 const instType = 'USDT-FUTURES';
@@ -23,7 +23,7 @@ export function parse(raw: string, { coin }: { coin: Coin }): FeedEvent[] {
   }
   if (m.arg.channel === 'books' && (m.action === 'snapshot' || m.action === 'update')) {
     return m.data.map((d): BookMsg => ({ kind: m.action === 'snapshot' ? 'snapshot' : 'delta', venue, coin,
-      t: +d.ts, seq: +d.seq, bids: orders(d.bids), asks: orders(d.asks) }));
+      t: +d.ts, seq: +d.seq, ...bookSides(d.bids, d.asks) }));
   }
   return [];
 }

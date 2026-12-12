@@ -23,9 +23,10 @@ export function noteFor(note: TapeNote, coin: Coin): Note {
   if (note.kind === 'sweep') {
     const buy = note.side === 'buy';
     const where = note.venues.length > 1 ? `across ${note.venues.length} venues` : `on ${venueLabel(note.venues[0]!)}`;
+    const event = note.prints === 1 ? 'print' : note.pxFrom === note.pxTo ? 'burst' : 'sweep';
     return {
       cls: buy ? 'sweep-b' : 'sweep-s',
-      bold: `${buy ? 'Buy' : 'Sell'} sweep ${where}`,
+      bold: `${buy ? 'Buy' : 'Sell'} ${event} ${where}`,
       rest: `, ${fmtUsd(note.usd)} in under 100 ms.${move(coin, note.pxFrom, note.pxTo, buy)}`,
     };
   }
@@ -42,9 +43,8 @@ export function noteFor(note: TapeNote, coin: Coin): Note {
   const words = gradeWords(level.grade);
   const sized = level.usd ? `${levelName(level)} ${fmtUsd(level.usd)}` : levelName(level);
   const bold = `Hit ${sized} at ${fmtPx(coin, level.price)}.`;
-  const same = words === 'held about as often as random';
   if (state === 'collecting') return { cls: '', bold, rest: ` Grading this one: ${level.grade.n} of ${MIN_N} episodes so far.` };
-  if (same) return { cls: '', bold, rest: ' This level type holds about as often as random.' };
+  if (state === 'random') return { cls: '', bold, rest: ' ' + cap(words) + '.' };
   return { cls: state === 'breaks' ? 'breaks' : 'holds', bold, rest: ` This level type ${words}.` };
 }
 

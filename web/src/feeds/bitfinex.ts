@@ -1,5 +1,5 @@
 import type { Coin } from '../types';
-import { decode, positive, trade, type BookMsg, type Channels, type FeedEvent, type Order } from './types';
+import { bookNumber, decode, positive, trade, type BookMsg, type Channels, type FeedEvent, type Order } from './types';
 
 const venue = 'bitfinex_spot';
 const symbol = (coin: Coin) => `t${coin}${coin.length > 3 ? ':' : ''}USD`;
@@ -24,10 +24,11 @@ export function wantsReconnect(raw: string) {
 function book(rows: number[][]): BookMsg {
   const bids: Order[] = [], asks: Order[] = [];
   for (const [price, count, amount] of rows) {
-    if (!positive(price!) || !Number.isFinite(count) || !Number.isFinite(amount) || !amount) continue;
+    if (!positive(price!) || !Number.isSafeInteger(count) || count! < 0 || !Number.isFinite(amount) || !amount) continue;
     (amount! > 0 ? bids : asks).push([price!, count === 0 ? 0 : Math.abs(amount!)]);
   }
-  return { kind: 'snapshot', venue, coin: 'BTC', t: 0, bids, asks, timestamp: 'receipt' };
+  return { kind: 'snapshot', venue, coin: 'BTC', t: 0, bids, asks, timestamp: 'receipt',
+    ...(bids.length + asks.length !== rows.length && { invalidDepth: true as const }) };
 }
 
 /**
@@ -57,6 +58,6 @@ export function parse(raw: string, { coin, session: s, now = Date.now }: { coin:
   if (body === 'hb') return [{ kind: 'delta', venue, coin, t, bids: [], asks: [], timestamp: 'receipt' }];
   if (!Array.isArray(body)) return [];
   const snapshot = body.length === 0 || Array.isArray(body[0]);
-  const rows = (snapshot ? body : [body]).map((r: unknown) => Array.isArray(r) ? r.map(Number) : []);
+  const rows = (snapshot ? body : [body]).map((r: unknown) => Array.isArray(r) ? r.map(bookNumber) : []);
   return [{ ...book(rows), kind: snapshot ? 'snapshot' : 'delta', coin, t }];
 }

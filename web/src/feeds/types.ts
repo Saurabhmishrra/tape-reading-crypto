@@ -9,6 +9,8 @@ export interface BookMsg {
   t: number;
   bids: Order[];
   asks: Order[];
+  /** Never advance a sequence over a partially decoded frame. */
+  invalidDepth?: true;
   seq?: number;
   prevSeq?: number;
   firstSeq?: number;
@@ -33,15 +35,28 @@ export function decode(raw: string): Wire | null {
   }
 }
 
+/** Wire numbers may be decimal strings. Missing values must never become a zero-size delete. */
+export function bookNumber(value: unknown): number {
+  if (typeof value === 'number') return value;
+  return typeof value === 'string' && value.trim() ? Number(value) : NaN;
+}
+
 export function orders(value: unknown, scale = 1): Order[] {
-  if (!Array.isArray(value)) return [];
+  if (!Array.isArray(value) || !positive(scale)) return [];
   const out: Order[] = [];
   for (const row of value) {
     if (!Array.isArray(row)) continue;
-    const price = Number(row[0]), size = Number(row[1]) * scale;
+    const price = bookNumber(row[0]), size = bookNumber(row[1]) * scale;
     if (positive(price) && Number.isFinite(size) && size >= 0) out.push([price, size]);
   }
   return out;
+}
+
+export function bookSides(rawBids: unknown, rawAsks: unknown, scale = 1,
+    bids = orders(rawBids, scale), asks = orders(rawAsks, scale)) {
+  const valid = Array.isArray(rawBids) && Array.isArray(rawAsks) &&
+    bids.length === rawBids.length && asks.length === rawAsks.length;
+  return valid ? { bids, asks } : { bids, asks, invalidDepth: true as const };
 }
 
 export const positive = (value: number) => Number.isFinite(value) && value > 0;

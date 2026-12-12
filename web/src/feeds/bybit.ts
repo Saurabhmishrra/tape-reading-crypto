@@ -1,6 +1,6 @@
 // Adapted from tape_reader/normalize.py
 import type { Coin } from '../types';
-import { decode, liq, orders, trade, type Channels, type FeedEvent } from './types';
+import { bookSides, decode, liq, trade, type Channels, type FeedEvent } from './types';
 
 export type BybitVenue = 'bybit_perp' | 'bybit_spot';
 export const urls = (venue: BybitVenue = 'bybit_perp') =>
@@ -20,7 +20,7 @@ export function parse(raw: string, { coin, venue = 'bybit_perp' }: { coin: Coin;
   if (topic.startsWith('orderbook.') && (m?.type === 'snapshot' || m?.type === 'delta') && m.data) {
     const d = m.data;
     return [{ kind: m.type === 'snapshot' || d.u === 1 ? 'snapshot' : 'delta', venue, coin,
-      t: Number(m.cts ?? m.ts), seq: +d.u, bids: orders(d.b), asks: orders(d.a) }];
+      t: Number(m.cts ?? m.ts), seq: +d.u, ...bookSides(d.b, d.a) }];
   }
   if (!Array.isArray(m?.data)) return [];
   if (topic.startsWith('publicTrade.')) {

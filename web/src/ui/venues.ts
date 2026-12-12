@@ -1,3 +1,5 @@
+import { coverageText } from '../data/behaviour';
+import { freshWalletSnapshot } from '../data/remote';
 import { VENUES } from '../config';
 import type { VenueQuality } from '../quality/metrics';
 import type { VenueId } from '../types';
@@ -34,12 +36,18 @@ export function mountVenues(panel: HTMLElement, store?: Store) {
   function drawCoverage() {
     if (!store) return;
     const { remote, coin } = store.get();
-    const share = remote?.levels?.coins[coin]?.coverage?.share;
+    const share = freshWalletSnapshot(remote?.levels, Date.now()) ? remote?.levels?.coins[coin]?.coverage?.share : null;
     coverage.hidden = typeof share !== 'number' || !Number.isFinite(share);
     coverage.textContent = coverage.hidden ? '' : `Map covers ${Math.round(share! * 100)}% of Hyperliquid ${coin} open interest`;
+    const checks = remote?.orderCoverage?.[coin];
+    if (checks && freshWalletSnapshot(remote?.levels, Date.now())) {
+      coverage.hidden = false;
+      coverage.textContent = [coverage.textContent, coverageText(checks)].filter(Boolean).join(' · ');
+    }
   }
   store?.on('remote', drawCoverage);
   store?.on('coin', drawCoverage);
+  store?.on('gradedLevels', drawCoverage);
   drawCoverage();
   const history = new Map<VenueId, number[]>();
   const bps = (value: number | null) => value === null ? '—' : value.toFixed(2);

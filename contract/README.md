@@ -121,3 +121,9 @@ Other types use `all`.
 ## Publication bundle
 
 `bundle.json` is published after a complete successful run. Its envelope contains `version: 1`, `run_ms`, `meta`, `levels`, and `scorecard`. The run ID is the metadata start time and scorecard generation time. Levels must have been generated between start and end. The previous bundle survives an incomplete run.
+
+### Episode scoring revisions
+
+The grader prefixes current episode IDs with `v2:`. A control uses the same prefix as its parent. Treat the rest of each ID as opaque. The live scorecard and recent-episode list use only these rows. Previous exports retain their original IDs and labels until expiry. The change preserves the version 1 row schema. Reference and on-device episodes keep their own conventions.
+
+The 15-minute snapshot-age limit applies to `liq_cluster`, `stop_cluster`, `tp_cluster` and `forced_flow` at approach. The approach minute does not contribute to the reversal calculation. A reversal needs an ordered pair of observations. The open and previous tracked extreme precede the current high and low, and the close follows both extremes. A first touch inferred only from the current high or low requires a qualifying close or a subsequent observation before a hold can be awarded.

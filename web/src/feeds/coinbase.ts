@@ -1,6 +1,6 @@
 // Adapted from tape_reader/normalize.py
 import type { Coin } from '../types';
-import { decode, jsonAt, orders, trade, type BookMsg, type Channels, type FeedEvent } from './types';
+import { bookSides, decode, jsonAt, orders, trade, type BookMsg, type Channels, type FeedEvent } from './types';
 
 const venue = 'coinbase_spot';
 export const urls = () => 'wss://ws-feed.exchange.coinbase.com';
@@ -18,11 +18,13 @@ export function parse(raw: string, { coin }: { coin: Coin }): FeedEvent[] {
     return trade(venue, coin, Date.parse(m.time), +m.price, +m.size, m.side === 'sell' ? 'buy' : 'sell', m.trade_id);
   }
   if (m.type === 'snapshot') {
-    return [{ kind: 'snapshot', venue, coin, t: Date.now(), timestamp: 'receipt', bids: orders(m.bids), asks: orders(m.asks) }];
+    return [{ kind: 'snapshot', venue, coin, t: Date.now(), timestamp: 'receipt', ...bookSides(m.bids, m.asks) }];
   }
   if (m.type === 'l2update' && Array.isArray(m.changes)) {
-    const side = (name: string) => orders(m.changes.filter((o: string[]) => o[0] === name).map((o: string[]) => o.slice(1)));
-    return [{ kind: 'delta', venue, coin, t: Date.parse(m.time), bids: side('buy'), asks: side('sell') }];
+    const side = (name: string) => orders(m.changes.filter((o: string[]) => Array.isArray(o) && o[0] === name).map((o: string[]) => o.slice(1)));
+    const bids = side('buy'), asks = side('sell');
+    return [{ kind: 'delta', venue, coin, t: Date.parse(m.time), bids, asks,
+      ...(bids.length + asks.length !== m.changes.length && { invalidDepth: true as const }) }];
   }
   return [];
 }
@@ -30,5 +32,5 @@ export function parse(raw: string, { coin }: { coin: Coin }): FeedEvent[] {
 export async function fetchSnapshot(coin: Coin): Promise<BookMsg> {
   const m = await jsonAt(`https://api.exchange.coinbase.com/products/${coin}-USD/book?level=2`);
   if (!Array.isArray(m.bids) || !Array.isArray(m.asks)) throw new Error('Coinbase book unavailable');
-  return { kind: 'snapshot', venue, coin, t: Date.now(), source: 'rest', timestamp: 'receipt', bids: orders(m.bids), asks: orders(m.asks) };
+  return { kind: 'snapshot', venue, coin, t: Date.now(), source: 'rest', timestamp: 'receipt', ...bookSides(m.bids, m.asks) };
 }

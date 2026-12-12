@@ -126,6 +126,16 @@ EPISODE = {
 }
 
 
+def _moves(v):
+    return isinstance(v, dict) and all(k in ("1", "5", "15") and isinstance(pair, list) and len(pair) == 2
+                                       and all(_num(x) and x >= 0 for x in pair) for k, pair in v.items())
+
+
+REACTION = {"touch_ms": _null(_int), "outcome_ms": _null(_int), "elapsed": _null(_int),
+            "ambiguous": _bool, "ordered": _bool, "reclaim": _null(_bool), "reclaim_min": _null(_int),
+            "moves": _moves, "recovery_moves": _moves}
+
+
 def _check_dict(obj, spec, path, errs):
     """Strict: every key in spec required, no extra keys, each value checked."""
     if not isinstance(obj, dict):
@@ -239,7 +249,8 @@ def validate(kind, obj):
     elif kind == "meta":
         _check_dict(obj, META, "", errs)
     elif kind == "episode_row":
-        _check_dict(obj, EPISODE, "", errs)
+        spec = {**EPISODE, "reaction": ("dict", REACTION)} if isinstance(obj, dict) and "reaction" in obj else EPISODE
+        _check_dict(obj, spec, "", errs)
     else:
         errs.append("unknown kind %r" % (kind,))
     return errs

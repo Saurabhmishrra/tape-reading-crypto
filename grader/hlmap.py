@@ -36,6 +36,9 @@ def classify_orders(orders: list[dict], positions: dict):
         coin = order.get("coin")
         if coin not in COINS or not order.get("isTrigger") or order.get("children"):
             continue
+        # A directional trigger alone could open or reverse a position.
+        if order.get("reduceOnly") is not True and order.get("isPositionTpsl") is not True:
+            continue
         label = order.get("orderType", "")
         kind = "stop" if label.startswith("Stop") else "tp" if label.startswith("Take Profit") else None
         side = {"A": "long", "B": "short"}.get(order.get("side"))
@@ -43,12 +46,12 @@ def classify_orders(orders: list[dict], positions: dict):
         if kind is None or side is None or px is None or px <= 0 or size is None or size < 0:
             continue
         pos = positions.get(coin)
-        matched = bool(pos and ((pos[0] > 0) == (side == "long")))
-        if matched:
-            size = abs(pos[0]) if size == 0 and order.get("isPositionTpsl") else min(size, abs(pos[0]))
+        if not pos or not pos[0] or (pos[0] > 0) != (side == "long"):
+            continue
+        size = abs(pos[0]) if size == 0 and order.get("isPositionTpsl") is True else min(size, abs(pos[0]))
         if size > 0:
             result.append({"coin": coin, "kind": kind, "side": side, "px": px, "sz": size,
-                           "usd": px * size, "unmatched": not matched})
+                           "usd": px * size})
     return result
 
 
@@ -57,6 +60,23 @@ def parse_pnl(portfolio):
         if period == "perpAllTime" and values.get("pnlHistory"):
             return number(values["pnlHistory"][-1][1])
     return None
+
+
+def matching_exit(order, positions):
+    pos = positions.get(order["coin"])
+    return bool(not order.get("unmatched") and pos and pos[0] and (pos[0] > 0) == (order["side"] == "long"))
+
+
+def _exits(wallet, coin, price):
+    """Recheck the position at publication, including a partial close since the order poll."""
+    positions = wallet.get("positions") or {}
+    for order in wallet.get("triggers") or ():
+        if order["coin"] != coin or not matching_exit(order, positions):
+            continue
+        kind, side, px = order["kind"], order["side"], order["px"]
+        below = (side == "long") == (kind == "stop")
+        if (below and px < price) or (not below and px > price):
+            yield kind, side, px, min(order["usd"], abs(positions[coin][0]) * px)
 
 
 def _entries(wallets, coin, price):
@@ -68,13 +88,8 @@ def _entries(wallets, coin, price):
             side = "long" if size > 0 else "short"
             if (size > 0 and px < price) or (size < 0 and px > price):
                 yield "liq", side, px, abs(size) * price, pnl
-        for order in wallet["triggers"]:
-            if order["coin"] != coin:
-                continue
-            kind, side, px = order["kind"], order["side"], order["px"]
-            below = (side == "long") == (kind == "stop")
-            if (below and px < price) or (not below and px > price):
-                yield kind, side, px, order["usd"], pnl
+        for kind, side, px, usd in _exits(wallet, coin, price):
+            yield kind, side, px, usd, pnl
 
 
 def _clusters(bins, coin, kind, side, mid):
@@ -173,13 +188,8 @@ def build_map(wallets: dict, prices: dict[str, float]):
                 add(side + "_entry", entry, usd)
                 if liq and ((qty > 0 and liq < price) or (qty < 0 and liq > price)):
                     add(side + "_liq", liq, usd)
-            for order in wallet.get("triggers") or ():
-                if order["coin"] != coin:
-                    continue
-                kind, side, px = order["kind"], order["side"], order["px"]
-                below = (side == "long") == (kind == "stop")
-                if (below and px < price) or (not below and px > price):
-                    add(f"{side}_{kind}", px, order["usd"])
+            for kind, side, px, usd in _exits(wallet, coin, price):
+                add(f"{side}_{kind}", px, usd)
         out = {"bin": size, "p0": float(first * size), "n": n, "range": cfg.MAP_RANGE}
         out.update({key: [round(v) for v in vals] for key, vals in arrays.items()})
         out["skew"] = {key: round(v) for key, v in skew.items()}

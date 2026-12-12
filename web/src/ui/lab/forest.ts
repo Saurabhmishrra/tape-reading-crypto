@@ -211,7 +211,7 @@ export function renderForest(rows: ForestRow[], opts: { width: number; xRangePts
       g.append(el('rect', { x: LABEL_W - 26, y: -8, width: 24, height: 15, rx: 3, fill: 'none', stroke: PALETTE.muted, 'stroke-width': 1 }));
       g.append(el('text', { x: LABEL_W - 14, y: 3, 'text-anchor': 'middle', fill: PALETTE.muted, 'font-size': 10, class: 'chip' }, 'ref'));
     }
-    const color = r.verdict === 'beats' ? PALETTE.holds : r.verdict === 'worse' ? PALETTE.breaks : PALETTE.muted;
+    const color = r.source === 'ref' || !r.confirmed ? PALETTE.muted : r.verdict === 'beats' ? PALETTE.holds : r.verdict === 'worse' ? PALETTE.breaks : PALETTE.muted;
     if (r.collecting) {
       g.append(el('text', { x: sx(0), y: 4.5, 'text-anchor': 'middle', fill: PALETTE.muted, 'font-size': 11.5, 'font-family': FONT_NUM }, `collecting ${r.n}/${MIN_N}`));
     } else if (r.d != null) {

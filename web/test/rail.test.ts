@@ -280,7 +280,7 @@ describe('noteFor', () => {
   it('words a random hit', () => {
     const n = noteFor(hit(stops({ state: 'random', d: 0.01 })), 'BTC');
     expect(n.cls).toBe('');
-    expect(n.rest).toBe(' This level type holds about as often as random.');
+    expect(n.rest).toBe(' No clear difference from random.');
   });
   it('words a collecting hit', () => {
     const n = noteFor(hit(stops({ state: 'collecting', d: null, n: 7 })), 'BTC');
@@ -298,6 +298,8 @@ describe('noteFor', () => {
       rest: ', $1.2M in under 100 ms. Moved price up about 0.46 dollars.' });
     expect(noteFor({ ...base, pxFrom: 100_000, pxTo: 100_000.3 }, 'BTC').rest).toBe(', $1.2M in under 100 ms.');
     expect(noteFor({ ...base, pxFrom: 2000, pxTo: 2000 }, 'ETH').rest).toBe(', $1.2M in under 100 ms.');
+    expect(noteFor({ ...base, pxFrom: 2000, pxTo: 2000 }, 'ETH').bold).toBe('Buy burst on Binance perp');
+    expect(noteFor({ ...base, pxFrom: 2000, pxTo: 2000, prints: 1 }, 'ETH').bold).toBe('Buy print on Binance perp');
   });
   it('words absorb notes on both sides, without the Study clause', () => {
     const a = { kind: 'absorb' as const, t: 1, venue: 'binance_perp' as const, px: 45_990, refills: 3 };

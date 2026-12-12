@@ -50,7 +50,7 @@ def position(coin="BTC", size=1.0, liq=90_000.0, value=100_000.0):
 
 def trigger(px, coin="BTC", side="A"):
     return {"coin": coin, "isTrigger": True, "orderType": "Stop Market", "side": side, "triggerPx": str(px),
-            "sz": "1", "children": []}
+            "sz": "1", "reduceOnly": True, "children": []}
 
 
 def wallet(**kw):

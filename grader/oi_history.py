@@ -20,6 +20,9 @@ COIN = re.compile(r"[A-Z0-9]{1,18}")
 SCHEMA = """CREATE TABLE IF NOT EXISTS samples (
     coin TEXT, contracts TEXT, t INTEGER, usd REAL NOT NULL, PRIMARY KEY(coin,t)
 ) WITHOUT ROWID"""
+COMPONENTS = """CREATE TABLE IF NOT EXISTS components (
+    coin TEXT, contracts TEXT, t INTEGER, legs TEXT NOT NULL, PRIMARY KEY(coin,t)
+) WITHOUT ROWID"""
 PERPS = {"binance_perp", "bybit_perp", "okx_perp", "bitget_perp", "deribit_perp", "hyperliquid_perp"}
 
 
@@ -45,7 +48,7 @@ def binance_selected(wires):
             mark, marked = prices.get(symbol, (0, None))
             now = time.time() * 1000
             if row.get("symbol") == symbol and all(isinstance(t, (float, int)) and -2000 <= now - t <= 180_000 for t in (marked, row.get("time"))):
-                amounts["binance_perp", wire] = mark * markets.number(row.get("openInterest"))
+                amounts["binance_perp", wire] = (mark * markets.number(row.get("openInterest")), mark / markets.symbol(wire)[1])
         except HTTPError as exc:
             if exc.code in (418, 429):
                 break
@@ -56,7 +59,9 @@ def binance_selected(wires):
 
 
 def bulk(reader):
-    return {(r.venue, r.wire): r.oi for r in reader()}
+    # Inverse Deribit OI is already in fixed USD face units.
+    return {(r.venue, r.wire): (r.oi, 1 if r.venue == "deribit_perp" and not r.linear
+                                  else r.price / markets.symbol(r.base)[1]) for r in reader()}
 
 
 def amounts_for(universe):
@@ -82,6 +87,24 @@ def complete_rows(universe, amounts, minute):
             yield coin, signature, minute, sum(values)
 
 
+def store_samples(db, universe, observations, minute):
+    amounts = {key: value[0] for key, value in observations.items()}
+    rows = list(complete_rows(universe, amounts, minute))
+    for coin, signature, t, usd in rows:
+        if not db.execute("INSERT OR IGNORE INTO samples VALUES (?, ?, ?, ?)", (coin, signature, t, usd)).rowcount:
+            continue
+        legs = {}
+        for venue, wire in universe[coin].items():
+            amount, mark = observations[venue, wire]
+            if math.isfinite(mark) and mark > 0:
+                legs[venue] = [amount / mark, mark]
+        if len(legs) == len(universe[coin]):
+            db.execute("INSERT INTO components VALUES (?, ?, ?, ?)", (coin, signature, t, json.dumps(legs)))
+    db.execute("DELETE FROM samples WHERE t < ?", (minute - KEEP,))
+    db.execute("DELETE FROM components WHERE t < ?", (minute - KEEP,))
+    return len(rows)
+
+
 def collect_forever():
     universe, refreshed = {}, 0
     while True:
@@ -98,11 +121,9 @@ def collect_forever():
             # Discard slow sweeps rather than treating old venue responses as one current sample.
             if time.time() - started < 60:
                 minute = int(started // 60) * MINUTE
-                rows = list(complete_rows(universe, amounts, minute))
                 with closing(sqlite3.connect(DB)) as db, db:
-                    db.executemany("INSERT OR IGNORE INTO samples VALUES (?, ?, ?, ?)", rows)
-                    db.execute("DELETE FROM samples WHERE t < ?", (minute - KEEP,))
-                print(f"Recorded {len(rows)}/{len(universe)} markets at {minute}", flush=True)
+                    count = store_samples(db, universe, amounts, minute)
+                print(f"Recorded {count}/{len(universe)} markets at {minute}", flush=True)
         except Exception as exc:
             print("OI collection unavailable", type(exc).__name__, flush=True)
         time.sleep(max(1, 60 - time.time() % 60))
@@ -117,12 +138,13 @@ class History(BaseHTTPRequestHandler):
         if not COIN.fullmatch(coin):
             return self.send_error(404)
         with closing(sqlite3.connect(DB)) as db:
-            rows = db.execute("SELECT contracts,t,usd FROM samples WHERE coin=? AND t>=? ORDER BY t",
+            rows = db.execute("SELECT contracts,t,usd,legs FROM samples LEFT JOIN components USING(coin,contracts,t) WHERE coin=? AND t>=? ORDER BY t",
                               (coin, time.time()*1000 - KEEP)).fetchall()
         # Older rows for a different set of contracts have a different denominator.
         signature = rows[-1][0] if rows else ""
-        points = [[t, round(usd)] for key, t, usd in rows if key == signature]
-        body = json.dumps(dict(version=1, coin=coin, contracts=signature, points=points), separators=(",", ":")).encode()
+        points = [[t, round(usd)] for key, t, usd, _ in rows if key == signature]
+        components = {t: json.loads(legs) for key, t, _, legs in rows if key == signature and legs}
+        body = json.dumps(dict(version=1, coin=coin, contracts=signature, points=points, components=components), separators=(",", ":")).encode()
         self.send_response(200)
         for name, value in [("Content-Type", "application/json"), ("Content-Length", str(len(body))),
                             ("Cache-Control", "public, max-age=15"), ("Access-Control-Allow-Origin", "*")]:
@@ -134,5 +156,6 @@ class History(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     with closing(sqlite3.connect(DB)) as conn:
         conn.execute(SCHEMA)
+        conn.execute(COMPONENTS)
     threading.Thread(target=collect_forever, daemon=True).start()
     ThreadingHTTPServer(("", 8096), History).serve_forever()

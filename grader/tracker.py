@@ -50,6 +50,8 @@ class TradeStream:
         self._connect, self._sleep = connect, sleep
         self.lock = threading.Lock()
         self.found = {}
+        # Keep a short bounded price tape only. Never persist users with prices.
+        self.prices = {coin: deque(maxlen=120_000) for coin in self.coins}
         self.reconnects = 0
         self._delivered = False
         self.last_message = 0.0
@@ -58,12 +60,32 @@ class TradeStream:
 
     def feed(self, msg):
         rows = parse_trades(msg, self.min_usd, self.coins)
-        if rows:
-            with self.lock:
-                for addr, ms in rows:
-                    if ms > self.found.get(addr, 0):
-                        self.found[addr] = ms
+        prints = []
+        if isinstance(msg, dict) and msg.get("channel") == "trades" and isinstance(msg.get("data"), list):
+            for trade in msg["data"]:
+                try:
+                    coin, t, px = trade["coin"], int(trade["time"]), float(trade["px"])
+                    if coin in self.prices and isfinite(px) and px > 0 and t > 0:
+                        prints.append((coin, t, px))
+                except (TypeError, KeyError, ValueError, OverflowError):
+                    continue
+        with self.lock:
+            for coin, t, px in prints:
+                self.prices[coin].append((t, px))
+            for addr, ms in rows:
+                if ms > self.found.get(addr, 0):
+                    self.found[addr] = ms
         return len(rows)
+
+    def paths(self, coin, first, end):
+        with self.lock:
+            ticks = list(self.prices[coin])
+        paths = {}
+        for t, px in ticks:
+            if first <= t < end:
+                minute = t // cfg.MINUTE_MS * cfg.MINUTE_MS
+                paths.setdefault(minute, []).append((t, px))
+        return paths
 
     def drain(self):
         with self.lock:
@@ -103,6 +125,10 @@ class TradeStream:
             from websockets.asyncio.client import connect as ws_connect
             connect = lambda: ws_connect(WS_URL, open_timeout=10, close_timeout=2, ping_interval=25)
         async with connect() as ws:
+            # Never combine print fragments across a reconnect.
+            with self.lock:
+                for tape in self.prices.values():
+                    tape.clear()
             for coin in self.coins:
                 await ws.send(json.dumps({"method": "subscribe", "subscription": {"type": "trades", "coin": coin}}))
             while not self.stop_event.is_set():
@@ -130,6 +156,7 @@ class Tracker:
         self.wallets = {}
         self.prices = {}
         self.outbox = []
+        self.order_polls = 0
         self.order_log = deque()  # (ms, weight) of order requests, for the share cap
         self.errors = 0
         self.consecutive = 0
@@ -194,14 +221,16 @@ class Tracker:
         return spent + cfg.ORDER_WEIGHT <= cfg.ORDER_BUDGET_SHARE * self.client.limit
 
     def next_orders(self, now):
-        """Wallets with a BTC/ETH position whose triggers are older than ORDER_EVERY_MS: near tier, then largest."""
+        """Every eighth request rotates through the least recently observed holders."""
+        rotate = (self.order_polls + 1) % cfg.ORDER_ROTATE_EVERY == 0
         best = None
         for addr, w in self.wallets.items():
             if not _has(w["positions"]) or w["retry_ms"] > now:
                 continue
             if w["order_ms"] is not None and now - w["order_ms"] < cfg.ORDER_EVERY_MS:
                 continue
-            key = (not self._near(w), -w["notional"], addr)
+            priority = (not self._near(w), -w["notional"], addr)
+            key = ((w["order_ms"] if w["order_ms"] is not None else -1), *priority) if rotate else priority
             if best is None or key < best[0]:
                 best = key, addr
         return best[1] if best else None
@@ -221,6 +250,7 @@ class Tracker:
             if kind is None:
                 return False
             if kind == "orders":
+                self.order_polls += 1
                 self.order_log.append((now, cfg.ORDER_WEIGHT))
         try:
             if kind == "positions":

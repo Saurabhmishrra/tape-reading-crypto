@@ -1,4 +1,4 @@
-import { VENUES } from '../../config';
+import { VENUES, matchesScope } from '../../config';
 import { binFor } from '../../book/grid';
 import type { Msg, Store } from '../../app/state';
 import type { VenueId } from '../../types';
@@ -110,6 +110,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''):
 
 function bandEl(b: BandView, extra: { pinned?: { price: string; dist: string }; refTitle: string }): HTMLElement {
   const d = el('div', `band ${b.state}${extra.pinned ? ' pinned' : ''}`);
+  d.dataset.levelId = b.id;
+  d.tabIndex = 0;
+  d.setAttribute('role', 'button');
   d.append(el('span', 'n', b.name));
   if (b.size) d.append(el('span', 's num', b.size));
   if (extra.pinned) d.append(el('span', 's num', `${extra.pinned.price}, ${extra.pinned.dist}`));
@@ -262,12 +265,15 @@ export function mountBookLadder(root: HTMLElement, store: Store) {
 
   function render() {
     clearTimeout(timer); timer = undefined; dirty = false; last = Date.now();
-    const { coin, ladder, gradedLevels, lastPx, ladderVenue, reference } = store.get();
+    const { coin, ladder, gradedLevels, lastPx, ladderVenue, marketScope, reference } = store.get();
     const bin = binFor(coin);
     const who = ladderVenue === 'all' ? 'All venues' : VENUES.find(v => v.id === ladderVenue)?.label ?? ladderVenue;
     sub.textContent = `$${Number(bin.toPrecision(6))} rows`;
+    const groupLabel = marketScope === 'all' ? 'All venues' : 'All ' + marketScope;
+    if (select.options[0]!.textContent !== groupLabel) select.options[0]!.textContent = groupLabel;
     for (const option of select.options) {
-      option.disabled = store.get().statuses.some(status => status.id === option.value && status.state === 'unlisted');
+      option.disabled = option.value !== 'all' && (!matchesScope(option.value as VenueId, marketScope)
+        || store.get().statuses.some(status => status.id === option.value && status.state === 'unlisted'));
     }
     select.value = ladderVenue;
     // A snapshot of another venue or coin (in flight during a switch) is not drawn.
@@ -296,6 +302,7 @@ export function mountBookLadder(root: HTMLElement, store: Store) {
     timer = setTimeout(render, Math.max(0, MIN_GAP_MS - (Date.now() - last)));
   }
   const offs = [
+    store.on('marketScope', render),
     store.on('ladder', () => {
       clearTimeout(silentTimer);
       silentTimer = setTimeout(() => { if (hidden()) dirty = true; else render(); }, STALE_MS + 50);

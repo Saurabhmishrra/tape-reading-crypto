@@ -6,18 +6,50 @@ const LIMIT = 1500;
 export const SHORT_CANDLE_MS = 5_000;
 export const SHORT_CANDLE_LIMIT = 180;
 
+const HOUR = 60 * MINUTE;
+
 /**
- * The drawn candle size for a window: 5 s up to a 1-minute window, 15 s up to 5 minutes, else 1 minute.
- * The 1 s of slack absorbs a window that is a hair over its button (zoom rounding).
+ * The drawn candle size for a window, so a range shows a readable number of candles and the SMA 20 matches the
+ * same timeframe elsewhere: 5 s up to a 1-minute window, 15 s up to 5 minutes, 1 minute up to 2 hours (15m, 30m
+ * and 1h ranges), 5 minutes up to 8 hours (the 4h range), 15 minutes up to a day, else 1 hour. Sizes of a minute and
+ * more are merged from the 1-minute series on exchange (UTC epoch) boundaries.
  */
 export function candleMsFor(windowMs: number): number {
   if (windowMs <= MINUTE) return 5_000;
   if (windowMs <= 5 * MINUTE) return 15_000;
-  return MINUTE;
+  if (windowMs <= 2 * HOUR) return MINUTE;
+  if (windowMs <= 8 * HOUR) return 5 * MINUTE;
+  if (windowMs <= 24 * HOUR) return 15 * MINUTE;
+  return HOUR;
 }
 
-/** The header's candle-size text: "5s", "15s" or "1m". */
-export const candleSizeLabel = (ms: number) => ms >= MINUTE ? `${ms / MINUTE}m` : `${ms / 1000}s`;
+/** The header's candle-size text: "5s", "15s", "1m", "5m", "15m" or "1h". */
+export const candleSizeLabel = (ms: number) =>
+  ms >= HOUR ? `${ms / HOUR}h` : ms >= MINUTE ? `${ms / MINUTE}m` : `${ms / 1000}s`;
+
+/**
+ * The 1-minute series merged into `ms` candles. A leading bucket that the series only covers in part is dropped, so
+ * the oldest candle is not drawn with a wrong open, high or low.
+ */
+export function longerCandles(minute: readonly Candle[], ms: number): Candle[] {
+  const first = minute[0];
+  if (!first || ms <= MINUTE) return [...minute];
+  const start = Math.ceil(first.t / ms) * ms;
+  // Omit the entire bucket if a minute is missing. Only a contiguous live tail may be partial.
+  const valid: Candle[] = [];
+  for (let i = 0; i < minute.length;) {
+    const t = Math.floor(minute[i]!.t / ms) * ms;
+    if (!Number.isFinite(t) || t + ms <= t) { i++; continue; }
+    const from = i;
+    let continuous = t >= start;
+    while (i < minute.length && minute[i]!.t < t + ms) {
+      if (minute[i]!.t !== t + (i - from) * MINUTE) continuous = false;
+      i++;
+    }
+    if (continuous && (i === minute.length || i - from === ms / MINUTE)) valid.push(...minute.slice(from, i));
+  }
+  return mergeCandles(valid, ms);
+}
 
 /** Merge ascending candles into `ms` buckets: open = first open, close = last close, high/low extremes, volume sum. */
 export function mergeCandles(bars: readonly Candle[], ms: number): Candle[] {
@@ -134,9 +166,34 @@ async function getJson(url: string, fetchFn: typeof fetch): Promise<any> {
 }
 
 /** Binance klines. `v` is quote volume (USD), kline index 7. */
-export async function fetchKlines(coin: Coin, interval: Interval, limit: number, futures = true, fetchFn: typeof fetch = fetch) {
+export async function fetchKlines(coin: Coin, interval: Interval, limit: number, futures = true, fetchFn: typeof fetch = fetch, onLatest?: (bars: Candle[]) => void): Promise<Candle[]> {
+  // Keep the first response small and within both the spot and perp page limits.
+  if (interval === '1m' && limit > 300) {
+    const latest = await fetchKlines(coin, interval, 300, futures, fetchFn);
+    if (latest.length < 300) return latest;
+    onLatest?.(latest);
+    const earlier: Candle[] = [];
+    const endpoint = futures ? 'https://fapi.binance.com/fapi/v1/klines' : 'https://data-api.binance.vision/api/v3/klines';
+    let until = latest[0]!.t;
+    while (latest.length + earlier.length < limit) {
+      const size = Math.min(1000, limit - latest.length - earlier.length);
+      try {
+        const page = await getJson(`${endpoint}?symbol=${coin}USDT&interval=1m&limit=${size}&endTime=${until - 1}`, fetchFn);
+        const bars = binanceRows(page).filter(b => b.t < until);
+        if (!bars.length) break;
+        earlier.unshift(...bars);
+        until = bars[0]!.t;
+        if (bars.length < size) break;
+      } catch { break; }
+    }
+    return [...earlier, ...latest].slice(-limit);
+  }
   const endpoint = futures ? 'https://fapi.binance.com/fapi/v1/klines' : 'https://data-api.binance.vision/api/v3/klines';
   const rows: unknown = await getJson(`${endpoint}?symbol=${coin}USDT&interval=${interval}&limit=${limit}`, fetchFn);
+  return binanceRows(rows);
+}
+
+function binanceRows(rows: unknown): Candle[] {
   if (!Array.isArray(rows)) throw new Error('Invalid candle payload');
   return finite(rows.filter(r => Array.isArray(r) && r.length >= 8).map((r): Candle => ({
     t: Number(r[0]), o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]), v: Number(r[7]),
@@ -209,7 +266,7 @@ async function bitgetKlines(coin: Coin, interval: Interval, limit: number, fetch
 export function fetchVenueKlines(venue: VenueId, coin: Coin, interval: Interval, limit: number,
   fetchFn: typeof fetch = fetch, onLatest?: (bars: Candle[]) => void) {
   switch (venue) {
-    case 'binance_perp': return fetchKlines(coin, interval, limit, true, fetchFn);
+    case 'binance_perp': return fetchKlines(coin, interval, limit, true, fetchFn, onLatest);
     case 'okx_perp': return okxKlines(coin, interval, limit, fetchFn, onLatest);
     case 'bybit_perp': return bybitKlines(coin, interval, limit, fetchFn);
     case 'bitget_perp': return bitgetKlines(coin, interval, limit, fetchFn);

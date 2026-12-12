@@ -88,7 +88,7 @@ export class SweepDetector {
     let usd = 0, prints = 0;
     for (const { usd: volume, count } of totals.values()) { usd += volume; prints += count; }
     const { multi, single } = SWEEP_USD[this.coin === 'BTC' || this.coin === 'ETH' ? this.coin : 'other'];
-    if (usd < single && (venues.length < 2 || usd < multi)) return null;
+    if (prints < 2 || (usd < single && (venues.length < 2 || usd < multi))) return null;
     const usdOnly = venues.every(id => usdVenues.has(id));
     let best: Totals | undefined, move = -1;
     for (const id of venues) {
@@ -97,7 +97,9 @@ export class SweepDetector {
       const walk = Math.abs(group.extreme - group.first);
       if (walk > move) { best = group; move = walk; }
     }
-    if (!best) return null;
+    // Size alone is a print or burst. Require a directional price walk on one
+    // book, so quote differences between venues cannot manufacture a sweep.
+    if (!best || move <= 0) return null;
     return { t, side, usd, venues, pxFrom: best.first, pxTo: best.extreme, prints, ...(usdOnly && { usdOnly: true }) };
   }
 }

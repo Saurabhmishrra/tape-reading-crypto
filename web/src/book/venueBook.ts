@@ -71,6 +71,7 @@ export class VenueBook {
 
   apply(m: BookMsg): 'ok' | 'gap' | 'checksum' | 'ignored' {
     if (m.venue !== this.venue) return 'ignored';
+    if (m.invalidDepth) { this.clear(); return 'gap'; }
     let before: { bid: number | null; ask: number | null } | undefined;
     if (this.guess) {
       const adds = (levels: Order[], held: Map<number, number>) => levels.some(([px, size]) => size > 0 && !held.has(px));

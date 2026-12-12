@@ -95,10 +95,10 @@ export function mountLab(panel: HTMLElement, onCoin: (coin: Coin) => void = () =
     }
     rows = forestRows(live, ref ?? emptyRef, filters);
     intro.textContent = filters.view === 'held'
-      ? 'The dot compares held rates in percentage points. The whisker is a 95% interval.'
+      ? 'Holds include reversals before a touch. Dots show percentage-point differences with 95% intervals.'
       : 'Swept compares how often clusters reached the far edge. The move back is descriptive. Walls show how often they were pulled first.';
     phoneIntro.textContent = filters.view === 'held'
-      ? 'Held rates for real and matched random levels. Differences are in percentage points.'
+      ? 'Holds include reversals before a touch. Differences from matched random levels are in percentage points.'
       : 'Swept and pulled rates for levels with observed episodes.';
     plot.replaceChildren();
     const svg = renderForest(rows, { width: plot.clientWidth || panel.clientWidth || 960, view: filters.view });
@@ -148,7 +148,7 @@ export function mountLab(panel: HTMLElement, onCoin: (coin: Coin) => void = () =
     }));
     const hasRef = rows.some(r => r.source === 'ref');
     note.textContent = (hasRef ? 'Rows marked ref use the tape_reader sample from 24 Nov to 6 Dec 2026. ' : '')
-      + 'A lead, not proof.';
+      + 'Live grades use only episodes collected under the current scoring rule.';
     share.disabled = !canShare(rows);
     share.title = share.disabled ? 'Needs at least one confirmed live row' : '';
   }
@@ -180,7 +180,7 @@ export function mountLab(panel: HTMLElement, onCoin: (coin: Coin) => void = () =
       const scopeMatches = (r: EpisodeRow) => r.scope === null || r.scope === f.scope;
       const splitMatches = (r: EpisodeRow) => f.split === 'none' || row.part === null
         || row.part === (f.split === 'side' ? r.side : r.bucket);
-      const recent = history.filter(r => !r.placebo && r.status === 'closed' && r.coin === f.coin
+      const recent = history.filter(r => r.id.startsWith('v2:') && !r.placebo && r.status === 'closed' && r.coin === f.coin
         && r.type === row.type && scopeMatches(r) && splitMatches(r)).sort((a, b) => b.close_ms - a.close_ms).slice(0, 12);
       status.textContent = recent.length ? '' : 'No matching episodes in the latest four UTC days.';
       const list = document.createElement('ul');

@@ -1,6 +1,6 @@
 // Adapted from tape_reader/normalize.py and tape_reader/bookfeeds.py
 import type { Coin } from '../types';
-import { decode, jsonAt, liq, orders, trade, type BookMsg, type FeedEvent } from './types';
+import { bookSides, decode, jsonAt, liq, trade, type BookMsg, type FeedEvent } from './types';
 
 export type BinanceVenue = 'binance_perp' | 'binance_spot';
 
@@ -31,7 +31,7 @@ export function parse(raw: string, ctx: { coin: Coin; venue: BinanceVenue }): Fe
   }
   if (m.e === 'depthUpdate' && Number.isSafeInteger(m.u) && Number.isSafeInteger(m.U)) {
     return [{ kind: 'delta', coin, venue, t: +m.E, firstSeq: m.U, seq: m.u, prevSeq: m.pu,
-      bids: orders(m.b), asks: orders(m.a) }];
+      ...bookSides(m.b, m.a) }];
   }
   return [];
 }
@@ -44,5 +44,5 @@ export async function fetchSnapshot(coin: Coin, venue: BinanceVenue): Promise<Bo
   if (!Number.isSafeInteger(data.lastUpdateId)) throw new Error('missing Binance book sequence');
   return { kind: 'snapshot', coin, venue, t: Number(data.T ?? data.E) || Date.now(), source: 'rest',
     ...(!Number(data.T ?? data.E) && { timestamp: 'receipt' as const }), seq: data.lastUpdateId,
-    bids: orders(data.bids), asks: orders(data.asks) };
+    ...bookSides(data.bids, data.asks) };
 }

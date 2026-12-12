@@ -130,14 +130,13 @@ export function barLen(usd: number, max: number, maxPx: number): number {
   return maxPx * Math.sqrt(Math.min(1, usd / max));
 }
 
-export interface LiqZone { lo: number; hi: number; usd: number; side: 'long' | 'short' }
+export interface LiqZone { lo: number; hi: number; usd: number; side: 'long' | 'short' | 'mixed' }
 
 /**
  * Liquidation zones around peaks: the biggest bin in view seeds a zone, which takes in neighbouring bins holding at
  * least `edge` of the peak bin, at most `half` bins either side; then the next biggest bin not yet used, and so on.
  * Real books spread liquidations thinly over many bins, so merging every nearby bin would paint bands hundreds of
- * dollars tall. Only bins whose range intersects `[pLo, pHi]` count; `side` is whichever of longs and shorts holds
- * more. Zones come back in price order.
+ * dollars tall. Only bins whose range intersects `[pLo, pHi]` count; zones spanning both sides are labelled mixed. Zones come back in price order.
  */
 export function liqZones(map: LiqMap, pLo: number, pHi: number, half = ZONE_HALF_BINS, edge = ZONE_EDGE_SHARE): LiqZone[] {
   const first = Math.max(0, Math.floor((pLo - map.p0) / map.bin));
@@ -157,7 +156,7 @@ export function liqZones(map: LiqMap, pLo: number, pHi: number, half = ZONE_HALF
     while (fits(b + 1)) b++;
     let long = 0, short = 0;
     for (let i = a; i <= b; i++) { long += map.long_liq[i]!; short += map.short_liq[i]!; taken.add(i); }
-    zones.push({ lo: map.p0 + a * map.bin, hi: map.p0 + (b + 1) * map.bin, usd: long + short, side: long >= short ? 'long' : 'short' });
+    zones.push({ lo: map.p0 + a * map.bin, hi: map.p0 + (b + 1) * map.bin, usd: long + short, side: long && short ? 'mixed' : long ? 'long' : 'short' });
   }
   return zones.sort((x, y) => x.lo - y.lo);
 }
@@ -178,7 +177,7 @@ export function topZones(map: LiqMap, pLo: number, pHi: number, max = ZONE_MAX, 
   return liqZones(map, pLo, pHi).filter(z => z.usd >= total * minShare).sort((a, b) => b.usd - a.usd).slice(0, max);
 }
 
-export const zoneLabel = (z: LiqZone) => `${z.side === 'long' ? 'Longs' : 'Shorts'} liq ${fmtUsd(z.usd)}`;
+export const zoneLabel = (z: LiqZone) => `${z.side === 'mixed' ? 'Mixed' : z.side === 'long' ? 'Longs' : 'Shorts'} liq ${fmtUsd(z.usd)}`;
 
 /** "HL longs $1.1B · shorts $0.9B · in profit 62% / 41%". Null without positions. */
 export function skewText(skew: LiqSkew): string | null {

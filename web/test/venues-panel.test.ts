@@ -12,7 +12,7 @@ const quality = (venue: VenueQuality['venue']): VenueQuality => ({
   cost1mBuyBps: 1, cost1mSellBps: 1, volShare1h: 0.1,
 });
 const remoteWith = (share: number | null): RemoteData => ({
-  levels: { version: 1, generated_ms: 0, coins: {
+  levels: { version: 1, generated_ms: Date.now(), snapshot_ms: Date.now(), coins: {
     BTC: { price: 1, coverage: share === null ? undefined : { map_usd: 1, oi_usd: 2, share }, levels: [] },
     ETH: { price: 1, coverage: undefined, levels: [] },
   } } as unknown as RemoteData['levels'],
@@ -52,6 +52,10 @@ describe('Venues panel', () => {
     expect(line().hidden).toBe(false);
     expect(line().textContent).toBe('Map covers 73% of Hyperliquid BTC open interest');
     expect(panel.querySelector('table')!.compareDocumentPosition(line()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const stale = remoteWith(0.73);
+    stale.levels!.snapshot_ms -= 16 * 60_000;
+    store.set({ remote: stale });
+    expect(line().hidden).toBe(true);
     store.set({ remote: remoteWith(null) });
     expect(line().hidden).toBe(true);
     store.set({ remote: remoteWith(0.5) });

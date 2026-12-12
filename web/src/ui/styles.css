@@ -395,7 +395,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .research-slider input { flex: 1; min-width: 50px; accent-color: var(--text); }
 .research-slider output { font-family: var(--mono); min-width: 78px; }
 /* Phone block: nearest levels and the Panels select exist only under 900 px */
-.nearest, .phone-panels { display: none; }
+.nearest-panel, .phone-panels { display: none; }
 .nearest-wait { color: var(--muted); font-size: 12px; }
 .nearest-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 10px; align-items: baseline; padding: 4px 0 4px 8px; border-left: 3px solid var(--random); font-size: 12px; }
 .nearest-row .name { font-weight: 500; }
@@ -466,4 +466,60 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   .research-content { padding: 10px 0; }
   .research-columns, .research-replay-output { grid-template-columns: minmax(0, 1fr); }
   .notes { max-width: none; }
+}
+
+/* Live market scope and compact controls */
+.scope-tools, .behaviour-controls, .behaviour .pin { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.scope-tools { flex: none; min-width: 0; padding: 3px 14px; background: var(--deck); border-bottom: 1px solid var(--rule); }
+.scope-tools label { white-space: nowrap; }
+.scope-tools span { overflow: auto; white-space: nowrap; scrollbar-width: thin; font-size: 11px; color: var(--muted); }
+.scope-tools select, .behaviour select, .behaviour button, .audio-menu > summary {
+  font: inherit; padding: 3px 8px; color: var(--text); background: var(--deck-2); cursor: pointer;
+  border: 1px solid var(--rule-2); border-radius: 4px; max-width: 100%;
+}
+.audio-menu { position: relative; flex: none; font-size: 12px; z-index: 12; }
+.audio-panel {
+  position: absolute; top: calc(100% + 6px); right: 0; width: min(370px, 94vw); padding: 14px;
+  display: grid; gap: 14px; background: var(--deck); border: 1px solid var(--rule-2); box-shadow: 0 8px 32px #0009;
+}
+.audio-panel .sound, .audio-panel .music { flex-wrap: wrap; order: 0; margin: 0; }
+.audio-panel .sound-txt, .audio-panel .sound-vol { display: inline; }
+.audio-panel .music-list { bottom: auto; top: 100%; max-width: 100%; }
+.range-label { padding-left: 6px; font-size: 11px; color: var(--muted); align-self: center; }
+.map-market { flex-wrap: wrap; white-space: normal; overflow: visible; row-gap: 3px; }
+.map-market .src, .map-market .liq-readout { overflow: visible; white-space: normal; }
+.bottom-bar { grid-template-columns: auto minmax(0, 1fr); }
+#app.demo-mode { grid-template-rows: 50px minmax(0, 1fr) 23px auto; }
+.demo-mode .panes-stack { grid-template-rows: 22px; }
+.demo-mode .pane, .demo-mode .panes-table { display: none; }
+[data-level-id] { cursor: pointer; }
+[data-level-id]:hover { background-color: var(--rule-2); }
+.behaviour { margin: 0 0 12px; border-bottom: 1px solid var(--rule-2); padding-bottom: 10px; }
+.behaviour summary { font-weight: 700; cursor: pointer; }
+.behaviour summary span, .behaviour p, .behaviour .pin span { color: var(--muted); font-size: 12px; font-weight: 400; }
+.behaviour summary span { margin-left: 10px; }
+.behaviour-controls, .behaviour .pin { flex-wrap: wrap; margin-top: 8px; }
+.behaviour .pin strong { font: 500 12px var(--mono); }
+.behaviour-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(410px, 100%), 1fr)); gap: 10px 24px; margin: 8px 0; }
+.behaviour-grid p { grid-column: 1 / -1; }
+.behaviour table { border-collapse: collapse; width: 100%; }
+.behaviour td, .behaviour th { text-align: right; padding: 4px; font: 11px var(--mono); border-bottom: 1px solid var(--rule-2); }
+.behaviour th, .behaviour td:first-child { font: 12px var(--sans); color: var(--muted); }
+.behaviour th:first-child, .behaviour td:first-child { text-align: left; }
+@media (max-width: 899px) {
+  .demo-mode .panes { height: 23px; }
+  .nearest-panel { display: block; padding: 9px 12px; border-top: 1px solid var(--rule); }
+  .nearest-panel summary { cursor: pointer; }
+  .nearest { padding-top: 6px; }
+  .audio-menu { order: 7; margin-left: auto; }
+  .audio-panel { right: -4px; }
+  .map-toolbar .seg button { padding: 4px 7px; }
+  .map-market { flex-basis: 100%; }
+  .map-market .map-status { flex-shrink: 1; }
+  .map-market .src, .map-market .liq-readout { flex: 0 0 auto; max-width: 100%; }
+  .scope-tools { padding: 3px 10px; }
+  .behaviour summary span { display: block; margin: 3px 0 0 14px; }
+  .behaviour select { min-height: 32px; }
+  .behaviour td { font-size: 10px; }
+  .behaviour .pin { flex-direction: column; align-items: flex-start; }
 }

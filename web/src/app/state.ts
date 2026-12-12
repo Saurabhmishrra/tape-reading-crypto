@@ -1,4 +1,4 @@
-import { CHIP_USD } from '../config';
+import { CHIP_USD, TAPE_LIMITS, type MarketScope } from '../config';
 import type { Coin, Scorecard, Trade, VenueId } from '../types';
 import type { RemoteData } from '../data/remote';
 import type { GradedLevel } from '../ui/map/renderer';
@@ -22,6 +22,7 @@ export function mergeTape(prints: TapePrint[], notes: TapeNote[], limit: number)
 }
 
 export interface AppState {
+  marketScope: MarketScope;
   coin: Coin;
   /** Bumped by every coin switch, so late async results can tell they are stale. */
   epoch: number;
@@ -48,7 +49,7 @@ export interface AppState {
 
 /** Same floors as print hits. */
 const absorbNoteUsd = (coin: Coin) => coin === 'BTC' ? 100_000 : 50_000;
-export const CAPS = { sweeps: 200, absorbs: 200, hits: 200, tapePrints: 400, bigPrints: 120, tapeNotes: 200 } as const;
+export const CAPS = { sweeps: 200, absorbs: 200, hits: 200, ...TAPE_LIMITS, tapeNotes: 200 } as const;
 
 const perCoin = (): Partial<AppState> => ({
   device: null, walls: [], gradedLevels: [], lastPx: 0, statuses: [], referenceVenue: null, pace: null,
@@ -60,7 +61,7 @@ const newest = <T>(items: T[], cap: number) => items.length > cap ? items.slice(
 
 export function createStore(coin: Coin = 'BTC') {
   let state: AppState = {
-    coin, epoch: 0, reference: null, remote: undefined, ...perCoin() as Pick<AppState, 'device' | 'walls' | 'gradedLevels'
+    coin, marketScope: 'all', epoch: 0, reference: null, remote: undefined, ...perCoin() as Pick<AppState, 'device' | 'walls' | 'gradedLevels'
     | 'lastPx' | 'statuses' | 'referenceVenue' | 'pace' | 'ladder' | 'sweeps' | 'absorbs' | 'hits' | 'tapePrints' | 'tapeNotes'>,
     ladderVenue: 'all',
   };

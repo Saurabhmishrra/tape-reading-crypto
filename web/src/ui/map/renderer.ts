@@ -15,7 +15,7 @@ import { FONT_NUM, FONT_UI, PALETTE } from './palette';
 import { PHONE_QUERY } from '../phone';
 import { HOVER_STROKE, currentHover, drawHoverLine, onHover, setHover } from '../crosshair';
 import { sma20 } from '../../engine/sma';
-import { candleMsFor, mergeCandles } from '../../engine/candles';
+import { candleMsFor, longerCandles, mergeCandles } from '../../engine/candles';
 import { CLICK_PX, clampTime, liveWindow, type DataSpan } from './viewLimits';
 import {
   barLen, entryOf, ENTRY_COLOR, ladderCaption, ladderRows, ladderScale, LADDER_MIN_PLOT_W, LADDER_W, liqOf, LIQ_COLOR, mapAge,
@@ -39,7 +39,7 @@ export interface MapHooks {
   /** Whether the view follows the latest data and whether price fits itself, when either changes. */
   mode?: (m: { live: boolean; autoPrice: boolean }) => void;
   /** The header readout of the liquidation map ("HL longs ... "), or null to hide it; `stale` says how old a stale map is. */
-  liq?: (m: { text: string | null; stale: boolean; minutes: number }) => void;
+  liq?: (m: { text: string | null; stale: boolean; minutes: number; hasTime?: boolean }) => void;
 }
 
 const MIN_AXIS_W = 69;
@@ -51,7 +51,7 @@ const AXIS_H = 4; // a thin gutter: the shared time axis below the panes carries
 const CANDLE_MS = 60_000; // the 1-minute series (the default drawn size); data-span maths for the live edge
 const NEARBY_LEVEL_DISTANCE = .008;
 const MIN_SPAN = CANDLE_MS;
-const MAX_SPAN = 8 * 3_600_000;
+const MAX_SPAN = 24 * 3_600_000;
 export const NICE_MIN = [1, 2, 5, 10, 15, 30, 60, 120, 240];
 
 export const istHm = (ms: number) => {
@@ -140,6 +140,8 @@ export class MapRenderer {
   private smaCache: { bars: Candle[]; ms: number; values: Array<number | null> } | null = null;
   private shortCandles: Candle[] = [];
   private mergedShort: { src: Candle[]; len: number; last: Candle | undefined; lastC?: number; lastV?: number; bars: Candle[] } | null = null;
+  /** The 1-minute series merged into 5m/15m/1h candles for long ranges, cached like `mergedShort`. */
+  private mergedLong: { ms: number; src: Candle[]; len: number; last: Candle | undefined; lastC?: number; lastH?: number; lastL?: number; lastV?: number; bars: Candle[] } | null = null;
   private prints: Trade[] = [];
   private liqs: Liq[] = [];
   private levels: GradedLevel[] = [];
@@ -215,21 +217,28 @@ export class MapRenderer {
     this.snapshotPrice = 0;
     this.feedAvailable = false;
     this.targetT1 = null;
-    this.cols = [];
-    this.colT0 = 0;
     this.bin = bin;
-    this.receivedColumn = false;
     this.smaCache = null;
     this.candles = [];
     this.shortCandles = [];
     this.mergedShort = null;
+    this.mergedLong = null;
+    this.levels = [];
+    this.liq = null;
+    this.resetDepth();
+  }
+
+  followsLive(): boolean { return this.live; }
+
+  resetDepth(): void {
+    this.cols = [];
+    this.colT0 = 0;
+    this.receivedColumn = false;
     this.prints = [];
     this.liqs = [];
-    this.levels = [];
     this.sweeps = [];
     this.tagBoxes = [];
     this.hits = [];
-    this.liq = null;
     this.ladderCache = [];
     this.winAt = 0;
     if (this.winTimer) clearTimeout(this.winTimer);
@@ -459,12 +468,12 @@ export class MapRenderer {
     }
     const mid = (low + high) / 2;
     // Windows up to 5 minutes move little: the floor is 8 bins (4 each side), not ~0.3-0.75 % of price.
-    const tight = this.receivedColumn && candleMsFor(this.timeWindow) !== CANDLE_MS ? SHORT_MIN_BINS * this.bin / 2 : 0;
+    const tight = this.receivedColumn && candleMsFor(this.timeWindow) < CANDLE_MS ? SHORT_MIN_BINS * this.bin / 2 : 0;
     const half = visible ? Math.max((high - low) * .8, tight || mid * .003)
       : tight || Math.min(fallbackHalf, mid * .0075);
     let p0 = mid - half, p1 = mid + half;
     // Up to 5 minutes the fit comes from the bars and trades in view; levels draw only if they land inside it.
-    if (this.layers.levels && candleMsFor(this.timeWindow) === CANDLE_MS) {
+    if (this.layers.levels && candleMsFor(this.timeWindow) >= CANDLE_MS) {
       const reach = anchor * NEARBY_LEVEL_DISTANCE;
       let below = -Infinity, above = Infinity;
       for (const level of this.levels) {
@@ -492,6 +501,15 @@ export class MapRenderer {
    */
   private drawn(windowMs: number): { bars: Candle[]; ms: number } {
     const ms = candleMsFor(windowMs);
+    if (ms > CANDLE_MS) {
+      const m = this.mergedLong, src = this.candles, last = src.at(-1);
+      // The 1-minute series arrives as a fresh array, and its live bar can change in place: key on both.
+      if (m && m.ms === ms && m.src === src && m.len === src.length && m.last === last && m.lastC === last?.c &&
+          m.lastH === last?.h && m.lastL === last?.l && m.lastV === last?.v) return { bars: m.bars, ms };
+      const bars = longerCandles(src, ms);
+      this.mergedLong = { ms, src, len: src.length, last, lastC: last?.c, lastH: last?.h, lastL: last?.l, lastV: last?.v, bars };
+      return { bars, ms };
+    }
     // No short candles (demo, or before the first message): draw the 1-minute series rather than nothing.
     if (ms === CANDLE_MS || !this.shortCandles.length) return { bars: this.candles, ms: CANDLE_MS };
     if (ms === 5_000) return { bars: this.shortCandles, ms };
@@ -509,6 +527,7 @@ export class MapRenderer {
   setCandles(c: Candle[], short: Candle[] = []): void {
     this.smaCache = null;
     this.mergedShort = null;
+    this.mergedLong = null;
     this.candles = c;
     this.shortCandles = short;
     const last = c.at(-1);
@@ -808,6 +827,12 @@ export class MapRenderer {
     });
     const end = (e: PointerEvent) => {
       if (!this.drag && !this.axisDrag) return;
+      if (e.type === 'pointerup' && this.drag && !this.drag.moved && this.layers.levels) {
+        const { x, y } = pos(e);
+        const tag = this.tagBoxes.find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + TAG_H);
+        const level = tag?.tag.levels[0] ?? this.nearestLevel(y);
+        if (level) c.dispatchEvent(new CustomEvent('level:inspect', { detail: level.id, bubbles: true }));
+      }
       this.drag = null;
       this.axisDrag = null;
       c.style.cursor = 'crosshair';
@@ -825,7 +850,7 @@ export class MapRenderer {
 
   /** The smallest price span for a time window: 8 bins up to 5 minutes, else 20. */
   private minPriceSpan(windowMs: number): number {
-    return (candleMsFor(windowMs) !== CANDLE_MS ? SHORT_MIN_BINS : MIN_PRICE_BINS) * this.bin;
+    return (candleMsFor(windowMs) < CANDLE_MS ? SHORT_MIN_BINS : MIN_PRICE_BINS) * this.bin;
   }
 
   /** Scale price around the view's centre as the pointer drags the axis (down widens), turning auto off. */
@@ -951,8 +976,8 @@ export class MapRenderer {
     if (this.hooks.liq) {
       const age = this.liq?.generatedMs != null ? mapAge(this.liq.generatedMs, Date.now()) : { minutes: 0, stale: false };
       const text = this.layers.liqmap && this.liqSupported && this.liq ? skewText(this.liq.map.skew) : null;
-      const key = `${text}|${age.stale}|${age.stale ? age.minutes : 0}`;
-      if (key !== this.shownLiq) { this.shownLiq = key; this.hooks.liq({ text, stale: age.stale, minutes: age.minutes }); }
+      const key = `${text}|${age.stale}|${age.minutes}|${this.liq?.generatedMs != null}`;
+      if (key !== this.shownLiq) { this.shownLiq = key; this.hooks.liq({ text, stale: age.stale, minutes: age.minutes, hasTime: this.liq?.generatedMs != null }); }
     }
     const detail: MapViewDetail = { t0: this.view.t0, t1: this.view.t1, plotLeft: this.plotLeft, plotWidth: this.plot().w };
     const last = this.sent;
@@ -1054,7 +1079,7 @@ export class MapRenderer {
   /** In a 1m/5m view, say when the page's own short candles begin, if that point is inside the view. */
   private drawShortStart(g: CanvasRenderingContext2D, p: Plot): void {
     const { t0, t1 } = this.view;
-    if (candleMsFor(t1 - t0) === CANDLE_MS) return;
+    if (candleMsFor(t1 - t0) >= CANDLE_MS) return;
     const first = this.shortCandles[0];
     if (!first || first.t <= t0 || first.t >= t1) return;
     const x = this.xOf(first.t);
@@ -1123,7 +1148,7 @@ export class MapRenderer {
    */
   private dimHistory(windowMs: number): Candle[] {
     const first = this.shortCandles[0];
-    if (candleMsFor(windowMs) === CANDLE_MS || !first) return [];
+    if (candleMsFor(windowMs) >= CANDLE_MS || !first) return [];
     return this.candles.filter(c => c.t + CANDLE_MS <= first.t);
   }
 

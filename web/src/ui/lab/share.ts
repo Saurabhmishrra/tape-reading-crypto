@@ -63,7 +63,7 @@ async function exportCard(rows: ForestRow[], meta: CardMeta, source: ForestRow['
   }
   live.forEach((r, i) => {
     const cy = top + i * rh + rh / 2;
-    const col = r.verdict === 'beats' ? PALETTE.holds : r.verdict === 'worse' ? PALETTE.breaks : PALETTE.muted;
+    const col = source === 'ref' ? PALETTE.muted : r.verdict === 'beats' ? PALETTE.holds : r.verdict === 'worse' ? PALETTE.breaks : PALETTE.muted;
     g.fillStyle = PALETTE.text; g.font = `500 20px ${FONT_UI}`;
     const room = x0 - labelX - 16;
     g.fillText(r.label, labelX, cy + 7, room);

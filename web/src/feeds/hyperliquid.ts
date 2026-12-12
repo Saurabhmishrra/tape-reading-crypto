@@ -1,7 +1,7 @@
 // Adapted from tape_reader/normalize.py
 import type { Coin } from '../types';
 import { nSigFigsFor } from '../config';
-import { decode, orders, trade, type Channels, type FeedEvent } from './types';
+import { bookSides, decode, orders, trade, type Channels, type FeedEvent } from './types';
 
 const venue = 'hyperliquid_perp';
 export const urls = () => 'wss://api.hyperliquid.xyz/ws';
@@ -25,7 +25,8 @@ export function parse(raw: string, { coin, precision = 'native' }: { coin: Coin;
   }
   const d = m?.data;
   if (m?.channel === 'l2Book' && d?.coin === coin && Array.isArray(d.levels)) {
-    const side = (idx: number) => orders(d.levels[idx]?.map((o: Record<string, unknown>) => [o.px, o.sz]));
+    if (!Array.isArray(d.levels[0]) || !Array.isArray(d.levels[1])) return [];
+    const side = (idx: number) => orders(d.levels[idx]?.map((o: Record<string, unknown>) => [o?.px, o?.sz]));
     const counts = (idx: number) => {
       const out = new Map<number, number>();
       if (precision !== 'native') return out;
@@ -35,7 +36,7 @@ export function parse(raw: string, { coin, precision = 'native' }: { coin: Coin;
       }
       return out;
     };
-    return [{ kind: 'snapshot', venue, coin, t: +d.time, precision, bids: side(0), asks: side(1),
+    return [{ kind: 'snapshot', venue, coin, t: +d.time, precision, ...bookSides(d.levels[0], d.levels[1], 1, side(0), side(1)),
       ...(precision === 'native' && { counts: { bids: counts(0), asks: counts(1) } }) }];
   }
   return [];

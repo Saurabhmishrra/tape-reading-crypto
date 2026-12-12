@@ -46,10 +46,6 @@ export function fromVolume(book: VenueBook, venueVolume: number, allVolume: numb
     volShare1h: allVolume ? venueVolume / allVolume : 0 };
 }
 
-export function quality(book: VenueBook, trades1h: Trade[], allTrades1hUsd: number) {
-  return fromVolume(book, trades1h.reduce((sum, t) => sum + t.usd, 0), allTrades1hUsd);
-}
-
 export class HourlyVolume {
   private slots = new Map<number, Map<VenueId, number>>();
 

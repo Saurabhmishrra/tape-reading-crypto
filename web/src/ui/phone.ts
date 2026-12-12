@@ -60,5 +60,10 @@ export function mountPhone({ drawer, onShow, onPhone }: PhoneOpts) {
   select.addEventListener('change', show);
   const query = typeof matchMedia === 'function' ? matchMedia(PHONE_QUERY) : null;
   query?.addEventListener('change', event => setPhone(event.matches));
-  return { el, setPhone, init() { if (query) setPhone(query.matches); } };
+  return { el, setPhone, open(id: DrawerTab) {
+    if (!phone) { drawer.select(id); return; }
+    select.value = id;
+    show();
+    el.scrollIntoView({ block: 'start' });
+  }, init() { if (query) setPhone(query.matches); } };
 }

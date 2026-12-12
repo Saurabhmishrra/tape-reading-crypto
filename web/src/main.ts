@@ -5,10 +5,10 @@ import '@fontsource/space-grotesk/700.css';
 import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
 import './ui/styles.css';
-import { VENUES } from './config';
+import { VENUES, matchesScope, type MarketScope } from './config';
 import { createStore } from './app/state';
 import { detectHits } from './app/hits';
-import { DATA_POLL_MS, loadRemote } from './data/remote';
+import { DATA_POLL_MS, freshWalletSnapshot, loadRemote, visibleLevels } from './data/remote';
 import { HeatHistory } from './data/heatHistory';
 import { depthWindows, fetchBookMinutes, fetchSharedDepth, minuteWindows, SHARED_DEPTH_COINS } from './data/sharedDepth';
 import { isGraderCoin, loadMarketCatalog, MARKET_REFRESH_MS, marketFor, rememberMarket, type MarketCatalog } from './data/markets';
@@ -22,9 +22,10 @@ import { mountDrawer } from './ui/drawer';
 import { mountFooter } from './ui/footer';
 import { mountMusic } from './ui/music';
 import { mountChartControls } from './ui/map/controls';
+import { mountBehaviour } from './ui/lab/behaviour';
 import { mountLab } from './ui/lab/lab';
 import { MapRenderer } from './ui/map/renderer';
-import { isLiqCoin, parseLiqMapCached } from './ui/map/liqmap';
+import { isLiqCoin, parseLiqMapCached, syntheticLiqMap } from './ui/map/liqmap';
 import { mountBookLadder } from './ui/rail/bookLadder';
 import { TapeList } from './ui/rail/tapeList';
 import { mountResearch } from './ui/research';
@@ -80,8 +81,20 @@ eventsCell.setAttribute('aria-label', 'Events');
 rail.append(ladderCell, tapeCell, eventsCell);
 const bottomBar = document.createElement('div');
 bottomBar.className = 'bottom-bar';
-bottomBar.append(drawer.el, mountMusic(), mountFooter());
-app.append(top.el, nearest, mapCell, panesCell, rail, phone.el, bottomBar);
+bottomBar.append(drawer.el, mountFooter());
+const audio = document.createElement('details');
+audio.className = 'audio-menu';
+audio.innerHTML = '<summary>Audio</summary><div class="audio-panel"></div>';
+audio.querySelector('.audio-panel')!.append(top.el.querySelector('.sound')!, mountMusic());
+top.el.append(audio);
+document.addEventListener('pointerdown', e => { if (!audio.contains(e.target as Node)) audio.open = false; });
+audio.addEventListener('keydown', e => { if (e.key === 'Escape') audio.open = false; });
+app.classList.toggle('demo-mode', demoMode);
+const nearPanel = document.createElement('details');
+nearPanel.className = 'nearest-panel';
+nearPanel.innerHTML = '<summary>Nearest levels</summary>';
+nearPanel.append(nearest);
+app.append(top.el, mapCell, panesCell, nearPanel, rail, phone.el, bottomBar);
 
 const canvas = mapCell.querySelector<HTMLCanvasElement>('canvas')!;
 canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simulated orders and trades'
@@ -91,18 +104,74 @@ const cvd = mountCvdPanes(panes, { demo: demoMode });
 const oiVenues = mountOiVenues(panes.tableHost, { demo: demoMode });
 const positioning = mountPositioningPanes(panes, { demo: demoMode });
 phone.init();
+const inspector = mountBehaviour(drawer.panel('lab'), store, demoMode, (id, at, venue) => {
+  phone.open('replay');
+  void research.replayAt(id, at, venue);
+});
+function inspectLevel(id?: string) {
+  const level = store.get().gradedLevels.find(l => l.id === id);
+  if (!level) return;
+  phone.open('lab');
+  inspector.pin(level);
+}
+app.addEventListener('level:inspect', e => inspectLevel((e as CustomEvent<string>).detail));
+app.addEventListener('click', e => inspectLevel((e.target as Element).closest<HTMLElement>('[data-level-id]')?.dataset.levelId));
+app.addEventListener('keydown', e => {
+  const id = (e.target as HTMLElement).dataset.levelId;
+  if (id && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); inspectLevel(id); }
+});
 mountBookLadder(ladderCell, store);
 new TapeList(tapeCell, store, 'trades');
 new TapeList(eventsCell, store, 'events');
 const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');
 const chart = mountChartControls(mapCell, map, demoMode, panes.root.querySelector<HTMLElement>('.axis-legend-host'));
 canvas.addEventListener('map:zoom', chart.clearRangeSelection);
+let scope: MarketScope = 'all';
+const scopeBar = document.createElement('div');
+scopeBar.className = 'scope-tools';
+scopeBar.innerHTML = `<label>Live <select aria-label="Live heat, tape and ladder">
+  <option value="all">Both</option><option value="spot">Spot</option><option value="perp">Perp</option>
+  </select></label><span></span>`;
+const scopeChoice = scopeBar.querySelector('select')!;
+const contributors = scopeBar.querySelector('span')!;
+if (!demoMode) mapCell.insertBefore(scopeBar, mapCell.querySelector('.map-plot'));
+function showScope() {
+  const archived = !map.followsLive();
+  const names = VENUES.filter(v => matchesScope(v.id, scope)
+    && store.get().statuses.some(s => s.id === v.id && s.state === 'up')).map(v => v.label);
+  for (const opt of scopeChoice.options) opt.disabled = archived && opt.value !== 'all';
+  const note = archived ? 'Archive available in Both only' : scope === 'all' ? 'Combined archive' : 'Live only';
+  const label = note + ' · Live books · ' + (names.join(' · ') || 'Waiting for depth');
+  if (label !== contributors.textContent) {
+    contributors.textContent = label;
+    contributors.title = label;
+  }
+}
+scopeChoice.addEventListener('change', () => {
+  scope = scopeChoice.value as MarketScope;
+  worker?.postMessage({ kind: 'scope', scope } satisfies WorkerIn);
+  store.set({ marketScope: scope, ladderVenue: 'all', ladder: null, tapePrints: [], tapeNotes: [], hits: [], sweeps: [], absorbs: [], walls: [] });
+  map.resetDepth();
+  map.setFeedAvailable(false);
+  lastObservedDepth = null;
+  gradeLevels();
+  showScope();
+  if (scope === 'all') loadDepth(store.get().coin, store.get().epoch);
+});
+scopeChoice.title = 'Filters heat, tape and ladder. Candle source, CVD, wallet overlays and recording stay independent.';
+store.on('statuses', showScope);
+let following = map.followsLive();
+window.addEventListener('map:view', () => {
+  if (following !== map.followsLive()) { following = map.followsLive(); showScope(); }
+});
+showScope();
+
 // The candle size follows the view (range buttons, wheel zoom, the first short candles arriving).
 window.addEventListener('map:view', () => {
   const size = candleSizeLabel(map.candleMs());
   if (size === candleSize) return;
   candleSize = size;
-  if (demoMode) chart.setSource(`Demo · ${size}`);
+  if (demoMode) chart.setSource(`Demo · ${size} candles`);
   else showSource(null);
 });
 store.on('hits', hits => map.setHits(hits));
@@ -124,8 +193,11 @@ let lastObservedDepth: number | null = null;
 let openedMarketAt = Date.now();
 let catalog: MarketCatalog | null = null;
 
+let walletLevelsFresh = false;
 function tick() {
   const now = Date.now();
+  // Retire expired clusters and the ladder even while fetches fail or keep returning the same bundle.
+  if (!demoMode && walletLevelsFresh !== freshWalletSnapshot(store.get().remote?.levels, now)) gradeLevels();
   top.tick(now, profile?.[utcHourOfWeek(now)] ?? null);
 }
 
@@ -138,14 +210,15 @@ function showSource(quoted: VenueId | null) {
   const id = candleVenue ?? store.get().referenceVenue ?? quotedBy;
   if (!id) return;
   const label = VENUES.find(v => v.id === id)?.label ?? id;
-  chart.setSource(candleVenue ? `${label} · ${candleSize}` : label);
+  chart.setSource(candleVenue ? `${label} · ${candleSize} candles` : label);
 }
 
 function gradeLevels() {
   const { coin, remote, lastPx, walls, reference, device } = store.get();
   const snapshot = remote?.levels?.coins[coin];
   const px = lastPx || snapshot?.price || 0;
-  const levels = demoMode ? demoLevels : snapshot?.levels ?? [];
+  walletLevelsFresh = freshWalletSnapshot(remote?.levels, Date.now());
+  const levels = demoMode ? demoLevels : visibleLevels(snapshot?.levels ?? [], walletLevelsFresh);
   const mapWalls: Level[] = [];
   for (const wall of walls) {
     const side = wall.side === 'bid' ? 'support' : 'resistance';
@@ -166,10 +239,10 @@ store.on('gradedLevels', graded => {
   const price = graderPrice || marketFor(coin)?.price || 0;
   map.setLevels(graded, price);
   if (!demoMode) {
-    const levels = remote?.levels;
+    const levels = walletLevelsFresh ? remote?.levels : null;
     map.setLiqSupported(isLiqCoin(coin));
     map.setLiqMap(isLiqCoin(coin) ? parseLiqMapCached(levels?.coins[coin]?.map) : null,
-      levels?.coins[coin]?.coverage?.share ?? null, levels?.generated_ms ?? null);
+      levels?.coins[coin]?.coverage?.share ?? null, levels?.snapshot_ms ?? null);
   }
   if (!demoMode && price > 0 && !lastPx && !candleVenue) {
     chart.setQuote(coin, price);
@@ -188,10 +261,10 @@ async function restoreSharedDepth(after: number | null = null) {
   if (!SHARED_DEPTH_COINS.some(market => market === coin)) return;
   for (const range of depthWindows(Date.now(), after)) {
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (store.get().epoch !== epoch) return;
+      if (scope !== 'all' || store.get().epoch !== epoch) return;
       try {
         const columns = await fetchSharedDepth(coin, range.after, range.until);
-        if (store.get().epoch !== epoch) return;
+        if (scope !== 'all' || store.get().epoch !== epoch) return;
         map.restoreColumns(columns);
         break;
       } catch {
@@ -205,10 +278,10 @@ async function restoreSharedDepth(after: number | null = null) {
 async function restoreBookMinutes(coin: Coin, epoch: number, after: number | null = null) {
   if (demoMode || !SHARED_DEPTH_COINS.some(market => market === coin)) return;
   for (const range of minuteWindows(Date.now(), after)) {
-    if (store.get().epoch !== epoch) return;
+    if (scope !== 'all' || store.get().epoch !== epoch) return;
     try {
       const columns = await fetchBookMinutes(coin, range.after, range.until);
-      if (store.get().epoch !== epoch) return;
+      if (scope !== 'all' || store.get().epoch !== epoch) return;
       map.restoreMinutes(columns);
     } catch { /* no coarse layer this round */ }
   }
@@ -218,6 +291,15 @@ setInterval(() => {
   const { coin, epoch } = store.get();
   void restoreBookMinutes(coin, epoch, map.lastMinute());
 }, 300_000);
+
+function loadDepth(coin: Coin, request: number) {
+  if (scope !== 'all') return;
+  void restoreSharedDepth().then(() => restoreBookMinutes(coin, request));
+  void Promise.resolve(heatHistory?.read(coin)).then(columns => {
+    if (scope !== 'all' || request !== store.get().epoch) return;
+    map.restoreColumns(columns?.filter(column => column.bin === binFor(coin)) ?? []);
+  }).catch(() => { heatHistory = null; });
+}
 
 function setCoin(next: Coin) {
   if (next === store.get().coin && store.get().epoch) return;
@@ -246,7 +328,7 @@ function setCoin(next: Coin) {
   venues.reset();
   research.setCoin(coin);
   chart.setQuote(coin, null);
-  chart.setSource(demoMode ? `Demo · ${candleSize}` : 'Connecting');
+  chart.setSource(demoMode ? `Demo · ${candleSize} candles` : 'Connecting');
   gradeLevels();
   tick();
   if (demoMode) {
@@ -254,13 +336,10 @@ function setCoin(next: Coin) {
     return;
   }
   worker?.postMessage({ kind: 'setCoin', coin, ...(market ? { market } : {}) } satisfies WorkerIn);
+  worker?.postMessage({ kind: 'scope', scope } satisfies WorkerIn);
   // The worker builds a new market with the ladder on 'all'; put the user's choice back.
   worker?.postMessage({ kind: 'ladderVenue', venue: store.get().ladderVenue } satisfies WorkerIn);
-  void restoreSharedDepth().then(() => restoreBookMinutes(coin, request));
-  void Promise.resolve(heatHistory?.read(coin)).then(columns => {
-    if (request !== store.get().epoch) return;
-    map.restoreColumns(columns?.filter(column => column.bin === binFor(coin)) ?? []);
-  }).catch(() => { heatHistory = null; });
+  loadDepth(coin, request);
   const candleFeed = REFERENCE_ORDER.find(v => !market || market.feeds[v]);
   if (!candleFeed) return;
   const wire = market?.feeds[candleFeed]?.wire ?? coin;
@@ -289,7 +368,6 @@ async function refreshMarkets() {
 async function startDemo(active: Coin, request: number) {
   clearInterval(demoTimer);
   const { synthetic, SYNTH_LIVE_START, demoLiveScorecard } = await import('./dev/synthetic');
-  const { syntheticLiqMap } = await import('./ui/map/liqmap');
   if (request !== store.get().epoch) return;
   const data = synthetic(1);
   const scale = active === 'ETH' ? .035 : 1;
@@ -338,11 +416,14 @@ function wireWorker() {
   worker.onmessage = ({ data }: MessageEvent<WorkerOut>) => {
     const coin = store.get().coin;
     if (data.coin !== coin) return;
+    // Reference candles, paired CVD lanes, recording and research run independently of the display filter.
+    if (data.kind !== 'lanes' && (data.scope ?? 'all') !== scope) return;
     switch (data.kind) {
       case 'column': {
         const previous = lastObservedDepth;
         lastObservedDepth = Math.max(previous ?? 0, data.col.t);
         map.pushColumn(data.col);
+        if (scope !== 'all') break;
         void heatHistory?.save(coin, data.col).catch(() => { heatHistory = null; });
         // Bridge both dropped live columns and the seconds spent connecting after an initial archive load.
         if (previous === null || data.col.t - previous > 5000) restoreSharedDepth(previous ?? openedMarketAt - 2000);
@@ -385,7 +466,7 @@ function wireWorker() {
       case 'status': {
         store.set({ statuses: data.venues, referenceVenue: data.reference });
         showSource(data.reference);
-        map.setFeedAvailable(data.venues.some(v => v.state === 'up'));
+        map.setFeedAvailable(data.venues.some(v => v.state === 'up' && matchesScope(v.id, scope)));
         break;
       }
       case 'flow':
@@ -407,10 +488,7 @@ async function refreshRemote() {
   const gradesChanged = remote.scorecard?.generated_ms !== previous?.scorecard?.generated_ms;
   const levelsChanged = remote.levels?.generated_ms !== previous?.levels?.generated_ms;
   if (gradesChanged || remote.sourceBase !== previous?.sourceBase) lab.setLive(remote.scorecard, remote.sourceBase);
-  if (levelsChanged) {
-    worker?.postMessage({ kind: 'levels', levels: remote.levels?.coins[store.get().coin]?.levels ?? [] } satisfies WorkerIn);
-  }
-  if (gradesChanged || levelsChanged) gradeLevels();
+  if (gradesChanged || levelsChanged || remote.sourceBase !== previous?.sourceBase) gradeLevels();
   tick();
   setTimeout(() => void refreshRemote(), DATA_POLL_MS);
 }

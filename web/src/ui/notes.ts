@@ -75,11 +75,16 @@ export function renderNotes(panel: HTMLElement, ref: Scorecard | null, offline =
       <ul>
         <li>A level counts as approached when price comes within 0.3% of it.</li>
         <li>Each real level gets 3 placebo levels at ±20% of the same distance from price, tracked the same way.</li>
-        <li>The outcome is read over the next 60 minutes: did the level hold, or was it broken?</li>
+        <li>A hold includes a 0.3% reversal before price reaches the level. The live grader checks the 60 minutes after the approach candle. Even a recorded touch within 0.05% does not establish a fill.</li>
+        <li>A reversal needs prices in a known order. The high and low of one minute alone cannot confirm it. The live sample starts with this rule.</li>
+        <li>Click a level for its source, distance, observation age and family sample. Level behaviour compares first reactions in complete groups. The touch-only view changes the denominator and can select different approaches in the two samples.</li>
+        <li>A sweep and reclaim in the Lab is a price recovery after a break. Tape sweeps describe rapid trading across prices. The two can occur independently.</li>
+        <li>Wallet levels expire after 15 minutes. Stop and take-profit estimates require an exit order and a matching position. Coverage can fall between wallet polls. The Venues panel reports recent order checks separately from the share of open interest. Stops and liquidations can refer to the same position.</li>
+        <li>A sweep requires same-side trades moving through prices on a single venue within 100 ms. A large trade at one price remains a print.</li>
         <li>The difference in held rate (real minus placebo) gets a 95% interval from a 6-hour block bootstrap, which resamples whole 6-hour windows so neighbouring episodes are not counted as independent.</li>
         <li>The oldest 70% of six-hour blocks are the discovery set and the newest 30% are held out. A result is exploratory when the discovery interval excludes 0.</li>
         <li>A grade needs n ≥ 20 pairs. With fewer, the page says "collecting n of 20" and shows no number.</li>
-        <li>Confirmation discards overlapping outcomes and leaves a six-hour gap between discovery and holdout. At least five UTC days of held-out outcomes must pass a one-sided t-test in the discovery direction, with variance inflation for serial dependence and Holm correction across exploratory rows. The map uses the historical reference grade until a live result is confirmed.</li>
+        <li>Confirmation discards overlapping outcomes and leaves a six-hour gap between discovery and holdout. At least five UTC days of held-out outcomes must pass a one-sided t-test in the discovery direction, with variance inflation for serial dependence and Holm correction across exploratory rows. Historical results stay neutral on the map. The Lab shows their direction and sample size.</li>
       </ul>
     </section>
     <section><h3>Visitor settings</h3><p>Tape uses a random browser ID to count unique viewers. <a href="./analytics.html">Manage analytics for this browser</a></p></section>`;

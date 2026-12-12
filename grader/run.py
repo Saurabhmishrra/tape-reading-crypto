@@ -11,7 +11,8 @@ import time
 from . import config as cfg, store
 from .contract import COINS, validate
 from .discover import listen_trades
-from .episodes import EpisodeBook
+from .episodes import EpisodeBook, current_rows
+from .behaviour import behaviour
 from .hlapi import DeadlineExceeded, InfoClient, stream_leaderboard
 from .hlmap import build_clusters, build_map, classify_orders, coverage, parse_pnl, parse_positions
 from .pivots import levels_at, make_level
@@ -119,7 +120,14 @@ def poll_wallets(client, registry, now_ms, deadline, clock, errors, weight_budge
             if order_attempts >= order_cap:
                 orders.clear()
             else:
-                poll("orders", orders.popleft())
+                if (order_attempts + 1) % cfg.ORDER_ROTATE_EVERY == 0:
+                    # Reserve the same fraction in the scheduled fallback as in the live tracker.
+                    holders = (a for a in orders if registry.wallets[a]["positions"])
+                    addr = min(holders, key=lambda a: registry.wallets[a]["order_ms"] or -1, default=orders[0])
+                    orders.remove(addr)
+                else:
+                    addr = orders.popleft()
+                poll("orders", addr)
         if pnls and not stopped:
             poll("pnl", pnls.popleft())
     return wallets_polled, orders_polled
@@ -300,6 +308,10 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
         latest["coins"][coin] = {"price": prices[coin], "coverage": shares[coin], "levels": levels,
                                  "map": liq_maps[coin]}
         history = snapshots.get(coin, [])
+        # Old snapshots could contain unmatched entry triggers or expired positions.
+        if previous["snapshots"].get("cluster_rules") != 2:
+            for snap in history:
+                snap["levels"] = [lv for lv in snap["levels"] if lv["type"] not in cfg.CLUSTER_TYPES]
         if backfill_days and coin not in watermarks:
             history = historical_snapshots(coin, first, minute, daily)
         if not history or snapshot_ms > history[-1]["snapshot_ms"]:
@@ -310,7 +322,8 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
         prior = next((c for c in reversed(minute) if c[0] < first), None)
         if coin not in book.last_close and prior:
             book.last_t[coin], book.last_close[coin] = prior[0], prior[4]
-        closed.extend(book.process(coin, process, history))
+        paths = stream.paths(coin, first, candle_end) if tracked and hasattr(stream, "paths") else None
+        closed.extend(book.process(coin, process, history, paths))
         candles_processed += len(process)
         if process:
             watermarks[coin] = process[-1][0]
@@ -326,7 +339,8 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
             rows_by_id[row["id"]] = row
     rows = list(rows_by_id.values())
     outputs = {}
-    grades = scorecard(rows, candle_end, cfg.WINDOW_DAYS)
+    eligible = current_rows(rows)
+    grades = scorecard(eligible, candle_end, cfg.WINDOW_DAYS)
     grades["generated_ms"] = now_ms
     for key, payload in (("levels_latest", latest), ("scorecard", grades)):
         if issues := validate(key, payload):
@@ -350,9 +364,11 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
     outputs["meta"] = meta
     if "levels_latest" in outputs and "scorecard" in outputs:
         outputs["bundle"] = {"version": 1, "run_ms": now_ms, "meta": meta,
-                             "levels": outputs["levels_latest"], "scorecard": outputs["scorecard"]}
+                             "levels": outputs["levels_latest"], "scorecard": outputs["scorecard"],
+                             "behaviour": behaviour(eligible, candle_end),
+                             "order_coverage": registry.order_coverage(snapshot_ms, COINS)}
     state = {"registry": registry.to_state(), "episodes": book.to_state(),
-             "snapshots": {"coins": snapshots}, "watermark": {"coins": watermarks, "gaps": recent_gaps}, "rows": rows}
+             "snapshots": {"coins": snapshots, "cluster_rules": 2}, "watermark": {"coins": watermarks, "gaps": recent_gaps}, "rows": rows}
     store.save(data_dir, state, outputs)
     return meta
 

@@ -11,7 +11,7 @@ export const COINS: Coin[] = ['BTC', 'ETH'];
 /** The tape's size chip per coin: prints at or above this are the ones worth keeping longer. */
 export const CHIP_USD = (coin: Coin) => coin === 'BTC' ? 25_000 : 10_000;
 
-// Strip lane order: perps first, then spot. Deribit perp, Kraken and Bitfinex join in Task 24.
+// The CVD archive uses this order for its venue bit mask.
 export const VENUES: { id: VenueId; label: string; kind: VenueKind; quote: VenueQuote }[] = [
   { id: 'binance_perp', label: 'Binance perp', kind: 'perp', quote: 'USDT' },
   { id: 'bybit_perp', label: 'Bybit perp', kind: 'perp', quote: 'USDT' },
@@ -27,11 +27,15 @@ export const VENUES: { id: VenueId; label: string; kind: VenueKind; quote: Venue
   { id: 'bitfinex_spot', label: 'Bitfinex', kind: 'spot', quote: 'USD' },
 ];
 
+export type MarketScope = 'all' | VenueKind;
+const kinds = new Map(VENUES.map(v => [v.id, v.kind]));
+export const matchesScope = (venue: VenueId, scope: MarketScope) => scope === 'all' || kinds.get(venue) === scope;
+
 export const LEVEL_TYPES: LevelType[] = [
   'liq_cluster', 'stop_cluster', 'forced_flow', 'tp_cluster', 'stop_pool', 'pivot', 'round', 'wall',
 ];
 
-export const MIN_PAIRS = 20;
+export const TAPE_LIMITS = { tapePrints: 400, bigPrints: 120 } as const;
 export const STALE_AFTER_MIN = 15;
 export const DATA_BASE = 'https://raw.githubusercontent.com/Saurabhmishrra/tape-reading-crypto/refs/heads/data';
 export const DRAWER_DEFAULT_FRAC = 0.38;

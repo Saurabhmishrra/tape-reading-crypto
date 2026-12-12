@@ -56,7 +56,8 @@ class BuildMapTests(unittest.TestCase):
              trig("tp", "short", 46500, 2e6), trig("tp", "short", 48500, 9e6),
              trig("stop", "long", 60000, 9e6),                                          # out of range
              trig("stop", "long", 46000, 1e6, coin="ETH")]
-        m = self.build({"a": wallet(triggers=t)})
+        m = self.build({"a": wallet((200, 47000, None, 9.4e6), t),
+                        "b": wallet((-200, 47000, None, 9.4e6), t)})
         self.assertEqual((sum(m["long_stop"]), sum(m["short_stop"])), (5e6, 4e6))
         self.assertEqual((sum(m["long_tp"]), sum(m["short_tp"])), (3e6, 2e6))
         self.assertEqual(m["long_stop"][int((46000 - m["p0"]) // 25)], 5e6)

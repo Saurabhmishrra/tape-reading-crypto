@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VENUES } from '../src/config';
-import { OI_SAMPLE_MS, OiHistory } from '../src/data/positioning';
+import { OI_SAMPLE_MS, OiHistory, oiSplit } from '../src/data/positioning';
 import type { MarketEntry } from '../src/data/markets';
 import type { DerivativeContext } from '../src/research/types';
 import { buildOiSpec, mountPositioningPanes } from '../src/ui/panes/positioningPanes';
@@ -19,13 +19,21 @@ const contexts = (at: number, offset = 0): DerivativeContext[] => perps.map(({ i
 beforeEach(() => localStorage.clear());
 
 describe('aggregate open interest', () => {
+  it('separates a mark-only move and hides attribution across basket changes or legacy points', () => {
+    const a = { t: T0, usd: 50000000, legs: { x: [1000, 50000] as [number, number] } };
+    expect(oiSplit(a, { t: T0 + STEP, usd: 50500000, legs: { x: [1000, 50500] } }))
+      .toEqual({ quantity: 0, price: 500000 });
+    expect(oiSplit(a, { ...a, legs: { y: [1000, 50000] } })).toBeNull();
+    expect(oiSplit(a, { ...a, legs: undefined })).toBeNull();
+  });
+
   it('adds one-sided USD notional for all six perps and keeps the five-minute change', () => {
     const history = new OiHistory('BTC', undefined, T0);
     for (let i = 0; i <= 5; i++) history.observe(contexts(T0 + i * MIN, i), T0 + i * MIN);
     const spec = buildOiSpec(history.view());
     expect(spec.title).toBe('Open interest · 6/6 perps');
     expect(spec.bars).toEqual([{ t: T0 + STEP, v: 300 }]);
-    expect(spec.hoverText!(null)).toBe('$510 · +$300 5m');
+    expect(spec.hoverText!(null)).toBe('$510 · +$300 5m · Size +$300 · Mark +$0');
     expect(spec.barBand).toBeCloseTo(0.35);
     expect(spec.barTone).toBe('grey');
   });
@@ -73,7 +81,7 @@ describe('aggregate open interest', () => {
     expect(buildOiSpec(history.view()).title).toBe('Open interest · 2/2 perps');
     expect(history.view().latest?.usd).toBe(50);
     const reloaded = new OiHistory('BTC', market, T0 + MIN);
-    expect(reloaded.view().history).toEqual([{ t: T0, usd: 50 }]);
+    expect(reloaded.view().history).toEqual(history.view().history);
     expect(reloaded.view().latest).toBeNull();
     reloaded.observe(contexts(T0), T0 + 4 * MIN);
     expect(buildOiSpec(reloaded.view()).title).toBe('Open interest · 0/2 perps');

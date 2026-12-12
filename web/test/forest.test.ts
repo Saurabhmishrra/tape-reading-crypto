@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
+import { PALETTE } from '../src/ui/map/palette';
 import { canShare, forestRows, renderForest } from '../src/ui/lab/forest';
 import type { ScoreRow, Scorecard } from '../src/types';
 
@@ -24,6 +25,13 @@ describe('forestRows', () => {
     const rows = forestRows(null, ref, F);
     expect(rows.length).toBe(7);
     expect(rows.every((r) => r.source === 'ref')).toBe(true);
+  });
+  it('keeps historical signals neutral even when the original sample marked them confirmed', () => {
+    const rows = forestRows(card('grader', [row({})]), ref, F);
+    const svg = renderForest(rows, { width: 960 });
+    const color = (source: string) => svg.querySelector('g.' + source + ' .dot')!.getAttribute('fill');
+    expect(color('ref')).toBe(PALETTE.muted);
+    expect(color('live')).toBe(PALETTE.breaks);
   });
   it('follows the type order', () => {
     expect(forestRows(null, ref, F).map((r) => r.type)).toEqual(

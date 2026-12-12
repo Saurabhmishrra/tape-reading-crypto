@@ -1,5 +1,5 @@
 import type { Coin } from '../types';
-import { decode, liq, trade, positive, type BookMsg, type Channels, type FeedEvent, type Order, type Wire } from './types';
+import { bookSides, bookNumber, decode, liq, trade, positive, type BookMsg, type Channels, type FeedEvent, type Order, type Wire } from './types';
 
 const venue = 'deribit_perp';
 const instrument = (coin: Coin) => `${coin}-PERPETUAL`;
@@ -28,7 +28,7 @@ function levels(rows: unknown, linear: boolean): Order[] {
   const out: Order[] = [];
   for (const row of rows) {
     if (!Array.isArray(row)) continue;
-    const price = Number(row[1]), amount = row[0] === 'delete' ? 0 : Number(row[2]);
+    const price = bookNumber(row[1]), amount = row[0] === 'delete' ? 0 : bookNumber(row[2]);
     if (positive(price) && Number.isFinite(amount) && amount >= 0) out.push([price, linear ? amount : amount / price]);
   }
   return out;
@@ -45,7 +45,7 @@ export function parse(raw: string, { coin, linear = false }: { coin: Coin; linea
   if (typeof channel !== 'string' || !data) return [];
   if (channel === `book.${instrument(coin)}.100ms` && !Array.isArray(data) && (data.type === 'snapshot' || data.type === 'change')) {
     return [{ kind: data.type === 'snapshot' ? 'snapshot' : 'delta', venue, coin, t: +data.timestamp,
-      seq: +data.change_id, prevSeq: +data.prev_change_id, bids: levels(data.bids, linear), asks: levels(data.asks, linear) } as BookMsg];
+      seq: +data.change_id, prevSeq: +data.prev_change_id, ...bookSides(data.bids, data.asks, 1, levels(data.bids, linear), levels(data.asks, linear)) } as BookMsg];
   }
   if (channel !== `trades.${instrument(coin)}.100ms` || !Array.isArray(data)) return [];
   return data.flatMap(d => {

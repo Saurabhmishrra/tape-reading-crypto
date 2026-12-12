@@ -1,6 +1,6 @@
 // Adapted from tape_reader/normalize.py and tape_reader/feeds.py
 import type { Coin } from '../types';
-import { decode, jsonAt, liq, orders, positive, trade, type BookMsg, type Channels, type FeedEvent } from './types';
+import { bookSides, decode, jsonAt, liq, positive, trade, type BookMsg, type Channels, type FeedEvent } from './types';
 
 export type OkxVenue = 'okx_perp' | 'okx_spot';
 const instrument = (coin: Coin, venue: OkxVenue = 'okx_perp') => venue === 'okx_spot' ? `${coin}-USDT` : `${coin}-USDT-SWAP`;
@@ -34,7 +34,7 @@ export function parse(raw: string, { coin, scale, venue = 'okx_perp' }: { coin: 
   }
   if (m.arg.channel === 'books' && (m.action === 'snapshot' || m.action === 'update')) {
     return m.data.map((d): BookMsg => ({ kind: m.action === 'snapshot' ? 'snapshot' : 'delta', venue, coin,
-      t: +d.ts, seq: +d.seqId, prevSeq: +d.prevSeqId, bids: orders(d.bids, scale), asks: orders(d.asks, scale) }));
+      t: +d.ts, seq: +d.seqId, prevSeq: +d.prevSeqId, ...bookSides(d.bids, d.asks, scale) }));
   }
   return [];
 }
@@ -54,5 +54,5 @@ export async function fullBook(coin: Coin, scale: number): Promise<BookMsg> {
   const data = response.data?.[0];
   if (!data) throw new Error('OKX full book unavailable');
   return { kind: 'snapshot', venue: 'okx_perp', coin, t: +data.ts, source: 'rest',
-    bids: orders(data.bids, scale), asks: orders(data.asks, scale) };
+    ...bookSides(data.bids, data.asks, scale) };
 }

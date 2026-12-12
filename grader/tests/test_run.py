@@ -65,6 +65,32 @@ class RunTests(unittest.TestCase):
         self.run_grader(NOW + 65 * MINUTE_MS)
         self.assertTrue(load(self.data)["rows"])
 
+    def test_legacy_rows_are_archived_but_excluded_after_upgrade(self):
+        self.run_grader(backfill_days=2)
+        state = load(self.data)
+        from grader.tests.test_episodes import start
+        pending = start()[0].to_state()["active"]
+        for item in pending:
+            item["open_ms"] = NOW - MINUTE_MS
+            item["ends_ms"] = NOW + 59 * MINUTE_MS
+        state["episodes"]["active"] = pending
+        for r in [*state["rows"], *state["episodes"]["active"]]:
+            r["id"] = r["id"].removeprefix("v2:")
+            if r["parent_id"]:
+                r["parent_id"] = r["parent_id"].removeprefix("v2:")
+        ids = {r["id"] for r in state["rows"]}
+        self.assertTrue(ids)
+        active = {e["id"] for e in state["episodes"]["active"]}
+        self.assertTrue(active)
+        state["snapshots"].pop("cluster_rules")
+        save(self.data, state, {})
+        self.run_grader(NOW + MINUTE_MS)
+        saved = load(self.data)
+        self.assertTrue(ids <= {r["id"] for r in saved["rows"]})
+        self.assertTrue(active <= {r["id"] for r in saved["rows"] if r["status"] == "stale"})
+        self.assertEqual(json.loads((self.data / "scorecard.json").read_text())["rows"], [])
+        self.assertEqual(saved["snapshots"]["cluster_rules"], 2)
+
     def test_backfill_excludes_forming_and_creates_pivot_and_round_rows(self):
         self.run_grader(backfill_days=3)
         state = load(self.data)

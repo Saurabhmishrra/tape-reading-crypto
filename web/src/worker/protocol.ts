@@ -1,4 +1,4 @@
-import type { Coin, Candle, GridColumn, Level, Liq, Scorecard, Trade, VenueId } from '../types';
+import type { Coin, Candle, GridColumn, Liq, Scorecard, Trade, VenueId } from '../types';
 import type { Order } from '../feeds/types';
 import type { VenueQuality } from '../quality/metrics';
 import type { FlowRow } from '../research/flow';
@@ -15,13 +15,15 @@ import type { MarketEntry } from '../data/markets';
  * earlier item.
  */
 export type { Absorb, Sweep };
-export type WorkerIn = { kind: 'start' | 'setCoin'; coin: Coin; market?: MarketEntry } | { kind: 'levels'; levels: Level[] }
+import type { MarketScope } from '../config';
+export type WorkerIn = { kind: 'start' | 'setCoin'; coin: Coin; market?: MarketEntry }
   | { kind: 'record'; on: boolean } | { kind: 'visibility'; hidden: boolean }
+  | { kind: 'scope'; scope: MarketScope }
   | { kind: 'ladderVenue'; venue: VenueId | 'all' };
 export interface DepthQuote { venue: VenueId; bids: Order[]; asks: Order[]; t: number }
 export type FeedStatus = { id: VenueId; state: 'up' | 'gap' | 'down' | 'unlisted'; lagMs: number | null; receivedMs: number | null; exchangeMs: number | null };
 
-export type WorkerOut = { coin: Coin } & (
+export type WorkerOut = { coin: Coin; scope?: MarketScope } & (
   | { kind: 'column'; col: GridColumn }
   | { kind: 'gap'; range: [number, number] }
   | { kind: 'tick'; t: number; px: number; venue: VenueId }

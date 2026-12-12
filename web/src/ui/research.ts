@@ -376,6 +376,30 @@ export function mountResearch(flowPanel: HTMLElement, replayPanel: HTMLElement, 
   drawRecording();
 
   return {
+    async replayAt(id: string, at: number, venue: VenueId) {
+      if (demo) return;
+      const request = generation;
+      await listCaptures();
+      const session = sessions.find(s => s.session === id);
+      if (request !== generation || !session || session.start > at || session.end < at) return;
+      sessionsEl.value = id;
+      controls();
+      windows.value = '30000';
+      replayVenue.value = venue;
+      precisionLabel.hidden = venue !== 'hyperliquid_perp';
+      precision.value = 'native';
+      offset.value = String(Math.min(at + 15000, session.end));
+      endLabel.textContent = date(Number(offset.value));
+      await loadWindow();
+      if (request !== generation || !replay) return;
+      if (at < Number(cursor.min) || at > Number(cursor.max)) {
+        clearReplay();
+        replayNote.textContent = 'The retained window no longer covers this observation.';
+        return;
+      }
+      cursor.value = String(at);
+      drawReplay();
+    },
     setCoin(next: Coin) {
       coin = next;
       generation++;
