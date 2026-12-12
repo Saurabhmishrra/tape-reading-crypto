@@ -32,6 +32,17 @@ class LiveGraderTests(unittest.TestCase):
         self.assertEqual(later["watermark_ms"], meta["watermark_ms"] + 60_000)
         self.assertEqual((self.root / "current").readlink(), Path("a"))
 
+    def test_publishes_with_tracker_and_stream(self):
+        from functools import partial
+        from grader.tracker import Tracker, TradeStream
+        tracker, stream = Tracker(FakeClient()), TradeStream()
+        stream.feed({"channel": "trades", "data": [{"coin": "ETH", "sz": "1", "px": "3000",
+                                                    "users": ["0x" + "1" * 40], "time": self.now}]})
+        grade = partial(run, client=FakeClient(), listen=discover, seed=lambda: [], tracker=tracker, stream=stream)
+        meta = publish_minute(self.root, self.now, grade)
+        self.assertEqual(meta["candles_processed"], 2)
+        self.assertEqual(set(tracker.wallets), {"0x" + "1" * 40})
+
     def test_daily_wallet_seed_can_span_multiple_candles(self):
         from concurrent.futures import Future
         from unittest.mock import Mock

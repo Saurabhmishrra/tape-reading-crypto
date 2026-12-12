@@ -156,6 +156,39 @@ def _check_level(lv, path, coin, errs):
             errs.append("%s.id: %r must start with '%s'" % (path, lv["id"], prefix))
 
 
+_MAP_ARRAYS = ("long_liq", "short_liq", "long_stop", "short_stop", "long_tp", "short_tp",
+               "long_entry", "short_entry")
+_MAP_SKEW = ("long_usd", "short_usd", "long_upnl_usd", "short_upnl_usd",
+             "long_in_profit_usd", "short_in_profit_usd", "long_wallets", "short_wallets")
+_MAP_SIGNED = ("long_upnl_usd", "short_upnl_usd")
+
+
+def _check_map(m, path, errs):
+    spec = {"bin": _num, "p0": _num, "n": _int, "range": _num, "skew": lambda v: isinstance(v, dict)}
+    spec.update({k: lambda v: isinstance(v, list) for k in _MAP_ARRAYS})
+    start = len(errs)
+    _check_dict(m, spec, path, errs)
+    if len(errs) > start:
+        return
+    if m["bin"] <= 0 or m["n"] <= 0:
+        errs.append("%s: bin and n must be positive" % path)
+        return
+    steps = m["p0"] / m["bin"]
+    if abs(steps - round(steps)) > 1e-6:
+        errs.append("%s.p0: %r is not a multiple of bin %r" % (path, m["p0"], m["bin"]))
+    for key in _MAP_ARRAYS:
+        arr = m[key]
+        if len(arr) != m["n"]:
+            errs.append("%s.%s: length %d != n %d" % (path, key, len(arr), m["n"]))
+        elif not all(_int(x) and x >= 0 for x in arr):
+            errs.append("%s.%s: must be non-negative integers" % (path, key))
+    _check_dict(m["skew"], {k: _int for k in _MAP_SKEW}, path + ".skew", errs)
+    for key in _MAP_SKEW:
+        v = m["skew"].get(key)
+        if _int(v) and v < 0 and key not in _MAP_SIGNED:
+            errs.append("%s.skew.%s: must be non-negative" % (path, key))
+
+
 def _validate_levels(obj, errs):
     _check_dict(obj, {"version": _version, "generated_ms": _int, "snapshot_ms": _int,
                       "coins": lambda v: isinstance(v, dict)}, "", errs)
@@ -171,9 +204,13 @@ def _validate_levels(obj, errs):
             continue
         blk = coins[c]
         path = "coins.%s" % c
-        _check_dict(blk, {"price": _num,
-                          "coverage": ("dict", {"map_usd": _num, "oi_usd": _num, "share": _num}),
-                          "levels": lambda v: isinstance(v, list)}, path, errs)
+        # `map` is optional: older writers omit it.
+        _check_dict({k: v for k, v in blk.items() if k != "map"} if isinstance(blk, dict) else blk,
+                    {"price": _num,
+                     "coverage": ("dict", {"map_usd": _num, "oi_usd": _num, "share": _num}),
+                     "levels": lambda v: isinstance(v, list)}, path, errs)
+        if isinstance(blk, dict) and "map" in blk:
+            _check_map(blk["map"], path + ".map", errs)
         if isinstance(blk, dict) and isinstance(blk.get("levels"), list):
             for i, lv in enumerate(blk["levels"]):
                 _check_level(lv, "%s.levels[%d]" % (path, i), c, errs)

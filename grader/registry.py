@@ -12,9 +12,16 @@ class Registry:
         self.rotation = state.get("rotation", 0)
         self.seed_ms = state.get("seed_ms")
 
-    def add(self, addr, seen_ms, value=None, pnl=None):
-        wallet = self.wallets.setdefault(addr, {"seen_ms": seen_ms, "value": 0, "pnl": None, "pnl_ms": None,
-                                               "positions": {}, "position_ms": None, "triggers": [], "order_ms": None})
+    def add(self, addr, seen_ms, value=None, pnl=None, src=None):
+        """`src="stream"` marks a wallet found only on the live trade stream (it expires sooner when it holds
+        nothing). Another source seeing the wallet removes the mark."""
+        new = {"seen_ms": seen_ms, "value": 0, "pnl": None, "pnl_ms": None,
+               "positions": {}, "position_ms": None, "triggers": [], "order_ms": None}
+        if src == "stream":
+            new["src"] = "stream"
+        wallet = self.wallets.setdefault(addr, new)
+        if src != "stream" and wallet is not new:
+            wallet.pop("src", None)
         wallet["seen_ms"] = max(wallet["seen_ms"], seen_ms)
         if value is not None:
             wallet["value"] = value
@@ -71,7 +78,10 @@ class Registry:
         return out
 
     def expire(self, now_ms):
-        self.wallets = {a: w for a, w in self.wallets.items() if now_ms - w["seen_ms"] < cfg.REGISTRY_EXPIRY_MS}
+        def limit(w):
+            return cfg.STREAM_EXPIRY_MS if w.get("src") == "stream" and not w["positions"] else cfg.REGISTRY_EXPIRY_MS
+
+        self.wallets = {a: w for a, w in self.wallets.items() if now_ms - w["seen_ms"] < limit(w)}
         for addr in self.ranked()[cfg.REGISTRY_LIMIT:]:
             del self.wallets[addr]
 

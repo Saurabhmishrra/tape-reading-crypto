@@ -211,3 +211,78 @@ class RobustnessTests(unittest.TestCase):
         leftover, _ = self.poll(1000)  # 350 weight: 10 big and 7 small
         self.assertEqual(len(leftover), 17)
         self.assertEqual([notional[a] >= 1_000_000 for a in leftover], [True] * 10 + [False] * 7)
+
+
+class LiveTrackerTests(unittest.TestCase):
+    def setUp(self):
+        scratch = TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.data = Path(scratch.name) / "data"
+
+    def test_live_run_applies_stream_wallets_and_observations_and_skips_listen_and_poll(self):
+        from grader.tracker import Tracker, TradeStream
+        a, b, c = ("0x" + ch * 40 for ch in "abc")
+        stream = TradeStream()
+        stream.feed({"channel": "trades", "data": [{"coin": "BTC", "sz": "1", "px": "100000", "users": [a, b], "time": NOW}]})
+        tracker = Tracker(FakeClient(), now_ms=lambda: NOW)
+        tracker.outbox = [
+            {"kind": "positions", "addr": a, "positions": {"BTC": (1.0, 99_000.0, 95_000.0, 100_000.0)}, "ms": NOW},
+            {"kind": "orders", "addr": a, "ms": NOW, "triggers": [{"coin": "BTC", "kind": "stop", "side": "long",
+                                                                    "px": 97_000.0, "sz": 1.0, "usd": 97_000.0}]},
+            {"kind": "positions", "addr": c, "positions": {}, "ms": NOW},  # unknown to the registry: added first
+        ]
+        listened = []
+
+        async def listen(**kw):
+            listened.append(kw)
+            return set()
+
+        with patch("grader.run.poll_wallets") as poll:
+            meta = run(self.data, NOW, 30, FakeClient(), listen, seed=lambda: [], live=True, tracker=tracker, stream=stream)
+        poll.assert_not_called()
+        self.assertEqual(listened, [])
+        self.assertEqual((meta["wallets_polled"], meta["orders_polled"]), (2, 1))
+        wallets = load(self.data)["registry"]["wallets"]
+        self.assertEqual(set(wallets), {a, b, c})
+        self.assertEqual(wallets[b]["src"], "stream")
+        self.assertEqual(wallets[b]["seen_ms"], NOW)
+        self.assertEqual(wallets[a]["position_ms"], NOW)
+        self.assertEqual(wallets[a]["triggers"][0]["px"], 97_000.0)
+        self.assertEqual(set(tracker.wallets), {a, b, c})   # synced back
+        self.assertEqual(tracker.prices["BTC"], 100_000.0)
+        bundle = json.loads((self.data / "bundle.json").read_text())
+        self.assertEqual(sum(bundle["levels"]["coins"]["BTC"]["map"]["long_stop"]), 97_000)
+        self.assertEqual(sum(bundle["levels"]["coins"]["BTC"]["map"]["long_liq"]), 100_000)
+        self.assertEqual(stream.drain(), {})
+
+    def test_live_grade_client_keeps_its_own_limit_with_tracker(self):
+        from grader.hlapi import InfoClient
+        from grader.tracker import Tracker
+        fake = FakeClient()
+        limits = []
+
+        def transport(body):
+            limits.append(client.limit)
+            if body["type"] == "metaAndAssetCtxs":
+                return fake.meta_ctxs()
+            req = body["req"]
+            return fake.candles(req["coin"], req["interval"], req["startTime"], req["endTime"])
+
+        client = InfoClient(transport=transport, weight_per_min=200)
+        run(self.data, NOW, 55, client, discover, seed=lambda: [], live=True, tracker=Tracker(fake))
+        self.assertEqual(set(limits), {200})
+
+    def test_without_tracker_live_still_polls_and_listens(self):
+        with patch("grader.run.poll_wallets", return_value=(3, 1)) as poll:
+            meta = run(self.data, NOW, 30, FakeClient(), discover, seed=lambda: [], live=True)
+        poll.assert_called_once()
+        self.assertEqual((meta["wallets_polled"], meta["orders_polled"]), (3, 1))
+
+    def test_tracker_is_ignored_outside_live_mode(self):
+        from grader.tracker import Tracker
+        tracker = Tracker(FakeClient())
+        tracker.outbox = [{"kind": "positions", "addr": "0x" + "a" * 40, "positions": {}, "ms": NOW}]
+        with patch("grader.run.poll_wallets", return_value=(0, 0)) as poll:
+            run(self.data, NOW, 30, FakeClient(), discover, seed=lambda: [], tracker=tracker)
+        poll.assert_called_once()
+        self.assertEqual(len(tracker.outbox), 1)

@@ -13,7 +13,7 @@ from .contract import COINS, validate
 from .discover import listen_trades
 from .episodes import EpisodeBook
 from .hlapi import DeadlineExceeded, InfoClient, stream_leaderboard
-from .hlmap import build_clusters, classify_orders, coverage, parse_pnl, parse_positions
+from .hlmap import build_clusters, build_map, classify_orders, coverage, parse_pnl, parse_positions
 from .pivots import levels_at, make_level
 from .registry import Registry
 from .stats import scorecard
@@ -125,6 +125,21 @@ def poll_wallets(client, registry, now_ms, deadline, clock, errors, weight_budge
     return wallets_polled, orders_polled
 
 
+def apply_observations(tracker, registry):
+    """Move what the live tracker polled into the registry. Returns (positions applied, orders applied)."""
+    applied = {"positions": 0, "orders": 0}
+    for obs in tracker.drain():
+        addr = obs["addr"]
+        if addr not in registry.wallets:
+            registry.add(addr, obs["ms"], src="stream")
+        if obs["kind"] == "positions":
+            registry.record_positions(addr, obs["positions"], obs["ms"])
+        else:
+            registry.record_orders(addr, obs["triggers"], obs["ms"])
+        applied[obs["kind"]] += 1
+    return applied["positions"], applied["orders"]
+
+
 def historical_snapshots(coin, first_ms, minutes, daily):
     result = []
     last_hour = None
@@ -153,14 +168,16 @@ def missing_periods(candles, start, last):
 
 
 def run(data_dir: Path, now_ms: int, max_seconds: int = 600, client=None,
-        listen=listen_trades, backfill_days: int = 0, *, seed=stream_leaderboard, clock=time.monotonic, fast=False, live=False):
+        listen=listen_trades, backfill_days: int = 0, *, seed=stream_leaderboard, clock=time.monotonic, fast=False, live=False,
+        tracker=None, stream=None):
     data_dir = Path(data_dir)
     with store.writer_lock(data_dir):
         return _run(data_dir, now_ms, max_seconds, client or InfoClient(clock=clock),
-                    listen, max(0, backfill_days), seed, clock, fast or live, live)
+                    listen, max(0, backfill_days), seed, clock, fast or live, live, tracker, stream)
 
 
-def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clock, fast, live):
+def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clock, fast, live, tracker=None, stream=None):
+    tracked = live and tracker is not None  # the live tracker and trade stream replace the listen and poll steps
     started = clock()
     deadline = started + max_seconds
     reserve_s = 30 if live else (60 if fast else PUBLISH_RESERVE_S)
@@ -209,7 +226,9 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
             errors.append(f"leaderboard unavailable: {type(exc).__name__}")
 
     wait = min(20 if fast else cfg.DISCOVERY_SECONDS, max(0, int(poll_until - clock() - 15)))
-    if live:
+    if tracked:
+        wait = 0
+    elif live:
         wait = min(wait, 5) if now_ms // cfg.MINUTE_MS % 5 == 0 else 0
     if wait >= 5:
         heard = set()
@@ -220,24 +239,32 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
         for addr in heard:
             registry.add(addr, now_ms)
 
-    request_limit = getattr(client, "limit", cfg.WEIGHT_PER_MINUTE)
-    try:
-        if isinstance(client, InfoClient):
-            client.deadline = poll_until
-            if live:
-                # Two daily and two minute requests can cost 250 weight on a long catch-up.
-                client.limit = max(cfg.ORDER_WEIGHT, request_limit - 250)
-        budget = max(0.0, poll_until - clock()) / 60 * getattr(client, "limit", cfg.WEIGHT_PER_MINUTE)
-        wallets_polled, orders_polled = poll_wallets(client, registry, now_ms, poll_until, clock, errors, budget, live=live)
-    finally:
-        if isinstance(client, InfoClient):
-            client.limit = request_limit
-            client.deadline = deadline
+    if tracked:
+        for addr, trade_ms in (stream.drain() if stream is not None else {}).items():
+            registry.add(addr, trade_ms, src="stream")
+        wallets_polled, orders_polled = apply_observations(tracker, registry)
+    else:
+        request_limit = getattr(client, "limit", cfg.WEIGHT_PER_MINUTE)
+        try:
+            if isinstance(client, InfoClient):
+                client.deadline = poll_until
+                if live:
+                    # Two daily and two minute requests can cost 250 weight on a long catch-up.
+                    client.limit = max(cfg.ORDER_WEIGHT, request_limit - 250)
+            budget = max(0.0, poll_until - clock()) / 60 * getattr(client, "limit", cfg.WEIGHT_PER_MINUTE)
+            wallets_polled, orders_polled = poll_wallets(client, registry, now_ms, poll_until, clock, errors, budget, live=live)
+        finally:
+            if isinstance(client, InfoClient):
+                client.limit = request_limit
+                client.deadline = deadline
 
     snapshot_ms = now_ms + int((clock() - started) * 1000)
     registry.expire(snapshot_ms)
+    if tracked:
+        tracker.sync(registry, prices, snapshot_ms)
     wallets = registry.wallets_for_map(snapshot_ms)
     clusters = build_clusters(wallets, prices)
+    liq_maps = build_map(wallets, prices)
     shares = coverage(wallets, prices, oi)
     latest = {"version": 1, "generated_ms": snapshot_ms, "snapshot_ms": snapshot_ms, "coins": {}}
     snapshots = dict(previous["snapshots"].get("coins", {}))
@@ -270,7 +297,8 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
             for row in rows:
                 levels.append(make_level(coin, kind, row["edge"], prices[coin], scope=scope,
                                          lo=row["lo"], hi=row["hi"], far=row["far"], usd=row["usd"]))
-        latest["coins"][coin] = {"price": prices[coin], "coverage": shares[coin], "levels": levels}
+        latest["coins"][coin] = {"price": prices[coin], "coverage": shares[coin], "levels": levels,
+                                 "map": liq_maps[coin]}
         history = snapshots.get(coin, [])
         if backfill_days and coin not in watermarks:
             history = historical_snapshots(coin, first, minute, daily)

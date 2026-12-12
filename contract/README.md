@@ -15,6 +15,25 @@ Top level: `version`, `generated_ms` (file written), `snapshot_ms` (positions sn
 | `coins.<coin>.coverage.oi_usd` | Open interest in USD for the coin |
 | `coins.<coin>.coverage.share` | `map_usd / oi_usd` |
 | `coins.<coin>.levels` | List of Level |
+| `coins.<coin>.map` | Optional liquidation / positioning map (below); older writers omit it |
+
+Map (`coins.<coin>.map`, optional; when present every key is required and none may be added). Bin `i` covers
+`[p0 + i*bin, p0 + (i+1)*bin)`; all arrays have length `n`, whole-dollar non-negative ints:
+
+| Field | Meaning |
+|---|---|
+| `bin` | Bin width in price units (same as the cluster bin: BTC 25, ETH 2) |
+| `p0` | Low edge of bin 0, a multiple of `bin` |
+| `n` | Number of bins |
+| `range` | Bins span snapshot price x (1 +/- range), widened to whole bins |
+| `long_liq`, `short_liq` | Notional (position size x snapshot price) by liquidation price; longs only below price, shorts only above |
+| `long_stop`, `short_stop` | Stop-trigger notional that closes longs (below price) / shorts (above) |
+| `long_tp`, `short_tp` | Take-profit trigger notional that closes longs (above price) / shorts (below) |
+| `long_entry`, `short_entry` | Open notional by entry price |
+| `skew.long_usd`, `skew.short_usd` | Notional of all tracked positions in the coin (not only in range) |
+| `skew.long_upnl_usd`, `skew.short_upnl_usd` | Summed unrealised PnL, `(price - entry) x size`; may be negative |
+| `skew.long_in_profit_usd`, `skew.short_in_profit_usd` | Notional of positions whose unrealised PnL is above zero |
+| `skew.long_wallets`, `skew.short_wallets` | Wallets holding a long / short in the coin |
 
 Level:
 

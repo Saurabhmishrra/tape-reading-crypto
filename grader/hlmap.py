@@ -2,7 +2,7 @@
 """Hyperliquid position and trigger aggregation from public response data."""
 
 from collections import defaultdict
-from math import isfinite
+from math import ceil, floor, isfinite
 
 from . import config as cfg
 from .contract import COINS
@@ -136,3 +136,52 @@ def coverage(wallets, prices, oi_usd):
         oi = oi_usd.get(coin, 0.0)
         out[coin] = {"map_usd": mapped, "oi_usd": oi, "share": mapped / oi if oi else 0.0}
     return out
+
+
+MAP_KEYS = ("long_liq", "short_liq", "long_stop", "short_stop", "long_tp", "short_tp",
+            "long_entry", "short_entry")
+
+
+def build_map(wallets: dict, prices: dict[str, float]):
+    """Per-coin liquidation / trigger / entry ladder plus position skew (see contract README)."""
+    result = {}
+    for coin, price in prices.items():
+        size = cfg.CLUSTER_BIN[coin]
+        first = floor(price * (1 - cfg.MAP_RANGE) / size)
+        n = ceil(price * (1 + cfg.MAP_RANGE) / size) - first
+        arrays = {key: [0.0] * n for key in MAP_KEYS}
+        skew = {"long_usd": 0.0, "short_usd": 0.0, "long_upnl_usd": 0.0, "short_upnl_usd": 0.0,
+                "long_in_profit_usd": 0.0, "short_in_profit_usd": 0.0, "long_wallets": 0, "short_wallets": 0}
+
+        def add(key, px, usd):
+            i = int(px // size) - first
+            if 0 <= i < n:
+                arrays[key][i] += usd
+
+        for wallet in wallets.values():
+            position = (wallet.get("positions") or {}).get(coin)
+            if position:
+                qty, entry, liq, _ = position
+                side = "long" if qty > 0 else "short"
+                usd = abs(qty) * price
+                upnl = (price - entry) * qty
+                skew[side + "_usd"] += usd
+                skew[side + "_upnl_usd"] += upnl
+                skew[side + "_wallets"] += 1
+                if upnl > 0:
+                    skew[side + "_in_profit_usd"] += usd
+                add(side + "_entry", entry, usd)
+                if liq and ((qty > 0 and liq < price) or (qty < 0 and liq > price)):
+                    add(side + "_liq", liq, usd)
+            for order in wallet.get("triggers") or ():
+                if order["coin"] != coin:
+                    continue
+                kind, side, px = order["kind"], order["side"], order["px"]
+                below = (side == "long") == (kind == "stop")
+                if (below and px < price) or (not below and px > price):
+                    add(f"{side}_{kind}", px, order["usd"])
+        out = {"bin": size, "p0": float(first * size), "n": n, "range": cfg.MAP_RANGE}
+        out.update({key: [round(v) for v in vals] for key, vals in arrays.items()})
+        out["skew"] = {key: round(v) for key, v in skew.items()}
+        result[coin] = out
+    return result

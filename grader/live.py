@@ -13,10 +13,12 @@ from threading import Thread
 import time
 from urllib.parse import urlsplit
 
-from . import store
+from . import config as cfg, store
 from .health import assess
 from .hlapi import InfoClient, stream_leaderboard
+from .registry import Registry
 from .run import run
+from .tracker import Tracker, TradeStream
 
 
 class PublicHandler(SimpleHTTPRequestHandler):
@@ -93,8 +95,14 @@ def main():
     with store.writer_lock(root / "live"), ThreadPoolExecutor(max_workers=1) as pool, ThreadingHTTPServer(("", args.port), partial(
             PublicHandler, directory=str(root / "current"))) as server:
         Thread(target=server.serve_forever, daemon=True).start()
-        client = InfoClient(weight_per_min=450)
-        grade = partial(run, client=client, seed=LiveSeed(pool))
+        # The bot on this IP shares Hyperliquid's per-IP limit: grade run 200/min plus tracker 250/min = 450/min.
+        client = InfoClient(weight_per_min=cfg.GRADE_WEIGHT)
+        stream = TradeStream().start()
+        tracker = Tracker()
+        tracker.sync(Registry(store._read_json(root / "current" / "state" / "registry.json.gz", {}, compressed=True)),
+                     {}, int(time.time() * 1000))
+        tracker.start()
+        grade = partial(run, client=client, seed=LiveSeed(pool), tracker=tracker, stream=stream)
         while True:
             try:
                 # Keep the rolling limiter across ticks, while counting request weight per run.
@@ -104,6 +112,8 @@ def main():
                     logging.info("published run=%d watermark=%d candles=%d wallets=%d orders=%d",
                                  meta["run_started_ms"], meta["watermark_ms"], meta["candles_processed"],
                                  meta["wallets_polled"], meta["orders_polled"])
+                    logging.info("weight grade=%d tracker_last_60s=%d tracker=%s reconnects=%d", meta["weight_used"],
+                                 tracker.client.total, tracker.stats(), stream.reconnects)
             except Exception:
                 logging.exception("grade cycle failed")
             # Allow the exchange to finalize the candle, and skip missed ticks after overruns.
