@@ -21,6 +21,7 @@ import type { Coin, GridColumn, Level, Scorecard, VenueId } from './types';
 import { mountDrawer } from './ui/drawer';
 import { mountFooter } from './ui/footer';
 import { mountMusic, mountMusicButton } from './ui/music';
+import { WhalePin } from './ui/rail/whalePin';
 import { mountChartControls } from './ui/map/controls';
 import { mountBehaviour } from './ui/lab/behaviour';
 import { mountLab } from './ui/lab/lab';
@@ -39,6 +40,7 @@ import { mountPositioningPanes } from './ui/panes/positioningPanes';
 import { mountOiVenues } from './ui/panes/oiVenues';
 import { mountTopbar } from './ui/topbar';
 import { FillSound } from './sound/fills';
+import { HlAlgoWatch } from './algos/hlAlgoWatch';
 import { mountVenues } from './ui/venues';
 import type { WorkerIn, WorkerOut } from './worker/protocol';
 
@@ -124,6 +126,7 @@ app.addEventListener('keydown', e => {
 });
 mountBookLadder(ladderCell, store);
 new TapeList(tapeCell, store, 'trades');
+tapeCell.querySelector('.tlist')!.before(new WhalePin(store).el);
 new TapeList(eventsCell, store, 'events');
 const map = new MapRenderer(canvas, demoMode ? 'demo' : 'live');
 const chart = mountChartControls(mapCell, map, demoMode, panes.root.querySelector<HTMLElement>('.axis-legend-host'));
@@ -303,6 +306,8 @@ function loadDepth(coin: Coin, request: number) {
   }).catch(() => { heatHistory = null; });
 }
 
+const algoWatch = demoMode ? null : new HlAlgoWatch(store.get().coin, items => store.pushAlgos(items));
+
 function setCoin(next: Coin) {
   if (next === store.get().coin && store.get().epoch) return;
   const market = catalog?.markets.find(item => item.coin === next);
@@ -312,6 +317,11 @@ function setCoin(next: Coin) {
   cvd.setCoin(next);
   positioning.setCoin(next, market);
   oiVenues.setCoin(next);
+  if (algoWatch) {
+    // No catalog yet (first load) falls back to the coin's own name; a catalog market without an HL perp pauses the watch.
+    const hl = market ? market.feeds.hyperliquid_perp : { wire: next, units: 1 };
+    algoWatch.setCoin(next, hl ? hl.wire : null, hl?.units ?? 1);
+  }
   if (market && store.get().ladderVenue !== 'all' && !market.feeds[store.get().ladderVenue as VenueId]) {
     store.set({ ladderVenue: 'all' });
   }

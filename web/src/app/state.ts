@@ -5,6 +5,7 @@ import type { GradedLevel } from '../ui/map/renderer';
 import type { Wall } from '../walls/wallRegistry';
 import type { Absorb, FeedStatus, Sweep, WorkerOut } from '../worker/protocol';
 import type { Hit } from './hits';
+import type { Algo, AlgoKind } from '../engine/algos';
 
 export type Msg<K extends WorkerOut['kind']> = Extract<WorkerOut, { kind: K }>;
 
@@ -13,7 +14,8 @@ export type TapePrint = { kind: 'print' } & Trade;
 export type TapeNote =
   | ({ kind: 'sweep' } & Sweep)
   | ({ kind: 'hit' } & Hit)
-  | ({ kind: 'absorb' } & Absorb);
+  | ({ kind: 'absorb' } & Absorb)
+  | ({ kind: 'algo'; type: AlgoKind } & Omit<Algo, 'kind'>);
 export type TapeItem = TapePrint | TapeNote;
 
 /** Newest-first merge by `t` (stable: on a tie, prints come before notes), at most `limit` entries. */
@@ -116,6 +118,22 @@ export function createStore(coin: Coin = 'BTC') {
         else if (item.takerUsd >= absorbNoteUsd(state.coin)) fresh.push(note);
       }
       set({ absorbs: newest(absorbs, CAPS.absorbs), tapeNotes: addNotes(fresh, tape) });
+    },
+    /** Upserts by id: a running algo replaces its earlier note in place; a new one joins the notes. */
+    pushAlgos(items: Algo[]) {
+      if (!items.length) return;
+      const tape = [...state.tapeNotes];
+      const fresh: TapeNote[] = [];
+      for (const item of items) {
+        const { kind: type, ...rest } = item;
+        const note: TapeNote = { ...rest, kind: 'algo', type };
+        const spot = tape.findIndex(n => n.kind === 'algo' && n.id === item.id);
+        const pending = fresh.findIndex(n => n.kind === 'algo' && n.id === item.id);
+        if (spot >= 0) tape[spot] = note;
+        else if (pending >= 0) fresh[pending] = note;
+        else fresh.push(note);
+      }
+      set({ tapeNotes: addNotes(fresh, tape) });
     },
     pushTape(items: Trade[]) {
       if (!items.length) return;

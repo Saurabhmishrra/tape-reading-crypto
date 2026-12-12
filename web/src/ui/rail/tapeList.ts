@@ -5,10 +5,12 @@ import { BIG_USD, CHIP_USD, fmtPx, istClock, shortVenue } from './format';
 import { noteFor } from './notes';
 
 export type TapeMode = 'trades' | 'events';
-export type TapeFilter = 'all' | 'size' | 'sweeps';
+export type TapeFilter = 'all' | 'size' | 'sweeps' | 'algos';
 const ICON_EXPAND = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6V2h4M12 8v4H8M2 2l4 4M12 12L8 8"/></svg>';
 const ICON_COLLAPSE = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v4H2M8 12V8h4M6 6L2 2M8 8l4 4"/></svg>';
-const EMPTY_EVENTS = 'Sweeps, level hits and refills show here.';
+const EMPTY_EVENTS = 'Sweeps, level hits, refills and Hyperliquid algos show here.';
+const EMPTY_SWEEPS = 'Sweeps show here.';
+const EMPTY_ALGOS = 'Hyperliquid TWAPs, sliced orders and limit chases show here once they pass the size floor.';
 export const TAPE_ROWS = 120;
 const REFRESH_MS = 200;
 const SUMMARY_TTL_MS = 10 * 60_000;
@@ -20,13 +22,14 @@ interface Overflow {
 }
 const byTime = (a: { t: number; usd: number }, b: { t: number; usd: number }) => b.t - a.t || b.usd - a.usd;
 
-const sig = (n: TapeNote) => n.kind === 'absorb' ? `${n.refills}|${n.takerUsd}` : '';
+const sig = (n: TapeNote) => n.kind === 'absorb' ? `${n.refills}|${n.takerUsd}` : n.kind === 'algo' ? `${n.count}|${n.usd}|${n.live}` : '';
 function keyOf(i: TapeItem): string {
   switch (i.kind) {
     case 'print': return `p|${i.venue}|${i.id ?? `${i.t}|${i.px}|${i.usd}|${i.side}`}`;
     case 'sweep': return `s|${i.t}|${i.side}|${i.usd}`;
     case 'hit': return `h|${i.t}|${i.levelId}`;
     case 'absorb': return `a|${i.venue}|${i.side}|${i.px}|${i.t}`;
+    case 'algo': return `g|${i.id}`;
   }
 }
 
@@ -103,7 +106,7 @@ export class TapeList {
     else document.removeEventListener('keydown', this.onKey);
   }
 
-  private filters(): TapeFilter[] { return this.mode === 'trades' ? ['all', 'size'] : ['all', 'sweeps']; }
+  private filters(): TapeFilter[] { return this.mode === 'trades' ? ['all', 'size'] : ['all', 'sweeps', 'algos']; }
   private defaultFilter(): TapeFilter { return this.mode === 'trades' ? 'size' : 'all'; }
 
   private hidden() { return typeof document !== 'undefined' && document.visibilityState === 'hidden'; }
@@ -112,7 +115,7 @@ export class TapeList {
     const coin = this.store.get().coin;
     this.chips.all.textContent = 'All';
     if (this.mode === 'trades') this.chips.size.textContent = `${fmtUsd(CHIP_USD(coin))}+`;
-    else this.chips.sweeps.textContent = 'Sweeps';
+    else { this.chips.sweeps.textContent = 'Sweeps'; this.chips.algos.textContent = 'Algos'; }
     for (const f of this.filters()) this.chips[f].setAttribute('aria-pressed', String(f === this.filter));
   }
 
@@ -127,7 +130,8 @@ export class TapeList {
   private visible(): (TapeItem | Overflow)[] {
     const { tapePrints, tapeNotes, coin } = this.store.get();
     if (this.mode === 'events') {
-      const notes = this.filter === 'sweeps' ? tapeNotes.filter(n => n.kind === 'sweep') : tapeNotes;
+      const only = this.filter === 'sweeps' ? 'sweep' : this.filter === 'algos' ? 'algo' : null;
+      const notes = only ? tapeNotes.filter(n => n.kind === only) : tapeNotes;
       return [...notes].sort((a, b) => b.t - a.t).slice(0, TAPE_ROWS);
     }
     return this.tradeRows(tapePrints, coin);
@@ -214,7 +218,7 @@ export class TapeList {
       seen.add(key);
       let row = this.rows.get(key);
       if (row) {
-        if (item.kind === 'absorb' && row.dataset.sig !== sig(item)) this.fill(row, item);
+        if ((item.kind === 'absorb' || item.kind === 'algo') && row.dataset.sig !== sig(item)) this.fill(row, item);
         if (row === cursor) cursor = row.nextElementSibling as HTMLElement | null;
         else this.list.insertBefore(row, cursor);
       } else {
@@ -231,6 +235,7 @@ export class TapeList {
     }
     for (const k of this.rows.keys()) if (!seen.has(k)) this.rows.delete(k);
     if (this.mode === 'events') {
+      this.empty.textContent = this.filter === 'algos' ? EMPTY_ALGOS : this.filter === 'sweeps' ? EMPTY_SWEEPS : EMPTY_EVENTS;
       if (this.rows.size === 0 && !this.empty.parentNode) this.list.before(this.empty);
       else if (this.rows.size > 0 && this.empty.parentNode) this.empty.remove();
     }
@@ -273,6 +278,7 @@ export class TapeList {
     b.textContent = note.bold;
     row.replaceChildren(b, note.rest);
     row.dataset.sig = sig(n);
+    if (note.title) row.title = note.title; else row.removeAttribute('title');
   }
 
   destroy() {

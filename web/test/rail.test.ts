@@ -384,8 +384,8 @@ describe('TapeList', () => {
     expect(t.chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
     expect(t.root.querySelector('h2')!.textContent).toBe('Tape');
     const e = mount('BTC', 'events');
-    expect(e.chips().map(c => c.textContent)).toEqual(['All', 'Sweeps']);
-    expect(e.chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
+    expect(e.chips().map(c => c.textContent)).toEqual(['All', 'Sweeps', 'Algos']);
+    expect(e.chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
     expect(e.root.querySelector('h2')!.textContent).toBe('Events');
   });
   it('trades mode never renders a note row, events mode never renders a print row', () => {
@@ -402,7 +402,7 @@ describe('TapeList', () => {
   });
   it('events mode shows the empty line with no notes and drops it after a note arrives', () => {
     const { store, list, root } = mount('BTC', 'events');
-    expect(root.querySelector('.tempty')!.textContent).toBe('Sweeps, level hits and refills show here.');
+    expect(root.querySelector('.tempty')!.textContent).toBe('Sweeps, level hits, refills and Hyperliquid algos show here.');
     store.pushSweeps([sweepNote(2)]);
     list.flush();
     expect(root.querySelector('.tempty')).toBeNull();
@@ -413,7 +413,7 @@ describe('TapeList', () => {
     t.chips()[0]!.click(); e.chips()[1]!.click();
     t.store.setCoin('ETH'); e.store.setCoin('ETH');
     expect(t.chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
-    expect(e.chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
+    expect(e.chips().map(c => c.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false']);
   });
   it('reads $10K+ on ETH and filters at $10K', () => {
     const { store, list, rows, chips } = mount('ETH');

@@ -16,7 +16,7 @@ describe('footer', () => {
 });
 
 describe('techno player', () => {
-  it('keeps a clicked set playing through feed refresh, stale audio events, and reopening the page', async () => {
+  it('keeps one audio element, follows clicked sets through a feed refresh, ignores stale events, and reopens the last set', async () => {
     localStorage.clear();
     const radio = 'https://traffic.libsyn.com/secure/drumcode/';
     const other = radio + 'new-episode.mp3';
@@ -28,33 +28,29 @@ describe('techno player', () => {
       const sets = () => [...el.querySelectorAll<HTMLButtonElement>('.music-list button')];
       const toggle = el.querySelector<HTMLButtonElement>('.music-toggle')!;
       expect(el.querySelector('audio')).toBeNull();
-      const lisbon = sets().find(button => button.textContent?.includes('Wehbba'))!;
-      lisbon.click();
-      const old = el.querySelector('audio')!;
-      expect(old.src).toContain('drumcodelive852_online.mp3');
+      sets().find(button => button.textContent?.includes('Wehbba'))!.click();
+      const audio = el.querySelector('audio')!;
+      expect(audio.src).toContain('drumcodelive852_online.mp3');
       const miami = sets().find(button => button.textContent?.includes('Kevin'))!;
       miami.click();
-      const active = el.querySelector('audio')!;
-      expect(active).not.toBe(old);
-      expect(active.src).toContain('drumcodelive851.mp3');
-      expect(old.hasAttribute('src')).toBe(false);
+      expect(el.querySelectorAll('audio')).toHaveLength(1);
+      expect(el.querySelector('audio')).toBe(audio);
+      expect(audio.src).toContain('drumcodelive851.mp3');
       finish(new Response(`<rss><channel><item><title>DCR900 - New set</title><enclosure url="${other}" /></item></channel></rss>`));
-      await vi.waitFor(() => expect(sets().at(-1)?.textContent).toContain('New set'));
-      old.dispatchEvent(new Event('ended'));
-      old.dispatchEvent(new Event('error'));
-      expect(el.querySelector('audio')).toBe(active);
+      await vi.waitFor(() => expect(sets()[0]?.textContent).toContain('New set')); // feed order: newest first
+      // A late 'ended' or 'error' from the set that was replaced changes nothing.
+      audio.dispatchEvent(new Event('ended'));
+      audio.dispatchEvent(new Event('error'));
+      expect(audio.src).toContain('drumcodelive851.mp3');
       expect(miami.getAttribute('aria-current')).toBe('true');
-      sets().at(-1)!.click();
-      const newest = el.querySelector('audio')!;
-      expect(newest.src).toBe(other);
-      newest.dispatchEvent(new Event('playing'));
+      sets()[0]!.click();
+      expect(audio.src).toBe(other);
+      audio.dispatchEvent(new Event('playing'));
       expect(toggle.getAttribute('aria-pressed')).toBe('true');
       expect(play).toHaveBeenCalledTimes(3);
       const reopened = mountMusic(feed);
       reopened.querySelector<HTMLButtonElement>('.music-toggle')!.click();
       expect(reopened.querySelector('audio')!.src).toBe(other);
-      newest.dispatchEvent(new Event('ended'));
-      expect(el.querySelector('audio')!.src).not.toBe(other);
     } finally {
       play.mockRestore();
       localStorage.clear();

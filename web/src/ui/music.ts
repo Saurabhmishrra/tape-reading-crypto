@@ -7,10 +7,14 @@ export interface MusicState {
   playing: boolean; title: string | null; status: string;
   /** Seconds into the current set, and its length once the browser knows it. */
   elapsed: number; duration: number | null;
+  /** The set the queue plays when this one ends. */
+  next: string | null;
 }
 const SHOW = 'Drumcode Radio Live';
 const SEEK_BACK_S = 10;
 const SEEK_AHEAD_S = 30;
+/** Unplayable sets skipped in a row before the queue stops. */
+const MAX_SKIPS = 3;
 
 /** "12:40" or "1:02:40". */
 export function clockTime(seconds: number): string {
@@ -80,17 +84,23 @@ export function mountMusic(fetchFn: typeof fetch = fetch): HTMLElement {
   const entries = new Map<string, HTMLButtonElement>();
   let playlist: Episode[] = FALLBACK;
   let selected = rememberedSet();
+  // One audio element for the whole queue: Safari and iOS only let a page start sound without a tap on an element
+  // that has already played, so swapping its source keeps the queue going from set to set.
   let audio: HTMLAudioElement | undefined;
   let loading: Promise<void> | undefined;
   let fetched = false;
   let attempt = 0;
   let isPlaying = false;
+  let load = 0; // counts sources put on the element, so one failure is handled once
+  let failedLoad = -1;
+  let skips = 0;
+  let shown = -1;
   const session = typeof navigator !== 'undefined' && 'mediaSession' in navigator ? navigator.mediaSession : null;
 
   function emit() {
     const duration = audio && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : null;
     const detail: MusicState = { playing: isPlaying, title: selected?.title ?? null, status: status.textContent ?? '',
-      elapsed: audio?.currentTime ?? 0, duration };
+      elapsed: audio?.currentTime ?? 0, duration, next: upNext()?.title ?? null };
     el.dispatchEvent(new CustomEvent<MusicState>(MUSIC_STATE, { detail }));
   }
 
@@ -161,11 +171,13 @@ export function mountMusic(fetchFn: typeof fetch = fetch): HTMLElement {
       const bySrc = new Map(sets.map(set => [set.src, set]));
       // Sets already listed (the built-in four, or the remembered one) take the feed's cover art.
       const withArt = (set: Episode): Episode => set.art || !bySrc.get(set.src)?.art ? set : { ...set, art: bySrc.get(set.src)!.art };
-      playlist = playlist.map(withArt);
       if (selected) selected = withArt(selected);
-      const sources = new Set(playlist.map(set => set.src));
-      playlist = [...playlist, ...sets.filter(set => !sources.has(set.src))];
-      addSets(sets);
+      // The queue follows the feed, newest first, so a set reopened from last time is followed by the one
+      // released before it. Sets the feed no longer lists go last.
+      const extras = playlist.filter(set => !bySrc.has(set.src)).map(withArt);
+      playlist = [...sets.map(set => set.src === selected?.src ? selected : set), ...extras];
+      addSets(playlist);
+      for (const set of playlist) list.append(entries.get(set.src)!);
       if (audio) describe();
     }).catch(() => {}).finally(() => { loading = undefined; });
   }
@@ -180,58 +192,75 @@ export function mountMusic(fetchFn: typeof fetch = fetch): HTMLElement {
   }
 
   function play(player: HTMLAudioElement) {
-    const sequence = ++attempt;
+    const sequence = ++attempt, source = load;
     setStatus('Loading…');
     void player.play().then(() => {
       if (sequence === attempt) setStatus('');
     }).catch(reason => {
-      if (sequence === attempt && reason?.name !== 'AbortError') {
-        setStatus(reason?.name === 'NotAllowedError' ? 'Press Play to start this set' : 'Set unavailable');
+      if (sequence !== attempt || reason?.name === 'AbortError') return;
+      if (reason?.name === 'NotAllowedError') {
+        // The browser wants a tap before more sound. The queue already points at this set, so Play carries on.
+        setStatus('Press Play to continue');
         playing(false);
-      }
+      } else failed(source);
     });
+  }
+
+  /** A set that will not play: skip to the next one, unless several in a row have failed. */
+  function failed(source: number) {
+    if (source !== load || failedLoad === load) return;
+    failedLoad = load;
+    playing(false);
+    if (++skips < MAX_SKIPS && playlist.length > 1) next();
+    else { skips = 0; setStatus('Set unavailable'); }
+  }
+
+  function player(): HTMLAudioElement {
+    if (audio) return audio;
+    const element = document.createElement('audio');
+    element.preload = 'metadata';
+    element.addEventListener('timeupdate', () => {
+      // Once a second is enough for the clock on the button and the lock-screen bar.
+      if (Math.floor(element.currentTime) === shown) return;
+      shown = Math.floor(element.currentTime);
+      emit();
+      position();
+    });
+    element.addEventListener('durationchange', () => { emit(); position(); });
+    element.addEventListener('playing', () => { skips = 0; playing(true); });
+    element.addEventListener('pause', () => playing(false));
+    // Events can arrive after the source changed: act only when the element itself is ended or in error.
+    element.addEventListener('ended', () => { if (element.ended) next(); });
+    element.addEventListener('error', () => { if (element.error) failed(load); });
+    el.append(element);
+    return audio = element;
   }
 
   function start(set: Episode) {
     fetchSets();
-    if (audio && selected?.src === set.src) { play(audio); return; }
-    const previous = audio;
-    const player = document.createElement('audio');
-    audio = player;
-    if (previous) {
-      previous.pause();
-      previous.removeAttribute('src');
-      previous.load();
-      previous.remove();
-    }
+    const element = player();
+    if (selected?.src === set.src && element.getAttribute('src')) { play(element); return; }
     selected = playlist.find(known => known.src === set.src) ?? set;
     try { localStorage.setItem(LAST_SET, JSON.stringify(selected)); } catch { /* Playback still works. */ }
+    load++;
+    shown = -1;
+    element.src = selected.src; // replaces the set playing now
     syncSelection();
     describe();
     playing(false);
-    let shown = -1;
-    player.addEventListener('timeupdate', () => {
-      // Once a second is enough for the clock on the button and the lock-screen bar.
-      if (audio !== player || Math.floor(player.currentTime) === shown) return;
-      shown = Math.floor(player.currentTime);
-      emit();
-      position();
-    });
-    player.addEventListener('durationchange', () => { if (audio === player) { emit(); position(); } });
-    player.addEventListener('playing', () => { if (audio === player) playing(true); });
-    player.addEventListener('pause', () => { if (audio === player) playing(false); });
-    player.addEventListener('ended', () => { if (audio === player) next(); });
-    player.addEventListener('error', () => {
-      if (audio === player) { playing(false); setStatus('Set unavailable'); }
-    });
-    player.src = set.src;
-    el.append(player);
-    play(player);
+    play(element);
+  }
+
+  /** The set after the current one: the queue runs down the whole list, newest first, then starts over. */
+  function upNext(): Episode | undefined {
+    if (playlist.length < 2) return undefined;
+    const index = playlist.findIndex(set => set.src === selected?.src);
+    return playlist[(index + 1) % playlist.length];
   }
 
   function next() {
-    const index = playlist.findIndex(set => set.src === selected?.src);
-    start(playlist[(index + 1) % playlist.length]!);
+    const set = upNext() ?? playlist[0];
+    if (set) start(set);
   }
 
   function previous() {
@@ -294,7 +323,7 @@ export function mountMusicButton(music: HTMLElement): HTMLButtonElement {
   btn.innerHTML = `${NOTE_ICON}${BARS_ICON}<span class="mq-txt">Music</span>`;
   const txt = btn.querySelector<HTMLElement>('.mq-txt')!;
   let started = false;
-  const draw = ({ playing, title, status, elapsed, duration }: MusicState) => {
+  const draw = ({ playing, title, status, elapsed, duration, next }: MusicState) => {
     started ||= playing || status !== '';
     btn.setAttribute('aria-pressed', String(playing));
     const clock = `${clockTime(elapsed)}${duration ? ` / ${clockTime(duration)}` : ''}`;
@@ -302,10 +331,11 @@ export function mountMusicButton(music: HTMLElement): HTMLButtonElement {
     txt.textContent = !started || !title ? status || 'Music'
       : `${setCode(title)} · ${status || clock}`;
     const set = title ? ` · ${title}` : '';
-    btn.title = playing ? `Pause music${set} (${clock})` : `Play ${SHOW}${set}`;
+    const then = next ? `\nNext: ${next}` : '';
+    btn.title = (playing ? `Pause music${set} (${clock})` : `Play ${SHOW}${set}`) + then;
     btn.setAttribute('aria-label', playing ? 'Pause music' : 'Play music');
   };
-  draw({ playing: toggle.getAttribute('aria-pressed') === 'true', title: null, status: '', elapsed: 0, duration: null });
+  draw({ playing: toggle.getAttribute('aria-pressed') === 'true', title: null, status: '', elapsed: 0, duration: null, next: null });
   music.addEventListener(MUSIC_STATE, e => draw((e as CustomEvent<MusicState>).detail));
   btn.addEventListener('click', () => toggle.click());
   return btn;

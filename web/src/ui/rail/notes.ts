@@ -7,7 +7,7 @@ import type { GradedLevel } from '../map/renderer';
 import { fmtPx, venueLabel } from './format';
 
 /** A tape note: `bold` is the lead phrase, `rest` follows it. Rendered with a <b> and a text node, never as HTML. */
-export interface Note { cls: string; bold: string; rest: string }
+export interface Note { cls: string; bold: string; rest: string; title?: string }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -16,6 +16,40 @@ function move(coin: Coin, from: number, to: number, up: boolean): string {
   const shown = coin === 'BTC' ? String(Math.round(d)) : d.toFixed(2);
   if (!(d > 0) || Number(shown) === 0) return '';
   return ` Moved price ${up ? 'up' : 'down'} about ${shown} ${shown === '1' ? 'dollar' : 'dollars'}.`;
+}
+
+const shortWallet = (w: string) => w.length > 12 ? `${w.slice(0, 6)}…${w.slice(-4)}` : w;
+
+function algoNote(a: Extract<TapeNote, { kind: 'algo' }>, coin: Coin): Note {
+  const buy = a.side === 'buy', wallet = shortWallet(a.wallet);
+  const mins = Math.max(1, Math.round((a.last - a.start) / 60_000));
+  const base = `${wallet} · `;
+  const cls = `${buy ? 'algo-b' : 'algo-s'}${a.live ? '' : ' ended'}`;
+  const ended = a.live ? '' : ' ended';
+  if (a.type === 'twap') {
+    const every = a.everyMs ? ` · every ${Math.round(a.everyMs / 1000)} s` : '';
+    return {
+      cls,
+      bold: a.live ? `HL TWAP ${buy ? 'buying' : 'selling'}` : `HL TWAP ${buy ? 'buy' : 'sell'} ended`,
+      rest: ` · ${base}${a.count} slices · ${fmtUsd(a.usd)} · avg ${fmtPx(coin, a.avgPx)}${every} · ${mins} min`,
+      title: `${a.wallet}\nSame wallet, a slice every 30 s with no order ID: Hyperliquid's own TWAP.`,
+    };
+  }
+  if (a.type === 'slicing') {
+    return {
+      cls,
+      bold: `HL wallet slicing ${buy ? 'buys' : 'sells'}${ended}`,
+      rest: ` · ${base}${a.count} orders · ${fmtUsd(a.usd)} · avg ${fmtPx(coin, a.avgPx)} · ${mins} min`,
+      title: `${a.wallet}\nOne wallet sending many separate ${buy ? 'buy' : 'sell'} orders and never the other way: a big order cut up by hand or by a bot.`,
+    };
+  }
+  const bps = Math.round(((a.lastPx - a.firstPx) / a.firstPx) * 10_000);
+  return {
+    cls,
+    bold: `HL ${buy ? 'bid chasing up' : 'ask chasing down'}${ended}`,
+    rest: ` · ${base}${a.count} fills · ${fmtUsd(a.usd)} · ${fmtPx(coin, a.firstPx)} → ${fmtPx(coin, a.lastPx)} (${bps >= 0 ? '+' : '−'}${Math.abs(bps)} bps) · ${mins} min`,
+    title: `${a.wallet}\nA resting ${buy ? 'bid' : 'ask'} filled again and again while its price follows the market ${buy ? 'up' : 'down'}, one-sided. Likely a limit chase, not certain.`,
+  };
 }
 
 /** The copy and style class for one tape note. */
@@ -38,6 +72,7 @@ export function noteFor(note: TapeNote, coin: Coin): Note {
       rest: ` while ${fmtUsd(note.takerUsd)} ${bid ? 'sold' : 'bought'} into it.`,
     };
   }
+  if (note.kind === 'algo') return algoNote(note, coin);
   const level = note.level;
   const state = levelState(level.grade);
   const words = gradeWords(level.grade);

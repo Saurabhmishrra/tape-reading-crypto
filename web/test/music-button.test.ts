@@ -128,3 +128,93 @@ describe('media session', () => {
     await vi.waitFor(() => expect((session.metadata as Metadata).init.artwork).toEqual([{ src: art, sizes: '1400x1400', type: 'image/jpeg' }]));
   });
 });
+
+describe('queue', () => {
+  const MEDIA = 'https://traffic.libsyn.com/secure/drumcode/';
+  const item = (n: number, file: string) =>
+    `<item><title>DCR${n} – Drumcode Radio Live - Set ${n}</title><enclosure url="${MEDIA}${file}?dest-id=52647" /></item>`;
+  const FEED = `<rss><channel>${item(853, 'drumcodelive853_online.mp3')}${item(852, 'drumcodelive852_online.mp3')}`
+    + `${item(851, 'drumcodelive851.mp3')}${item(850, 'dcr50.mp3')}${item(849, 'drumcodeive849_60minv2.mp3')}`
+    + `${item(848, 'drumcodelive848_online.mp3')}</channel></rss>`;
+  const feed = () => Promise.resolve(new Response(FEED));
+  const end = (audio: HTMLAudioElement) => {
+    Object.defineProperty(audio, 'ended', { value: true, configurable: true });
+    audio.dispatchEvent(new Event('ended'));
+    Reflect.deleteProperty(audio, 'ended');
+  };
+  const fail = (audio: HTMLAudioElement) => {
+    Object.defineProperty(audio, 'error', { value: { code: 4 }, configurable: true });
+    audio.dispatchEvent(new Event('error'));
+    Reflect.deleteProperty(audio, 'error');
+  };
+  const file = (audio: HTMLAudioElement) => audio.src.split('/').pop()!.split('?')[0];
+
+  it('plays the whole list in order, newest first, on one element, after a single press', async () => {
+    const music = mountMusic(feed);
+    const btn = mountMusicButton(music);
+    btn.click();
+    const audio = music.querySelector('audio')!;
+    await vi.waitFor(() => expect(music.querySelectorAll('.music-list button')).toHaveLength(6));
+    const heard = [file(audio)];
+    for (let i = 0; i < 6; i++) { end(audio); heard.push(file(audio)); }
+    expect(heard).toEqual(['drumcodelive853_online.mp3', 'drumcodelive852_online.mp3', 'drumcodelive851.mp3', 'dcr50.mp3',
+      'drumcodeive849_60minv2.mp3', 'drumcodelive848_online.mp3', 'drumcodelive853_online.mp3']); // then starts over
+    expect(music.querySelectorAll('audio')).toHaveLength(1);
+    expect(play).toHaveBeenCalledTimes(7);
+  });
+
+  it('carries on from a set reopened from last time to the one before it, not back to the newest', async () => {
+    localStorage.setItem('tape:techno:last-set', JSON.stringify({ title: 'DCR849 · Set 849', src: `${MEDIA}drumcodeive849_60minv2.mp3?dest-id=52647` }));
+    const music = mountMusic(feed);
+    const btn = mountMusicButton(music);
+    btn.click();
+    const audio = music.querySelector('audio')!;
+    expect(file(audio)).toBe('drumcodeive849_60minv2.mp3');
+    await vi.waitFor(() => expect(btn.title).toContain('Next: DCR848'));
+    end(audio);
+    expect(file(audio)).toBe('drumcodelive848_online.mp3');
+    expect([...music.querySelectorAll('.music-list button')].map(b => b.textContent!.slice(0, 6)))
+      .toEqual(['DCR853', 'DCR852', 'DCR851', 'DCR850', 'DCR849', 'DCR848']);
+  });
+
+  it('skips a set that will not load, and stops after three in a row', async () => {
+    const music = mountMusic(feed);
+    music.querySelector<HTMLButtonElement>('.music-toggle')!.click();
+    const audio = music.querySelector('audio')!;
+    await vi.waitFor(() => expect(music.querySelectorAll('.music-list button')).toHaveLength(6));
+    fail(audio);
+    expect(file(audio)).toBe('drumcodelive852_online.mp3');
+    audio.dispatchEvent(new Event('playing')); // this one plays: the skip count resets
+    fail(audio);
+    expect(file(audio)).toBe('drumcodelive851.mp3');
+    fail(audio);
+    expect(file(audio)).toBe('dcr50.mp3');
+    fail(audio);
+    expect(file(audio)).toBe('dcr50.mp3'); // third in a row: the queue stops here
+    expect(music.querySelector('.music-status')!.textContent).toBe('Set unavailable');
+  });
+
+  it('skips once when the browser both rejects the play and reports the error for the same set', async () => {
+    const music = mountMusic(feed);
+    play.mockRejectedValueOnce(Object.assign(new Error('bad file'), { name: 'NotSupportedError' }));
+    music.querySelector<HTMLButtonElement>('.music-toggle')!.click();
+    const audio = music.querySelector('audio')!;
+    await vi.waitFor(() => expect(file(audio)).toBe('drumcodelive852_online.mp3'));
+    await Promise.resolve();
+    expect(file(audio)).toBe('drumcodelive852_online.mp3');
+  });
+
+  it('asks for a tap when the browser blocks the next set, and Play carries on from there', async () => {
+    const music = mountMusic(feed);
+    const btn = mountMusicButton(music);
+    btn.click();
+    const audio = music.querySelector('audio')!;
+    await vi.waitFor(() => expect(btn.textContent).not.toContain('Loading'));
+    play.mockRejectedValueOnce(Object.assign(new Error('blocked'), { name: 'NotAllowedError' }));
+    end(audio);
+    await vi.waitFor(() => expect(btn.textContent).toBe('DCR852 · Press Play to continue'));
+    btn.click();
+    expect(file(audio)).toBe('drumcodelive852_online.mp3');
+    expect(play).toHaveBeenCalledTimes(3);
+  });
+});

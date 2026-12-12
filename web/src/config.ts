@@ -12,6 +12,9 @@ export const COINS: Coin[] = ['BTC', 'ETH'];
 export const CHIP_USD = (coin: Coin) => coin === 'BTC' ? 25_000 : 10_000;
 /** The bold-size mark on the tape; the store also protects prints this big for a while. */
 export const BIG_USD = (coin: Coin) => coin === 'BTC' ? 200_000 : 100_000;
+/** A print this size pins above the tape for WHALE_PIN_MS, so a burst cannot bury it. */
+export const WHALE_USD = (coin: Coin) => coin === 'BTC' ? 1_000_000 : coin === 'ETH' ? 500_000 : 250_000;
+export const WHALE_PIN_MS = 15_000;
 
 // The CVD archive uses this order for its venue bit mask.
 export const VENUES: { id: VenueId; label: string; kind: VenueKind; quote: VenueQuote }[] = [
