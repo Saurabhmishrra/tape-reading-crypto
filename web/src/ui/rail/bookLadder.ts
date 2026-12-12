@@ -117,6 +117,8 @@ function bandEl(b: BandView, extra: { pinned?: { price: string; dist: string }; 
   if (b.size) d.append(el('span', 's num', b.size));
   if (extra.pinned) d.append(el('span', 's num', `${extra.pinned.price}, ${extra.pinned.dist}`));
   if (b.ref) { const r = el('span', 'ref', 'ref'); r.title = extra.refTitle; d.append(r); }
+  // A level that behaves like a random price gets no grade line: only real holds, breaks and progress show.
+  if (b.state === 'random') return d;
   const g = el('span', 'g');
   const [head, ...tail] = b.line.split(', n ');
   g.append(el('span', b.state === 'breaks' || b.state === 'holds' ? 'gv' : '', head));

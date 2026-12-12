@@ -46,8 +46,9 @@ export function mountNearest(store: Store): HTMLElement {
       span('name', levelName(level)),
       span('px num', fmtPx(level.coin, level.price)),
       span('pct num', `${dist >= 0 ? '+' : MINUS}${Math.abs(dist).toFixed(2)}%`),
-      span('grade', gradeWords(level.grade)),
     );
+    // No grade line for a level that behaves like a random price.
+    if (levelState(level.grade) !== 'random') r.append(span('grade', gradeWords(level.grade)));
     return r;
   }
 

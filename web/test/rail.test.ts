@@ -96,6 +96,15 @@ describe('ladderView', () => {
     expect(inline.querySelector('.ref')!.getAttribute('title')).toBe('Graded on the reference sample, 6 Dec 2025 to 6 Dec 2026');
     expect(body.querySelector('.band.collecting .ref')).toBeNull();
   });
+  it('shows no grade line for a level that behaves like a random price', () => {
+    const rows = ladderView(snap(), [lv('r', 45_053, { state: 'random', d: 0.01, n: 130, source: 'ref' })], MID, new Map(), ROWS);
+    const body = document.createElement('div');
+    drawLadder(body, rows, { coin: 'BTC', refTitle: 'ref' });
+    const band = body.querySelector('.band.random')!;
+    expect(band.textContent).toContain('Stops');
+    expect(band.querySelector('.g')).toBeNull();
+    expect(band.textContent).not.toContain('random');
+  });
 });
 
 describe('estimated orders in the bars', () => {
