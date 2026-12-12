@@ -10,6 +10,8 @@ export const nSigFigsFor = (coin: Coin) => coin === 'BTC' ? 3 : 4;
 export const COINS: Coin[] = ['BTC', 'ETH'];
 /** The tape's size chip per coin: prints at or above this are the ones worth keeping longer. */
 export const CHIP_USD = (coin: Coin) => coin === 'BTC' ? 25_000 : 10_000;
+/** The bold-size mark on the tape; the store also protects prints this big for a while. */
+export const BIG_USD = (coin: Coin) => coin === 'BTC' ? 200_000 : 100_000;
 
 // The CVD archive uses this order for its venue bit mask.
 export const VENUES: { id: VenueId; label: string; kind: VenueKind; quote: VenueQuote }[] = [
@@ -35,7 +37,7 @@ export const LEVEL_TYPES: LevelType[] = [
   'liq_cluster', 'stop_cluster', 'forced_flow', 'tp_cluster', 'stop_pool', 'pivot', 'round', 'wall',
 ];
 
-export const TAPE_LIMITS = { tapePrints: 400, bigPrints: 120 } as const;
+export const TAPE_LIMITS = { tapePrints: 400, bigPrints: 120, cascadePrints: 60, cascadeMs: 120_000 } as const;
 export const STALE_AFTER_MIN = 15;
 export const DATA_BASE = 'https://raw.githubusercontent.com/Saurabhmishrra/tape-reading-crypto/refs/heads/data';
 export const DRAWER_DEFAULT_FRAC = 0.38;

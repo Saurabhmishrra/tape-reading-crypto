@@ -152,20 +152,27 @@ describe('RateGate window', () => {
 
 describe('FillSound limits and robustness', () => {
   const sweep = (o: Partial<Sweep> = {}) => ({ t: 10_000, side: 'buy', usd: 60_000, venues: [], pxFrom: 1, pxTo: 2, prints: 3, ...o }) as Sweep;
-  it('13 same-time trades make 12 voices, and a 5x trade still plays', () => {
+  it('13 cues in a second make 12, and a 5x cue still plays', () => {
+    const a = fakeAudio();
+    const f = new FillSound(a.factory, () => 10_000);
+    f.setEnabled(true);
+    for (let i = 0; i < 13; i++) f.onTrades([trade()]);
+    expect(a.osc.length).toBe(12);
+    f.onTrades([trade({ usd: 250_000 })]);
+    expect(a.osc.length).toBe(13);
+  });
+  it('one batch of same-side fills is one cue', () => {
     const a = fakeAudio();
     const f = new FillSound(a.factory, () => 10_000);
     f.setEnabled(true);
     f.onTrades(Array.from({ length: 13 }, () => trade()));
-    expect(a.osc.length).toBe(12);
-    f.onTrades([trade({ usd: 250_000 })]);
-    expect(a.osc.length).toBe(13);
+    expect(a.osc.length).toBe(3); // tone, second tap, thump
   });
   it('sweeps share the gate', () => {
     const a = fakeAudio();
     const f = new FillSound(a.factory, () => 10_000);
     f.setEnabled(true);
-    f.onTrades(Array.from({ length: 12 }, () => trade()));
+    for (let i = 0; i < 12; i++) f.onTrades([trade()]);
     const before = a.osc.length;
     f.onSweeps([sweep()]);
     expect(a.osc.length).toBe(before);
@@ -229,5 +236,81 @@ describe('loadPrefs fallbacks', () => {
     expect(loadPrefs()).toEqual(defaults);
     vi.unstubAllGlobals();
     localStorage.clear();
+  });
+});
+
+describe('FillSound mix budget', () => {
+  /** Audio stub that records each oscillator's start/stop and its gain envelope peak. */
+  function recAudio() {
+    const voices: { start: number; stop: number; peak: number; freq: number }[] = [];
+    const ctx: any = {
+      currentTime: 0, state: 'running', destination: {}, resume() {},
+      createGain: () => {
+        const g: any = { peak: 0, gain: { value: 1, setValueAtTime() {}, exponentialRampToValueAtTime(v: number) { g.peak = Math.max(g.peak, v); } }, connect() {}, disconnect() {} };
+        return g;
+      },
+      createOscillator: () => {
+        const v = { start: 0, stop: 0, peak: 0, freq: 0 };
+        const o: any = { type: '', frequency: { setValueAtTime(f: number) { v.freq = f; }, exponentialRampToValueAtTime() {} },
+          connect(g: any) { o.g = g; }, start(t: number) { v.start = t; voices.push(v); }, stop(t: number) { v.stop = t; v.peak = o.g.peak; } };
+        return o;
+      },
+    };
+    return { ctx, voices, factory: () => ctx };
+  }
+  /** Highest summed peak at any instant (the sum only rises at a start). */
+  const maxOverlap = (vs: { start: number; stop: number; peak: number }[]) =>
+    Math.max(0, ...vs.map(a => vs.filter(b => b.start <= a.start && b.stop > a.start).reduce((n, b) => n + b.peak, 0)));
+  const mk = () => { const a = recAudio(); const f = new FillSound(a.factory, () => 10_000); f.setEnabled(true); return { a, f }; };
+
+  it('180 simultaneous buy fills make one bounded cue', () => {
+    const { a, f } = mk();
+    f.onTrades(Array.from({ length: 180 }, (_, i) => trade({ usd: 250_000 + i * 1000 })));
+    expect(a.voices.length).toBeLessThanOrEqual(4);
+    expect(a.voices.length).toBeGreaterThan(0);
+    expect(maxOverlap(a.voices)).toBeLessThanOrEqual(0.9 + 1e-9);
+  });
+  it('40 simultaneous $431K-$470K fills stay under budget', () => {
+    const { a, f } = mk();
+    f.onTrades(Array.from({ length: 40 }, (_, i) => trade({ usd: 431_000 + i * 1000 })));
+    expect(a.voices.length).toBeLessThanOrEqual(4);
+    expect(maxOverlap(a.voices)).toBeLessThanOrEqual(0.9 + 1e-9);
+  });
+  it('a buy group and a sell group both sound within budget', () => {
+    const { a, f } = mk();
+    f.onTrades([...Array.from({ length: 5 }, () => trade({ usd: 400_000 })), ...Array.from({ length: 5 }, () => trade({ usd: 300_000, side: 'sell' }))]);
+    expect(a.voices.some(v => v.freq === 1480)).toBe(true);
+    expect(a.voices.some(v => v.freq === 740)).toBe(true);
+    expect(maxOverlap(a.voices)).toBeLessThanOrEqual(0.9 + 1e-9);
+  });
+  it('at most 20 priority cues play in a second', () => {
+    const { a, f } = mk();
+    for (let i = 0; i < 30; i++) f.onTrades([trade({ usd: 400_000 })]);
+    // each cue is a tone and a thump; the budget may skip some voices, but never more than 20 cues
+    expect(a.voices.filter(v => v.freq === 1480).length).toBeLessThanOrEqual(20);
+    expect(a.voices.length).toBeLessThanOrEqual(40);
+    expect(maxOverlap(a.voices)).toBeLessThanOrEqual(0.9 + 1e-9);
+  });
+  it('stale, small and hidden fills are silent', () => {
+    const { a, f } = mk();
+    f.onTrades([trade({ t: 1 }), trade({ usd: 5_000 })]);
+    expect(a.voices.length).toBe(0);
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    f.onTrades([trade({ usd: 900_000 })]);
+    delete (document as unknown as { hidden?: boolean }).hidden;
+    expect(a.voices.length).toBe(0);
+  });
+  it('sweeps keep their direction and one run per side per batch', () => {
+    const sw = (side: 'buy' | 'sell', usd = 1e6) => ({ t: 10_000, side, usd, venues: [], pxFrom: 1, pxTo: 2, prints: 3 }) as Sweep;
+    const up = mk();
+    up.f.onSweeps([sw('buy'), sw('buy', 2e6)]);
+    const fs = up.a.voices.map(v => v.freq);
+    expect(fs.length).toBe(3);
+    expect(fs[0]! < fs[1]! && fs[1]! < fs[2]!).toBe(true);
+    const down = mk();
+    down.f.onSweeps([sw('sell')]);
+    const gs = down.a.voices.map(v => v.freq);
+    expect(gs[0]! > gs[1]! && gs[1]! > gs[2]!).toBe(true);
+    expect(maxOverlap(up.a.voices)).toBeLessThanOrEqual(0.9 + 1e-9);
   });
 });

@@ -457,7 +457,8 @@ describe('TapeList', () => {
     chips()[0]!.click();
     store.pushTape(Array.from({ length: 300 }, (_, i) => trade(1000 + i, 30_000)));
     list.flush();
-    expect(rows()).toHaveLength(TAPE_ROWS);
+    // A 300-print burst keeps the 119 largest (equal sizes: the newest); the summary of the older omitted prints is out of view.
+    expect(rows()).toHaveLength(TAPE_ROWS - 1);
     expect(rows()[0]!.querySelector('.pr')!.textContent).toBe((45_000 + 1299).toLocaleString('en-US'));
   });
   it('prepends new rows without rebuilding the old ones', () => {

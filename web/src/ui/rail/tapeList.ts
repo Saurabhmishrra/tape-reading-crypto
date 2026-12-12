@@ -1,3 +1,4 @@
+import type { Coin } from '../../types';
 import type { Store, TapeItem, TapeNote, TapePrint } from '../../app/state';
 import { fmtUsd } from '../../util/format';
 import { BIG_USD, CHIP_USD, fmtPx, istClock, shortVenue } from './format';
@@ -10,6 +11,14 @@ const ICON_COLLAPSE = '<svg width="14" height="14" viewBox="0 0 14 14" fill="non
 const EMPTY_EVENTS = 'Sweeps, level hits and refills show here.';
 export const TAPE_ROWS = 120;
 const REFRESH_MS = 200;
+const SUMMARY_TTL_MS = 10 * 60_000;
+
+/** One row standing in for prints a burst left out; never stored, only drawn. */
+interface Overflow {
+  kind: 'overflow'; t: number; count: number; total: number; buy: number; sell: number;
+  largest: TapePrint; top: TapePrint[]; born: number;
+}
+const byTime = (a: { t: number; usd: number }, b: { t: number; usd: number }) => b.t - a.t || b.usd - a.usd;
 
 const sig = (n: TapeNote) => n.kind === 'absorb' ? `${n.refills}|${n.takerUsd}` : '';
 function keyOf(i: TapeItem): string {
@@ -30,7 +39,11 @@ export class TapeList {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private dirty = false;
   private readonly offs: (() => void)[] = [];
-  private readonly onVis = () => { if (!this.hidden() && this.dirty) this.flush(); };
+  private readonly onVis = () => { if (!this.hidden() && this.dirty) { this.baseline = true; this.flush(); } };
+  private known = new WeakSet<TapePrint>();
+  private folded = new WeakSet<TapePrint>();
+  private summaries: Overflow[] = [];
+  private baseline = false;
 
   private readonly empty: HTMLElement;
   private expandBtn: HTMLButtonElement | undefined;
@@ -65,8 +78,9 @@ export class TapeList {
       this.drawExpand();
     }
     this.labelChips();
+    if (mode === 'trades') for (const p of this.store.get().tapePrints) this.known.add(p);
     this.offs.push(this.store.on('tapePrints', () => this.schedule()), this.store.on('tapeNotes', () => this.schedule()),
-      this.store.on('coin', () => { this.filter = this.defaultFilter(); this.labelChips(); this.flush(); }));
+      this.store.on('coin', () => { this.filter = this.defaultFilter(); this.baseline = true; this.labelChips(); this.flush(); }));
     document.addEventListener('visibilitychange', this.onVis);
   }
 
@@ -102,7 +116,7 @@ export class TapeList {
     for (const f of this.filters()) this.chips[f].setAttribute('aria-pressed', String(f === this.filter));
   }
 
-  setFilter(f: TapeFilter) { this.filter = f; this.labelChips(); this.flush(); }
+  setFilter(f: TapeFilter) { this.filter = f; this.baseline = true; this.labelChips(); this.flush(); }
 
   private schedule() {
     this.dirty = true;
@@ -110,15 +124,81 @@ export class TapeList {
     this.timer = setTimeout(() => this.flush(), REFRESH_MS);
   }
 
-  private visible(): TapeItem[] {
+  private visible(): (TapeItem | Overflow)[] {
     const { tapePrints, tapeNotes, coin } = this.store.get();
     if (this.mode === 'events') {
       const notes = this.filter === 'sweeps' ? tapeNotes.filter(n => n.kind === 'sweep') : tapeNotes;
       return [...notes].sort((a, b) => b.t - a.t).slice(0, TAPE_ROWS);
     }
+    return this.tradeRows(tapePrints, coin);
+  }
+
+  /** Drops the excess from the oldest end; while an overflow row is up, big prints are the last to go. */
+  private trim(list: TapePrint[], limit: number, protect: boolean, coin: Coin): TapePrint[] {
+    let excess = list.length - limit;
+    if (excess <= 0) return list;
+    const drop = new Set<TapePrint>();
+    for (let i = list.length - 1; i >= 0 && excess > 0; i--) {
+      if (protect && list[i]!.usd >= BIG_USD(coin)) continue;
+      drop.add(list[i]!); excess--;
+    }
+    for (let i = list.length - 1; i >= 0 && excess > 0; i--) if (!drop.has(list[i]!)) { drop.add(list[i]!); excess--; }
+    return list.filter(p => !drop.has(p));
+  }
+
+  private summarise(omitted: TapePrint[]): Overflow {
+    const top = [...omitted].sort((a, b) => b.usd - a.usd);
+    let total = 0, buy = 0, sell = 0, t = 0;
+    for (const p of omitted) { total += p.usd; if (p.side === 'buy') buy += p.usd; else sell += p.usd; if (p.t > t) t = p.t; }
+    return { kind: 'overflow', t, count: omitted.length, total, buy, sell, largest: top[0]!, top: top.slice(0, 10), born: Date.now() };
+  }
+
+  /** Trades box: the newest prints, except that a burst too big for the box keeps its largest prints and one summary row. */
+  private tradeRows(tapePrints: TapePrint[], coin: Coin): (TapePrint | Overflow)[] {
     const floor = CHIP_USD(coin);
-    const prints = this.filter === 'all' ? tapePrints : tapePrints.filter(p => p.usd >= floor);
-    return [...prints].sort((a, b) => b.t - a.t).slice(0, TAPE_ROWS);
+    const base = this.baseline;
+    this.baseline = false;
+    if (base) { this.known = new WeakSet(); this.folded = new WeakSet(); this.summaries = []; }
+    const cands = (this.filter === 'all' ? tapePrints : tapePrints.filter(p => p.usd >= floor))
+      .filter(p => !this.folded.has(p)).sort(byTime);
+    const now = Date.now();
+    this.summaries = this.summaries.filter(o => now - o.born <= SUMMARY_TTL_MS);
+    const fresh = base ? [] : cands.filter(p => !this.known.has(p));
+    let chosen: TapePrint[];
+    const W = cands.slice(0, TAPE_ROWS), inW = new Set(W);
+    if (fresh.length === 0 || fresh.every(p => inW.has(p))) chosen = cands;
+    else {
+      const room = TAPE_ROWS - 1;
+      if (fresh.length <= room) {
+        const have = new Set(fresh);
+        chosen = [...fresh, ...cands.filter(p => !have.has(p)).slice(0, TAPE_ROWS - fresh.length)].sort(byTime);
+      } else {
+        // Older summaries sit below a burst that fills the box, so they need no row of their own here;
+        // the trim below still makes room for any summary that stays in view.
+        const keepN = room;
+        const bySize = [...fresh].sort((a, b) => b.usd - a.usd);
+        const kept = new Set(bySize.slice(0, keepN));
+        const omitted = fresh.filter(p => !kept.has(p));
+        for (const p of omitted) this.folded.add(p);
+        this.summaries.push(this.summarise(omitted));
+        chosen = cands.filter(p => kept.has(p));
+      }
+    }
+    for (const p of cands) this.known.add(p);
+    // Prints shown = rows minus summaries in view. Try s = 0, 1, 2… reserved rows and take the first s whose trimmed
+    // list leaves at most s summaries in view: those at or after the oldest print shown, plus older ones only while
+    // free rows remain below the prints. Stepping one at a time never leaves a reserved row empty.
+    let prints = chosen, keep: Overflow[] = [];
+    for (let s = 0; s <= this.summaries.length; s++) {
+      prints = this.trim(chosen, TAPE_ROWS - s, this.summaries.length > 0, coin);
+      const oldest = prints.length ? prints[prints.length - 1]!.t : -Infinity;
+      const older = this.summaries.filter(o => o.t < oldest).sort((a, b) => b.t - a.t)
+        .slice(0, Math.max(0, TAPE_ROWS - s - prints.length));
+      keep = [...this.summaries.filter(o => o.t >= oldest), ...older];
+      if (keep.length <= s) break;
+    }
+    this.summaries = keep;
+    return [...prints, ...this.summaries].sort((a, b) => b.t - a.t || (a.kind === 'overflow' ? 1 : 0) - (b.kind === 'overflow' ? 1 : 0));
   }
 
   /** Brings the DOM to the store's state: new items prepended, absorb notes updated in place, the tail trimmed. */
@@ -128,8 +208,9 @@ export class TapeList {
     const seen = new Set<string>();
     let cursor = this.list.firstElementChild as HTMLElement | null;
     for (const item of this.visible()) {
-      let key = keyOf(item);
-      for (let n = 1; seen.has(key); n++) key = `${keyOf(item)}#${n}`;
+      let key = item.kind === 'overflow' ? `o|${item.t}|${item.count}` : keyOf(item);
+      const k0 = key;
+      for (let n = 1; seen.has(key); n++) key = `${k0}#${n}`;
       seen.add(key);
       let row = this.rows.get(key);
       if (row) {
@@ -155,9 +236,10 @@ export class TapeList {
     }
   }
 
-  private build(item: TapeItem): HTMLElement {
+  private build(item: TapeItem | Overflow): HTMLElement {
     const row = document.createElement('div');
-    if (item.kind === 'print') this.fillPrint(row, item); else this.fill(row, item);
+    if (item.kind === 'overflow') this.fillOverflow(row, item);
+    else if (item.kind === 'print') this.fillPrint(row, item); else this.fill(row, item);
     return row;
   }
 
@@ -173,6 +255,15 @@ export class TapeList {
       s.className = cls; s.textContent = text;
       return s;
     }));
+  }
+
+  private fillOverflow(row: HTMLElement, o: Overflow) {
+    const coin = this.store.get().coin;
+    row.className = `trow note overflow ${o.buy >= o.sell ? 'buy' : 'sell'}`;
+    const b = document.createElement('b');
+    b.textContent = `+${o.count} prints not shown`;
+    row.replaceChildren(b, ` ${fmtUsd(o.total)} · buys ${fmtUsd(o.buy)} / sells ${fmtUsd(o.sell)} · largest ${fmtUsd(o.largest.usd)} ${shortVenue(o.largest.venue)}`);
+    row.title = o.top.map(p => `${istClock(p.t)} ${shortVenue(p.venue)} ${fmtPx(coin, p.px)} ${fmtUsd(p.usd)} ${p.side}`).join('\n');
   }
 
   private fill(row: HTMLElement, n: TapeNote) {

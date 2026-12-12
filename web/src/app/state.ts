@@ -1,4 +1,4 @@
-import { CHIP_USD, TAPE_LIMITS, type MarketScope } from '../config';
+import { BIG_USD, CHIP_USD, TAPE_LIMITS, type MarketScope } from '../config';
 import type { Coin, Scorecard, Trade, VenueId } from '../types';
 import type { RemoteData } from '../data/remote';
 import type { GradedLevel } from '../ui/map/renderer';
@@ -127,6 +127,14 @@ export function createStore(coin: Coin = 'BTC') {
       let big = all.slice(0, CAPS.tapePrints).filter(p => p.usd >= floor).length;
       for (let i = CAPS.tapePrints; i < all.length && big < CAPS.bigPrints; i++) {
         if (all[i]!.usd >= floor) { keep.add(all[i]!); big++; }
+      }
+      // A cascade must not drop its biggest prints: keep up to 60 extra prints of BIG size within 120 s of the newest.
+      const bigFloor = BIG_USD(state.coin), newest = all[0]!.t;
+      let extra = 0;
+      for (let i = CAPS.tapePrints; i < all.length && extra < CAPS.cascadePrints; i++) {
+        const p = all[i]!;
+        if (newest - p.t > CAPS.cascadeMs) break;
+        if (!keep.has(p) && p.usd >= bigFloor) { keep.add(p); extra++; }
       }
       set({ tapePrints: all.filter(p => keep.has(p)) });
     },

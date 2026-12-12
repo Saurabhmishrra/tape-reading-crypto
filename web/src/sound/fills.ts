@@ -19,12 +19,15 @@ const SWEEP_NOTE_DUR = 0.08;
 const SWEEP_STEP = 0.055;
 const SWEEP_GAIN = 0.22;
 
-/** At most 12 sounds in any rolling second; a fill of 5x the threshold or more always passes (and counts). */
+/** One slot per cue. At most 12 cues in any rolling second; a cue of 5x the threshold or more may pass a full gate, up to a hard 20. */
+export const GATE_NORMAL = 12;
+export const GATE_HARD = 20;
 export class RateGate {
   private recent: number[] = [];
   allow(usd: number, thr: number, nowMs: number): boolean {
     while (this.recent.length && this.recent[0]! < nowMs - 1000) this.recent.shift();
-    if (this.recent.length >= 12 && usd < thr * 5) return false;
+    const cap = usd >= thr * 5 ? GATE_HARD : GATE_NORMAL;
+    if (this.recent.length >= cap) return false;
     this.recent.push(nowMs);
     return true;
   }
@@ -61,6 +64,11 @@ const defaultFactory: AudioFactory = () => {
 };
 
 const STALE_MS = 2000;
+/** The summed peak gain of overlapping voices never exceeds this, so the master input stays at or under 0.9. */
+export const HEADROOM = 0.9;
+const MIN_ROOM = 0.03;
+const RETRIES = 4;
+const RETRY_S = 0.06;
 
 export class FillSound {
   private ac: AudioLike | null = null;
@@ -69,6 +77,7 @@ export class FillSound {
   private thr = DEFAULT_PREFS.thr;
   private vol = DEFAULT_PREFS.vol;
   private readonly gate = new RateGate();
+  private voices: { start: number; end: number; peak: number }[] = [];
 
   constructor(private readonly factory: AudioFactory = defaultFactory, private readonly now: () => number = Date.now) {}
 
@@ -77,7 +86,7 @@ export class FillSound {
     this.on = on;
     if (!on) return false;
     try {
-      if (this.ac && this.ac.state === 'closed') { this.ac = null; this.master = null; }
+      if (this.ac && this.ac.state === 'closed') { this.ac = null; this.master = null; this.voices = []; }
       if (!this.ac) {
         this.ac = this.factory();
         if (!this.ac) { this.on = false; return false; }
@@ -97,40 +106,72 @@ export class FillSound {
 
   private ready(): boolean { return this.on && !!this.ac && !(typeof document !== 'undefined' && document.hidden); }
 
-  private blip(freq: number, dur: number, gain: number, type: 'triangle' | 'sine', when = 0, glide = 0.75): void {
+  /**
+   * Schedules one oscillator inside the mix budget: the summed peak gain of voices overlapping it stays at most HEADROOM.
+   * With under MIN_ROOM free it retries up to 4 times, 60 ms later each; with some room it scales down to fit. Returns whether it sounded.
+   */
+  private blip(freq: number, dur: number, gain: number, type: 'triangle' | 'sine', when = 0, glide = 0.75): boolean {
     const ac = this.ac!;
-    const t = ac.currentTime + when;
-    const o = ac.createOscillator(), g = ac.createGain();
-    o.type = type;
-    o.frequency.setValueAtTime(freq, t);
-    o.frequency.exponentialRampToValueAtTime(freq * glide, t + dur);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(gain, t + 0.004);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g); g.connect(this.master);
-    o.onended = () => g.disconnect();
-    o.start(t); o.stop(t + dur + 0.03);
+    const base = ac.currentTime;
+    this.voices = this.voices.filter(v => v.end > base);
+    for (let k = 0; k <= RETRIES; k++) {
+      const t = base + when + k * RETRY_S;
+      const end = t + dur + 0.03;
+      let sum = 0;
+      for (const v of this.voices) if (v.start < end && v.end > t) sum += v.peak;
+      const room = HEADROOM - sum;
+      if (room < MIN_ROOM) continue;
+      const peak = Math.min(gain, room);
+      this.voices.push({ start: t, end, peak });
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(freq, t);
+      o.frequency.exponentialRampToValueAtTime(freq * glide, t + dur);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(peak, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(this.master);
+      o.onended = () => g.disconnect();
+      o.start(t); o.stop(end);
+      return true;
+    }
+    return false;
   }
 
+  /** One cue per side per batch: the group's total sets the loudness; 3 or more fills add a quick second tap. */
   onTrades(items: Trade[]): void {
     if (!this.ready()) return;
     const now = this.now();
+    const groups: Record<Side, { usd: number; n: number }> = { buy: { usd: 0, n: 0 }, sell: { usd: 0, n: 0 } };
     for (const tr of items) {
-      if (now - tr.t > STALE_MS) continue;
-      const v = fillVoice(tr.side, tr.usd, this.thr);
-      if (!v || !this.gate.allow(tr.usd, this.thr, now)) continue;
+      if (now - tr.t > STALE_MS || !(tr.usd >= this.thr)) continue;
+      groups[tr.side].usd += tr.usd; groups[tr.side].n++;
+    }
+    const sides = (['buy', 'sell'] as Side[]).filter(sd => groups[sd].n > 0).sort((a, b) => groups[b].usd - groups[a].usd);
+    for (const side of sides) {
+      const { usd, n } = groups[side];
+      const v = fillVoice(side, usd, this.thr);
+      if (!v || !this.gate.allow(usd, this.thr, now)) continue;
       try {
         this.blip(v.freq, v.dur, v.gain, 'triangle');
+        if (n >= 3) this.blip(v.freq, v.dur, v.gain * 0.6, 'triangle', 0.05);
         if (v.thump) this.blip(v.thump.freq, v.thump.dur, v.thump.gain, 'sine', 0, 0.6);
       } catch { /* audio failure must never break the feed */ }
     }
   }
 
+  /** At most one three-note run per side per batch (the larger), each through one gate slot. */
   onSweeps(items: Sweep[]): void {
     if (!this.ready()) return;
     const now = this.now();
+    const best: Partial<Record<Side, Sweep>> = {};
     for (const s of items) {
-      if (now - s.t > STALE_MS || !this.gate.allow(s.usd, this.thr, now)) continue;
+      if (now - s.t > STALE_MS) continue;
+      if (!best[s.side] || s.usd > best[s.side]!.usd) best[s.side] = s;
+    }
+    const runs = Object.values(best).sort((a, b) => b.usd - a.usd);
+    for (const s of runs) {
+      if (!this.gate.allow(s.usd, this.thr, now)) continue;
       try {
         SWEEP_NOTES[s.side].forEach((f, i) => this.blip(f, SWEEP_NOTE_DUR, SWEEP_GAIN, 'triangle', i * SWEEP_STEP, 0.98));
       } catch { /* ignore */ }

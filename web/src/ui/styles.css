@@ -69,6 +69,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 /* Narrower desktops: drop the extras before the top bar runs out of room. */
 @media (min-width: 900px) and (max-width: 1799px) {
   .topbar { gap: 18px; }
+  .music-quick { max-width: 230px; }
   .lamp-dots, .sound-txt { display: none; }
   .meter { width: 84px; }
 }
@@ -76,7 +77,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   .pace-cap { display: none; }
 }
 @media (min-width: 900px) and (max-width: 1279px) {
-  .sound-thr span, .sound-vol, .clock-v { display: none; }
+  .sound-thr span, .sound-vol, .clock-v, .music-quick .mq-txt { display: none; }
   .meter { width: 72px; }
 }
 
@@ -146,6 +147,24 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .drawer-panels { flex: 1 1 0; min-height: 0; overflow: auto; padding: 10px 16px 14px; }
 
 .music, .music-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* Top-bar shortcut: plays or pauses the Techno player and names the set playing. */
+.music-quick { display: flex; align-items: center; gap: 7px; height: 28px; max-width: 280px; padding: 0 10px; font-size: 12px; white-space: nowrap; border: 1px solid var(--rule-2); border-radius: 3px; color: var(--muted); }
+.music-quick:hover { color: var(--text); border-color: var(--muted); }
+.music-quick .mq-note { flex: none; color: #c2adf7; }
+.music-quick .mq-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.music-quick .mq-bars { display: none; align-items: flex-end; gap: 2px; width: 12px; height: 11px; flex: none; }
+.music-quick .mq-bars i { width: 2px; height: 100%; background: #efaed0; border-radius: 1px; transform-origin: bottom; }
+.music-quick .mq-bars i:nth-child(2) { transform: scaleY(.55); }
+.music-quick .mq-bars i:nth-child(3) { transform: scaleY(.8); }
+.music-quick[aria-pressed='true'] { color: var(--text); background: var(--deck-2); border-color: #6d5a86; }
+.music-quick[aria-pressed='true'] .mq-note { display: none; }
+.music-quick[aria-pressed='true'] .mq-bars { display: flex; }
+@media (prefers-reduced-motion: no-preference) {
+  .music-quick[aria-pressed='true'] .mq-bars i { animation: mq-bounce .9s ease-in-out infinite alternate; }
+  .music-quick[aria-pressed='true'] .mq-bars i:nth-child(2) { animation-delay: -.3s; }
+  .music-quick[aria-pressed='true'] .mq-bars i:nth-child(3) { animation-delay: -.6s; }
+}
+@keyframes mq-bounce { from { transform: scaleY(.3); } to { transform: scaleY(1); } }
 .music-toggle {
   display: grid; justify-items: start; align-content: center; flex: none;
   min-height: 30px; padding: 3px 10px; gap: 2px; color: #dcd5e9;
@@ -301,6 +320,9 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .trow.note.sweep-s { border-left-color: var(--sell); }
 .trow.note.sweep-b { border-left-color: var(--buy); }
 .trow.note.absorb { border-left-color: var(--holds); }
+.trow.note.overflow { font-style: italic; border-left-color: var(--faint); }
+.trow.note.overflow.buy { border-left-color: var(--buy); background: none; }
+.trow.note.overflow.sell { border-left-color: var(--sell); background: none; }
 @media (prefers-reduced-motion: no-preference) {
   .trow.fresh { animation: fresh 600ms ease-out; }
 }
@@ -423,6 +445,7 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   .topbar { flex-wrap: wrap; gap: 6px 12px; padding: 8px 12px; height: auto; }
   .mark { font-size: 14px; }
   .lamp-dots { display: none; }
+  .music-quick .mq-txt { display: none; }
   .clock { display: contents; }
   .clock-t { order: 3; margin-left: auto; font-size: 13px; }
   .pace { order: 4; flex: 1 1 100%; margin-left: 0; flex-wrap: wrap; gap: 4px 10px; }
