@@ -1,7 +1,7 @@
 // Adapted from tape_reader/normalize.py
 import type { Coin } from '../types';
 import { nSigFigsFor } from '../config';
-import { bookSides, decode, orders, trade, type Channels, type FeedEvent } from './types';
+import { bookSides, decode, orders, trade, type Channels, type FeedEvent, type Wire } from './types';
 
 const venue = 'hyperliquid_perp';
 export const urls = () => 'wss://api.hyperliquid.xyz/ws';
@@ -17,8 +17,8 @@ export function subscribeRounded(ws: WebSocket, coin: Coin) {
   ws.send(JSON.stringify({ method: 'subscribe', subscription: { type: 'l2Book', coin, nSigFigs: nSigFigsFor(coin) } }));
 }
 
-export function parse(raw: string, { coin, precision = 'native' }: { coin: Coin; precision?: 'native' | 'rounded' }): FeedEvent[] {
-  const m = decode(raw);
+export function parse(raw: string | Wire | null, { coin, precision = 'native' }: { coin: Coin; precision?: 'native' | 'rounded' }): FeedEvent[] {
+  const m = typeof raw === 'string' ? decode(raw) : raw;
   if (precision === 'native' && m?.channel === 'trades' && Array.isArray(m.data)) return orderPrints(m.data, coin);
   const d = m?.data;
   if (m?.channel === 'l2Book' && d?.coin === coin && Array.isArray(d.levels)) {

@@ -1,15 +1,16 @@
 import { createServer } from 'node:http';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { gzip as zip } from 'node:zlib';
 import { VENUES } from '../config';
 import { CvdSeries } from '../data/cvd';
 import { DEPTH_HISTORY_MS } from '../data/heatHistory';
-import { decodeSharedDepth, SHARED_DEPTH_COINS } from '../data/sharedDepth';
+import { decodeBookMinutes, decodeSharedDepth, BOOK_MINUTES_MS, SHARED_DEPTH_COINS } from '../data/sharedDepth';
 import type { GridColumn } from '../types';
 import type { WorkerOut } from '../worker/protocol';
 import { BookMinutes, restoreBookMinutesText } from './bookMinutes';
+import { Checkpoints, saveGzip, readGzip } from './checkpoints';
 import { cvdPayload, restoreCvdText } from './cvdHistory';
 
 type Market = typeof SHARED_DEPTH_COINS[number];
@@ -17,6 +18,10 @@ type Sample = { t: number; json: string };
 const history = new Map<string, Sample[]>(SHARED_DEPTH_COINS.map(coin => [coin, []]));
 const dir = process.env.DEPTH_DIR;
 const gzip = promisify(zip);
+const files = new Map(SHARED_DEPTH_COINS.map(coin => [coin, {
+  seconds: new Checkpoints(dir ?? '.', coin, 1000, DEPTH_HISTORY_MS),
+  minutes: new Checkpoints(dir ?? '.', coin, 60_000, BOOK_MINUTES_MS),
+}]));
 const saveEveryMs = 30_000;
 const configuredVenues = (process.env.DEPTH_VENUES ?? 'binance_perp,bybit_perp,okx_perp,hyperliquid_perp').split(',');
 const minutes = new Map<string, BookMinutes>(SHARED_DEPTH_COINS.map(coin => [coin, new BookMinutes()]));
@@ -71,7 +76,12 @@ async function restore(coin: Market, file = `${coin}.json`) {
 async function restoreCvd(coin: Market) {
   if (!dir) return;
   let text: string;
-  try { text = await readFile(join(dir, `${coin}.cvd.json`), 'utf8'); } catch (error) {
+  try {
+    text = await readGzip(join(dir, `${coin}.cvd.json.gz`)).catch(error => {
+      if (error.code !== 'ENOENT') console.error('Unable to restore compressed CVD', error);
+      return readFile(join(dir!, `${coin}.cvd.json`), 'utf8');
+    });
+  } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') console.log(`No saved ${coin} CVD file, starting empty`);
     else console.error(`Unable to read ${coin} CVD file`, error);
     return;
@@ -96,28 +106,44 @@ async function restoreMinutes(coin: Market) {
   else console.error(`Ignoring saved ${coin} minute file: ${reason}`);
 }
 
-let writing: Promise<unknown> | undefined;
+async function restoreSegments(coin: Market) {
+  const archive = files.get(coin)!, now = Date.now();
+  const seconds: Sample[] = [], coarse = [];
+  for await (const page of archive.seconds.read(now)) {
+    for (const col of decodeSharedDepth(page, coin, now)) seconds.push(snapshot(col));
+  }
+  history.set(coin, seconds.sort((a, b) => a.t - b.t));
+  for await (const page of archive.minutes.read(now)) coarse.push(...decodeBookMinutes(page, coin, now));
+  minutes.get(coin)!.restore(coarse);
+  // Existing JSON remains readable across an upgrade, including a restart during the first save.
+  await restore(coin);
+  await restoreMinutes(coin);
+  await restoreCvd(coin);
+}
+
+let writing: Promise<void> | undefined;
 function checkpoint() {
   if (!dir || writing) return writing;
-  writing = Promise.all(SHARED_DEPTH_COINS.map(async coin => {
-    const path = join(dir, `${coin}.json`);
-    await writeFile(`${path}.tmp`, publication(coin));
-    await rename(`${path}.tmp`, path);
-    const cvdFile = join(dir, `${coin}.cvd.json`);
-    await writeFile(`${cvdFile}.tmp`, cvdPayload(coin, cvd.get(coin)!));
-    await rename(`${cvdFile}.tmp`, cvdFile);
-    const minuteFile = join(dir, `${coin}.1m.json`);
-    await writeFile(`${minuteFile}.tmp`, minutes.get(coin)!.payload(coin));
-    await rename(`${minuteFile}.tmp`, minuteFile);
-  })).catch(error => console.error('Unable to save depth history', error)).finally(() => { writing = undefined; });
+  const now = Date.now();
+  const jobs = SHARED_DEPTH_COINS.flatMap(coin => {
+    const archive = files.get(coin)!, samples = history.get(coin)!;
+    trim(samples, now);
+    return [
+      archive.seconds.save(samples, now),
+      archive.minutes.save(minutes.get(coin)!.checkpointRows(now), now),
+      saveGzip(join(dir, `${coin}.cvd.json.gz`), cvdPayload(coin, cvd.get(coin)!)),
+    ];
+  });
+  // Even a failed write must wait for its siblings before another checkpoint can reuse their temp names.
+  writing = Promise.allSettled(jobs).then(results => {
+    for (const r of results) if (r.status === 'rejected') console.error('Unable to save depth history', r.reason);
+  }).finally(() => { writing = undefined; });
   return writing;
 }
 
 if (dir) {
   await mkdir(dir, { recursive: true });
-  await Promise.all(SHARED_DEPTH_COINS.map(coin => restore(coin)));
-  await Promise.all(SHARED_DEPTH_COINS.map(coin => restoreCvd(coin)));
-  await Promise.all(SHARED_DEPTH_COINS.map(coin => restoreMinutes(coin)));
+  await Promise.all(SHARED_DEPTH_COINS.map(restoreSegments));
 }
 
 // Host the same market engine that builds the browser heatmap. Only aggregated book columns are retained.

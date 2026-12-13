@@ -34,7 +34,7 @@ export async function saveCvd(coin: string, s: CvdSeries): Promise<void> {
     const database = await open();
     await new Promise<void>((resolve, reject) => {
       const tx = database.transaction('series', 'readwrite');
-      tx.objectStore('series').put({ coin, data: JSON.parse(JSON.stringify(s.toJSON())) });
+      tx.objectStore('series').put({ coin, data: s.toJSON() });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);

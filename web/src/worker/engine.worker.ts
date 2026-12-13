@@ -1,3 +1,4 @@
+import { AlgoWatch, hlFills } from '../engine/algos';
 import { matchesScope, type MarketScope } from '../config';
 import { CHIP_USD, TAPE_LIMITS, VENUES } from '../config';
 import { rememberMarket, type MarketEntry } from '../data/markets';
@@ -114,6 +115,8 @@ export class Market {
   private deviceRows = new Map<string, EpisodeRow>();
   private latest: Trade | null = null;
   private candleDirty = false;
+  private chartSent: VenueId | null = null;
+  private algos?: AlgoWatch;
   private tape: Trade[] = [];
   private largeOverflow: Trade[] = [];
   private prints: Trade[] = [];
@@ -221,6 +224,13 @@ export class Market {
     this.openOther('deribit_perp', deribit.urls(), ws => deribit.subscribe(ws, deribitPerp, this.channels),
       raw => deribit.parse(raw, { coin: deribitPerp, linear: this.market?.feeds.deribit_perp?.linear }),
       undefined, undefined, { reply: deribit.reply });
+    if (this.channels === 'all' && this.hasFeed('hyperliquid_perp')) {
+      const watch = this.algos = new AlgoWatch(this.coin);
+      this.every(() => {
+        const items = watch.flush(this.clock());
+        if (items.length) this.send({ kind: 'algos', coin: this.coin, items });
+      }, 2000);
+    }
     this.openOther('hyperliquid_perp', hyperliquid.urls(), ws => hyperliquid.subscribe(ws, hyperliquidPerp, this.channels),
       raw => {
         const m = decode(raw);
@@ -232,7 +242,9 @@ export class Market {
           }
           return [];
         }
-        return hyperliquid.parse(raw, { coin: hyperliquidPerp });
+        // Inspect individual fills before orderPrints merges them for the tape.
+        if (m?.channel === 'trades') this.algos?.add(hlFills(m, hyperliquidPerp, this.units('hyperliquid_perp')));
+        return hyperliquid.parse(m, { coin: hyperliquidPerp });
       }, 30_000, () => '{"method":"ping"}');
     if (!this.tradesOnly && this.hasFeed('hyperliquid_perp')) this.openRoundedHyperliquid();
     let useRest = false;
@@ -749,10 +761,16 @@ export class Market {
         if (recent.length < 4 || recent.at(-1)!.t < minute - MINUTE_MS) venue = this.displayedCandleVenue;
       }
       if (venue) {
-        const candles = this.builder(venue).candles().slice(-CHART_CANDLE_LIMIT);
-        if (candles.length) {
+        const builder = this.builder(venue);
+        if (builder.raw().length) {
           this.displayedCandleVenue = venue;
-          this.send({ kind: 'candles', coin, venue, candles, short: this.shortBuilder(venue).raw().filter(c => c.t >= now - SHORT_KEEP_MS) });
+          // A venue handover always replaces both series. Small initial histories cost less to send as-is.
+          const full = this.chartSent !== venue || builder.raw().length < 64;
+          const minute = builder.takeUpdate(CHART_CANDLE_LIMIT, -Infinity, full);
+          const short = this.shortBuilder(venue).takeUpdate(SHORT_CANDLE_LIMIT, now - SHORT_KEEP_MS, full);
+          this.send({ kind: 'candles', coin, venue, candles: minute.bars, short: short.bars,
+            ...(!full && { keep: [minute.first, short.first] as [number, number] }) });
+          this.chartSent = venue;
         }
       }
       this.candleDirty = false;

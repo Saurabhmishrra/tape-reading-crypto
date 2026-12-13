@@ -1,3 +1,4 @@
+import { decode, type Wire } from '../feeds/types';
 import type { Coin } from '../types';
 
 /** One Hyperliquid fill. `side` is the taker's side; `blank` marks fills of exchange-placed orders (native TWAP slices, liquidations). */
@@ -31,9 +32,8 @@ export const MAX_RUNS = 5_000;
 const BLANK = /^0x0*$/;
 
 /** Parses one Hyperliquid ws message into fills of `wire`; anything malformed is skipped. */
-export function hlFills(raw: string, wire: string, units = 1): HlFill[] {
-  let msg: any;
-  try { msg = JSON.parse(raw); } catch { return []; }
+export function hlFills(raw: string | Wire, wire: string, units = 1): HlFill[] {
+  const msg = typeof raw === 'string' ? decode(raw) : raw;
   if (!msg || msg.channel !== 'trades' || !Array.isArray(msg.data)) return [];
   const out: HlFill[] = [];
   for (const d of msg.data) {

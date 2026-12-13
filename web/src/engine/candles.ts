@@ -77,10 +77,13 @@ export class CandleBuilder {
   private series: Candle[] = [];
   private spans = new Map<number, Span>();
   private lastPriceTime = 0;
+  private dirtyFrom = -Infinity;
+  private previousFirst = Infinity;
 
   constructor(private readonly bucket = MINUTE, private readonly limit = LIMIT) {}
 
   seed(rest: Candle[], now = Date.now()) {
+    this.dirtyFrom = -Infinity;
     const initial = new Map(rest.map(c => [c.t, c]));
     for (const c of this.series) {
       // The exchange has the full OHLC for closed minutes, including trades before the tab connected.
@@ -91,6 +94,7 @@ export class CandleBuilder {
 
   onTick(t: number, px: number, usd: number) {
     const minute = Math.floor(t / this.bucket) * this.bucket;
+    this.dirtyFrom = Math.min(this.dirtyFrom, minute);
     const last = this.series.at(-1);
     if (!last || minute > last.t) {
       const bar = { t: minute, o: px, h: px, l: px, c: px, v: usd };
@@ -148,6 +152,21 @@ export class CandleBuilder {
   candles(tf: 1 | 5 | 15 | 60 = 1) {
     if (tf === 1 && this.bucket === MINUTE) return this.series;
     return mergeCandles(this.series, MINUTE * tf);
+  }
+
+  /** Single ordered worker channel. A seed dirties all history, a late trade dirties its whole suffix. */
+  takeUpdate(limit: number, cutoff: number, full: boolean) {
+    let start = Math.max(0, this.series.length - limit);
+    while (start < this.series.length && this.series[start]!.t < cutoff) start++;
+    let index = start;
+    const first = this.series[start]?.t ?? Infinity;
+    if (!full && first >= this.previousFirst) {
+      index = this.series.length;
+      while (index > start && this.series[index - 1]!.t >= this.dirtyFrom) index--;
+    }
+    this.dirtyFrom = Infinity;
+    this.previousFirst = first;
+    return { first, bars: this.series.slice(index) };
   }
 
   /** The raw series at the builder's own bucket size. */
@@ -272,4 +291,17 @@ export function fetchVenueKlines(venue: VenueId, coin: Coin, interval: Interval,
     case 'bitget_perp': return bitgetKlines(coin, interval, limit, fetchFn);
     default: return Promise.reject(new Error(`Kline fetcher not wired for ${venue}`));
   }
+}
+
+/** Apply a worker suffix to the page-owned buffer. setCandles invalidates all derived renderer caches. */
+export function mergeUpdate(previous: Candle[], first: number | undefined, bars: Candle[]): Candle[] {
+  if (first === undefined || first === Infinity || bars[0]?.t === first) return bars;
+  let start = 0, end = previous.length;
+  while (start < end && previous[start]!.t < first) start++;
+  const from = bars[0]?.t ?? Infinity;
+  while (end > start && previous[end - 1]!.t >= from) end--;
+  previous.length = end;
+  if (start) previous.splice(0, start);
+  for (const bar of bars) previous.push(bar);
+  return previous;
 }

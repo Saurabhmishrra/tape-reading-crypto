@@ -81,6 +81,11 @@ export class BookMinutes {
     this.rows = [...held.values()].sort((a, b) => a.t - b.t);
   }
 
+  checkpointRows(now: number): readonly Row[] {
+    this.trim(now);
+    return this.rows;
+  }
+
   get count() { return this.rows.length; }
   get newest() { return this.rows.at(-1)?.t ?? null; }
 

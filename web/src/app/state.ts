@@ -137,24 +137,25 @@ export function createStore(coin: Coin = 'BTC') {
     },
     pushTape(items: Trade[]) {
       if (!items.length) return;
-      const added = items.map((t): TapePrint => ({ ...t, kind: 'print' }));
-      // The newest 400 of any size, plus the newest 120 at or above the chip size even when older than that.
-      const all = [...added, ...state.tapePrints].sort((a, b) => b.t - a.t);
-      const floor = CHIP_USD(state.coin);
-      const keep = new Set(all.slice(0, CAPS.tapePrints));
-      let big = all.slice(0, CAPS.tapePrints).filter(p => p.usd >= floor).length;
-      for (let i = CAPS.tapePrints; i < all.length && big < CAPS.bigPrints; i++) {
-        if (all[i]!.usd >= floor) { keep.add(all[i]!); big++; }
+      const added = items.map((t): TapePrint => ({ ...t, kind: 'print' })).sort((a, b) => b.t - a.t);
+      const prior = state.tapePrints;
+      const floor = CHIP_USD(state.coin), bigFloor = BIG_USD(state.coin);
+      const kept: TapePrint[] = [];
+      let i = 0, j = 0, big = 0, extra = 0;
+      // Merge newest first, with incoming trades first on a tie. Only the incoming batch needs sorting.
+      while (i < added.length || j < prior.length) {
+        const p = j === prior.length || (i < added.length && added[i]!.t >= prior[j]!.t) ? added[i++]! : prior[j++]!;
+        if (kept.length < CAPS.tapePrints || (big < CAPS.bigPrints && p.usd >= floor)) {
+          kept.push(p);
+          if (p.usd >= floor) big++;
+        } else if (p.usd >= bigFloor && kept[0]!.t - p.t <= CAPS.cascadeMs && extra < CAPS.cascadePrints) {
+          kept.push(p);
+          extra++;
+        }
+        if (kept.length >= CAPS.tapePrints && big >= CAPS.bigPrints &&
+            (extra >= CAPS.cascadePrints || kept[0]!.t - p.t > CAPS.cascadeMs)) break;
       }
-      // A cascade must not drop its biggest prints: keep up to 60 extra prints of BIG size within 120 s of the newest.
-      const bigFloor = BIG_USD(state.coin), newest = all[0]!.t;
-      let extra = 0;
-      for (let i = CAPS.tapePrints; i < all.length && extra < CAPS.cascadePrints; i++) {
-        const p = all[i]!;
-        if (newest - p.t > CAPS.cascadeMs) break;
-        if (!keep.has(p) && p.usd >= bigFloor) { keep.add(p); extra++; }
-      }
-      set({ tapePrints: all.filter(p => keep.has(p)) });
+      set({ tapePrints: kept });
     },
   };
 

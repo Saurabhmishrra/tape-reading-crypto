@@ -168,6 +168,7 @@ export class MapRenderer {
   private drag: { x: number; y: number; view: View; travel: number; moved: boolean } | null = null;
   private dirty = false;
   private raf = 0;
+  private fadeTimer?: ReturnType<typeof setTimeout>;
   private paused = false;
   private axisDrag: { y: number; view: View; travel: number } | null = null;
   private shownMode = '';
@@ -322,7 +323,7 @@ export class MapRenderer {
     // (nothing mutates bids/asks/t), so sharing is safe and costs no memory. isFill() tells them apart.
     for (let i = fillFrom; i <= idx; i++) this.cols[i] = c;
     const top = c.p0 + c.bids.length * c.bin;
-    if (c.p0 < this.stripTop - this.stripRows * this.bin || top > this.stripTop) {
+    if (idx >= this.strip.width || c.p0 < this.stripTop - this.stripRows * this.bin || top > this.stripTop) {
       this.rebuildStrip(c); // price walked off the strip: recentre it
     } else {
       for (let i = fillFrom; i <= idx; i++) this.paintColumn(i, c);
@@ -357,6 +358,10 @@ export class MapRenderer {
       const at = (this.colT0 - start) / this.colMs + i;
       if (c && at >= 0 && (!columns[at] || !this.isFill(i))) columns[at] = c;
     });
+    if (start > this.colT0) {
+      this.prints = pruneBefore(this.prints, start);
+      this.liqs = pruneBefore(this.liqs, start);
+    }
     this.colT0 = start;
     this.cols = columns;
     this.bin = last.bin;
@@ -396,7 +401,7 @@ export class MapRenderer {
     return this.mins.length ? this.minT0 + (this.mins.length - 1) * MINUTE_MS : null;
   }
 
-  private firstSecond(): number | null {
+  firstSecond(): number | null {
     const i = this.cols.findIndex(c => c);
     return i < 0 ? null : this.colT0 + i * this.colMs;
   }
@@ -539,8 +544,15 @@ export class MapRenderer {
     }
     this.invalidate();
   }
-  addPrints(t: Trade[]): void { this.prints = pruneBefore([...this.prints, ...t], this.colT0); this.invalidate(); }
-  addLiqs(l: Liq[]): void { this.liqs = pruneBefore([...this.liqs, ...l], this.colT0); this.invalidate(); }
+  // trim() drops old marks when the strip rolls. A new batch only needs its own timestamps checked.
+  addPrints(trades: Trade[]): void {
+    for (const trade of trades) if (trade.t >= this.colT0) this.prints.push(trade);
+    this.invalidate();
+  }
+  addLiqs(items: Liq[]): void {
+    for (const liq of items) if (liq.t >= this.colT0) this.liqs.push(liq);
+    this.invalidate();
+  }
   setLevels(l: GradedLevel[], snapshotPrice = 0): void {
     this.levels = l;
     if (snapshotPrice > 0 && Number.isFinite(snapshotPrice)) this.snapshotPrice = snapshotPrice;
@@ -600,16 +612,32 @@ export class MapRenderer {
 
   private sizeStrip(c: GridColumn): void {
     const g = stripGeometry(c.bids.length);
-    this.stripRows = g.rows;
     this.stripCap = g.cols;
-    this.stripTop = c.p0 + c.bids.length * c.bin + Math.floor((g.rows - c.bids.length) / 2) * c.bin;
-    this.strip.width = g.cols;
-    this.strip.height = g.rows;
+    // Allocate for observed prices, retaining the full logical time horizon. Grow in steps so one
+    // new second doesn't resize the canvas. At the pixel limit use the original centred crop.
+    let bottom = c.p0, top = c.p0 + c.bids.length * this.bin;
+    for (const col of this.cols) if (col) {
+      bottom = Math.min(bottom, col.p0);
+      top = Math.max(top, col.p0 + col.bids.length * this.bin);
+    }
+    const margin = Math.ceil(c.bids.length / 8);
+    const rows = Math.ceil((top - bottom) / this.bin) + 2 * margin;
+    this.stripRows = Math.min(rows, g.rows);
+    this.stripTop = rows <= g.rows ? top + margin * this.bin
+      : c.p0 + (c.bids.length + Math.floor((g.rows - c.bids.length) / 2)) * this.bin;
+    const width = Math.min(g.cols, 2 ** Math.ceil(Math.log2(Math.max(512, this.cols.length))));
+    if (this.strip.width !== width) this.strip.width = width;
+    if (this.strip.height !== this.stripRows) this.strip.height = this.stripRows;
   }
 
   private paintColumn(idx: number, c: GridColumn): void {
-    const n = c.bids.length;
     const img = this.sctx.createImageData(1, this.stripRows);
+    this.fillPixels(img, 0, 1, c);
+    this.sctx.putImageData(img, idx, 0);
+  }
+
+  private fillPixels(img: ImageData, x: number, stride: number, c: GridColumn): void {
+    const n = c.bids.length;
     const d = img.data;
     const wl = this.win.lo * 0.5;
     for (let i = 0; i < n; i++) {
@@ -619,19 +647,19 @@ export class MapRenderer {
       const price = c.p0 + (i + 1) * c.bin;
       const row = Math.round((this.stripTop - price) / this.bin);
       if (row < 0 || row >= this.stripRows) continue;
-      const o = row * 4;
+      const o = (row * stride + x) * 4;
       if (usd <= 0) {
         if (c.reach && (price < c.reach[0] || price - c.bin > c.reach[1])) {
           d[o] = 90; d[o + 1] = 96; d[o + 2] = 104; d[o + 3] = 28;
         }
         continue;
       }
-      const col = heatColor(Math.max(usd, wl), this.win.lo, this.win.hi, bid >= ask ? 'bid' : 'ask');
+      if (usd <= wl) continue;
+      const col = heatColor(usd, this.win.lo, this.win.hi, bid >= ask ? 'bid' : 'ask');
       // below the window floor, fade out rather than hard-cut
       const a = usd >= this.win.lo ? 255 : Math.round(255 * Math.max(0, Math.min(1, (usd - wl) / (this.win.lo - wl))));
       d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = a;
     }
-    this.sctx.putImageData(img, idx, 0);
   }
 
   /** Recompute the colour window from the columns and prices on screen. True when it moved enough to repaint. */
@@ -674,9 +702,16 @@ export class MapRenderer {
     const last = recentre ?? this.lastColumn() ?? first;
     this.sizeStrip(last);
     this.sctx.clearRect(0, 0, this.stripCap, this.stripRows);
-    for (let i = 0; i < this.cols.length; i++) {
-      const c = this.cols[i];
-      if (c) this.paintColumn(i, c);
+    // Bound transient RGBA storage while crossing the canvas API once per tile.
+    const tile = Math.max(1, Math.min(128, Math.floor(128 * 1024 / this.stripRows)));
+    for (let start = 0; start < this.cols.length; start += tile) {
+      const width = Math.min(tile, this.cols.length - start);
+      const img = this.sctx.createImageData(width, this.stripRows);
+      for (let x = 0; x < width; x++) {
+        const c = this.cols[start + x];
+        if (c) this.fillPixels(img, x, width, c);
+      }
+      this.sctx.putImageData(img, start, 0);
     }
   }
 
@@ -891,6 +926,7 @@ export class MapRenderer {
   setPaused(paused: boolean): void {
     this.paused = paused;
     if (paused) {
+      clearTimeout(this.fadeTimer); this.fadeTimer = undefined;
       if (this.raf) cancelAnimationFrame(this.raf);
       this.raf = 0;
     } else this.invalidate();
@@ -910,7 +946,7 @@ export class MapRenderer {
       const gap = goal - this.view.t1;
       if (Math.abs(gap) > spanNow) {
         this.view.t1 = goal; this.view.t0 = goal - spanNow; // bulk load: snap, don't scroll
-      } else if (Math.abs(gap) > this.colMs * 0.01) {
+      } else if (Math.abs(gap) > this.colMs * 0.01 && Math.abs(gap) * this.plot().w * this.dpr > spanNow * .5) {
         const span = this.view.t1 - this.view.t0;
         this.view.t1 += gap * 0.18;
         this.view.t0 = this.view.t1 - span;
@@ -954,8 +990,7 @@ export class MapRenderer {
     }
     this.publish();
     if (this.viewSet) this.scheduleWindow();
-    // a fresh hit fades over 25 s: keep painting until the newest in view has settled
-    if (this.layers.levels && this.hits.some(h => now - h.t < HIT_FADE_MS)) this.invalidate();
+
   }
 
   /** Tell the DOM what changed (legend, status) and the panes where the plot is; at most once per frame. */
@@ -1316,6 +1351,10 @@ export class MapRenderer {
       if (!m) continue;
       const x = this.xOf(m.t), y = this.yOf(m.price);
       if (y < -12 || y > p.h + 12) continue;
+      // At 5 Hz the 25 s fade changes by about one alpha byte per frame.
+      if (!this.paused && !this.fadeTimer && now - hit.t < HIT_FADE_MS) {
+        this.fadeTimer = setTimeout(() => { this.fadeTimer = undefined; this.invalidate(); }, 200);
+      }
       g.strokeStyle = m.color; g.globalAlpha = m.alpha;
       g.setLineDash([2, 3]); g.beginPath(); g.moveTo(x, y + 6); g.lineTo(x, p.h); g.stroke(); g.setLineDash([]);
       g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, m.radius, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1;

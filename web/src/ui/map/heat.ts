@@ -36,31 +36,59 @@ export function heatColor(usd: number, lo: number, hi: number, side: 'bid' | 'as
 /** The colour window used when nothing is visible yet. */
 export const EMPTY_WINDOW: Readonly<{ lo: number; hi: number }> = { lo: 1e4, hi: 1e7 };
 
-/** The 20th and 99.5th percentiles of the non-zero cells: the colour window that keeps the map readable. */
+/** Select an exact rank in-place. Scan from both ends to avoid moving already partitioned values.
+ * Bound the work on pathological pivots by falling back to a typed sort of the remaining interval. */
+function select(a: Float32Array, rank: number, left: number, right: number): number {
+  for (let step = 0; left < right; step++) {
+    if (step >= 32 || right - left < 32) {
+      a.subarray(left, right + 1).sort();
+      break;
+    }
+    const pivot = a[(left + right) >>> 1]!;
+    let i = left, j = right;
+    while (i <= j) {
+      while (a[i]! < pivot) i++;
+      while (a[j]! > pivot) j--;
+      if (i <= j) {
+        const x = a[i]!;
+        a[i++] = a[j]!;
+        a[j--] = x;
+      }
+    }
+    if (rank <= j) right = j;
+    else if (rank >= i) left = i;
+    else break;
+  }
+  return a[rank]!;
+}
+
+function windowOf(nz: Float32Array, count: number) {
+  if (!count) return { ...EMPTY_WINDOW };
+  const k = Math.floor(.35 * count);
+  const lo = select(nz, k, 0, count - 1);
+  const hi = select(nz, Math.floor(.995 * count), k, count - 1);
+  return { lo, hi: Math.max(hi, lo * 1.5) };
+}
+
+/** The 35th and 99.5th percentiles of the non-zero cells: the colour window that keeps the map readable. */
 export function autoWindow(values: Float32Array[]): { lo: number; hi: number } {
-  const nz: number[] = [];
   let total = 0;
   for (const v of values) total += v.length;
-  const stride = Math.max(1, Math.floor(total / 400_000)); // cap the sort cost on big grids
-  let k = 0;
+  const stride = Math.max(1, Math.floor(total / 400_000));
+  const nz = new Float32Array(Math.ceil(total / stride));
+  let count = 0, offset = 0;
   for (const v of values) {
-    for (let i = 0; i < v.length; i++, k++) {
-      const x = v[i]!;
-      if (x > 0 && k % stride === 0) nz.push(x);
-    }
+    let i = offset;
+    for (; i < v.length; i += stride) if (v[i]! > 0) nz[count++] = v[i]!;
+    offset = i - v.length;
   }
-  if (nz.length === 0) return { ...EMPTY_WINDOW };
-  nz.sort((a, b) => a - b);
-  const q = (p: number) => nz[Math.min(nz.length - 1, Math.floor(p * nz.length))]!;
-  const lo = q(0.35);
-  const hi = Math.max(q(0.995), lo * 1.5);
-  return { lo, hi };
+  return windowOf(nz, count);
 }
 
 type WindowCol = { p0: number; bin: number; bids: Float32Array; asks: Float32Array } | undefined;
 
 /**
- * The colour window for what is on screen: 20th and 99.5th percentile of the non-zero cells in columns
+ * The colour window for what is on screen: 35th and 99.5th percentile of the non-zero cells in columns
  * `i0..i1` whose price (`p0 + (k + 1) * bin`) lies in `[pLo, pHi]`. Zoomed out, walls would otherwise vanish
  * into the whole day's quiet liquidity; this keeps them bright at any zoom.
  */
@@ -80,22 +108,21 @@ export function visibleWindow(cols: ReadonlyArray<WindowCol>, i0: number, i1: nu
     if (k1 >= k0) total += (k1 - k0 + 1) * 2;
   }
   const stride = Math.max(1, Math.floor(total / 400_000));
-  const nz: number[] = [];
+  const nz = new Float32Array(2 * Math.ceil(total / 2 / stride));
+  let count = 0;
   let n = 0; // counts rows, so a sampled row contributes both its bid and its ask
   for (let i = a; i <= b; i++) {
     const c = cols[i];
     if (!c) continue;
     const [k0, k1] = rows(c);
-    for (let k = k0; k <= k1; k++, n++) {
-      if (n % stride !== 0) continue;
+    if (k1 < k0) continue;
+    const first = k0 + (stride - n % stride) % stride;
+    n += k1 - k0 + 1;
+    for (let k = first; k <= k1; k += stride) {
       const bid = c.bids[k]!, ask = c.asks[k]!;
-      if (bid > 0) nz.push(bid);
-      if (ask > 0) nz.push(ask);
+      if (bid > 0) nz[count++] = bid;
+      if (ask > 0) nz[count++] = ask;
     }
   }
-  if (nz.length === 0) return { ...EMPTY_WINDOW };
-  nz.sort((x, y) => x - y);
-  const q = (p: number) => nz[Math.min(nz.length - 1, Math.floor(p * nz.length))]!;
-  const lo = q(0.35);
-  return { lo, hi: Math.max(q(0.995), lo * 1.5) };
+  return windowOf(nz, count);
 }

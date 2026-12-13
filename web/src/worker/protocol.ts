@@ -1,3 +1,4 @@
+import type { Algo } from '../engine/algos';
 import type { Coin, Candle, GridColumn, Liq, Scorecard, Trade, VenueId } from '../types';
 import type { Order } from '../feeds/types';
 import type { VenueQuality } from '../quality/metrics';
@@ -27,7 +28,8 @@ export type WorkerOut = { coin: Coin; scope?: MarketScope } & (
   | { kind: 'column'; col: GridColumn }
   | { kind: 'gap'; range: [number, number] }
   | { kind: 'tick'; t: number; px: number; venue: VenueId }
-  | { kind: 'candles'; venue: VenueId; candles: Candle[]; /** 5-second candles, last 15 minutes, same venue */ short: Candle[] }
+  | { kind: 'algos'; items: Algo[] }
+  | { kind: 'candles'; venue: VenueId; /** First timestamps retained on an incremental update. */ keep?: [number, number]; candles: Candle[]; /** 5-second candles, last 15 minutes, same venue */ short: Candle[] }
   | { kind: 'prints' | 'tape'; items: Trade[] }
   | { kind: 'liqs'; items: Liq[] }
   | { kind: 'absorb'; items: Absorb[] }

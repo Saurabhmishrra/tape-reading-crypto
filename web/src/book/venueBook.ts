@@ -53,7 +53,7 @@ export class VenueBook {
   }
 
   get ready() {
-    return !this.needsSnapshot && this.linked && this.levels('bid').length > 0 && this.levels('ask').length > 0;
+    return !this.needsSnapshot && this.linked && this.bids.size > 0 && this.asks.size > 0;
   }
 
   /**
@@ -63,6 +63,8 @@ export class VenueBook {
    */
   private visibleEdge(side: BookSide): number | null {
     if (this.venue.startsWith('binance_')) return side === 'bid' ? this.covBid : this.covAsk;
+    const edge = this.primary[side]?.at(-1);
+    if (edge) return edge[0];
     const pick = side === 'bid' ? Math.min : Math.max;
     let out: number | null = null;
     for (const px of (side === 'bid' ? this.bids : this.asks).keys()) out = out === null ? px : pick(out, px);
@@ -102,6 +104,13 @@ export class VenueBook {
     }
     this.assign(this.bids, m.bids, this.checksum?.bids, m.checksum?.bids);
     this.assign(this.asks, m.asks, this.checksum?.asks, m.checksum?.asks);
+    if (m.kind === 'snapshot' || MAX_DEPTH[this.venue] !== undefined) {
+      // A trim can remove a price absent from the delta.
+      this.primary = {};
+    } else {
+      this.patchSide('bid', m.bids, this.bids);
+      this.patchSide('ask', m.asks, this.asks);
+    }
     this.trim();
     if (this.guess) {
       // Receipt time, so ages share the page's clock whatever the venue's own timestamps say.
@@ -120,7 +129,6 @@ export class VenueBook {
     this.lastSeq = m.seq;
     this.t = m.t || Date.now();
     this.cached = {};
-    this.primary = {};
     if (m.checksum && !this.matchesChecksum(m.checksum.expected)) {
       this.clear();
       return 'checksum';
@@ -184,6 +192,32 @@ export class VenueBook {
     this.covAsk = state.coverage ? state.coverage.ask : edge(state.asks, Math.max);
   }
 
+  /** Patch a sorted side in price order. Published arrays and their tuples can still be in use by flow analysis. */
+  private patchSide(side: BookSide, delta: Order[], held: Map<number, number>) {
+    const old = this.primary[side];
+    if (!old || !delta.length) return;
+    // Bulk replacement is cheaper to rebuild once than to shift the same tail hundreds of times.
+    if (delta.length > old.length / 2) { delete this.primary[side]; return; }
+    const bid = side === 'bid';
+    let rows = old;
+    for (const [px] of delta) {
+      const size = held.get(px); // final size also handles repeated prices within one message
+      let lo = 0, hi = rows.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (bid ? rows[mid]![0] > px : rows[mid]![0] < px) lo = mid + 1;
+        else hi = mid;
+      }
+      const found = rows[lo]?.[0] === px;
+      if (found ? rows[lo]![1] === size : size === undefined) continue;
+      if (rows === old) rows = old.slice();
+      if (size === undefined) rows.splice(lo, 1);
+      else if (found) rows[lo] = [px, size];
+      else rows.splice(lo, 0, [px, size]);
+    }
+    this.primary[side] = rows;
+  }
+
   nativeLevels(side: BookSide) {
     if (!this.linked || this.needsSnapshot) return [];
     const bid = side === 'bid';
@@ -235,8 +269,8 @@ export class VenueBook {
     return this.guess.stamps(side, px);
   }
 
-  bestBid() { return this.levels('bid')[0]?.[0] ?? null; }
-  bestAsk() { return this.levels('ask')[0]?.[0] ?? null; }
+  bestBid() { return this.nativeLevels('bid')[0]?.[0] ?? null; }
+  bestAsk() { return this.nativeLevels('ask')[0]?.[0] ?? null; }
   mid() {
     const bid = this.bestBid(), ask = this.bestAsk();
     return bid === null || ask === null ? null : (bid + ask) / 2;
@@ -312,7 +346,8 @@ export class VenueBook {
   }
 
   private assign(side: Map<number, number>, delta: Order[], digits?: Map<number, string>, encoded?: string[]) {
-    for (const [index, [px, size]] of delta.entries()) {
+    for (let index = 0; index < delta.length; index++) {
+      const [px, size] = delta[index]!;
       if (size === 0) {
         side.delete(px);
         digits?.delete(px);

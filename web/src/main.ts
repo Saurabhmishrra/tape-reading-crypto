@@ -10,14 +10,14 @@ import { createStore } from './app/state';
 import { detectHits } from './app/hits';
 import { DATA_POLL_MS, freshWalletSnapshot, loadRemote, visibleLevels } from './data/remote';
 import { HeatHistory } from './data/heatHistory';
-import { depthWindows, fetchBookMinutes, fetchSharedDepth, minuteWindows, SHARED_DEPTH_COINS } from './data/sharedDepth';
+import { missingWindows, fetchBookMinutes, fetchSharedDepth, minuteWindows, SHARED_DEPTH_COINS } from './data/sharedDepth';
 import { isGraderCoin, loadMarketCatalog, MARKET_REFRESH_MS, marketFor, rememberMarket, type MarketCatalog } from './data/markets';
 import { binFor } from './book/grid';
-import { candleSizeLabel, fetchVenueKlines } from './engine/candles';
+import { candleSizeLabel, fetchVenueKlines, mergeUpdate } from './engine/candles';
 import { REFERENCE_ORDER } from './engine/reference';
 import { gradeFor } from './grade/gradeFor';
 import { hourOfWeekProfile, utcHourOfWeek } from './session/clock';
-import type { Coin, GridColumn, Level, Scorecard, VenueId } from './types';
+import type { Candle, Coin, GridColumn, Level, Scorecard, VenueId } from './types';
 import { mountDrawer } from './ui/drawer';
 import { mountFooter } from './ui/footer';
 import { mountMusic, mountMusicButton } from './ui/music';
@@ -25,7 +25,7 @@ import { WhalePin } from './ui/rail/whalePin';
 import { mountChartControls } from './ui/map/controls';
 import { mountBehaviour } from './ui/lab/behaviour';
 import { mountLab } from './ui/lab/lab';
-import { MapRenderer } from './ui/map/renderer';
+import { MapRenderer, type MapViewDetail } from './ui/map/renderer';
 import { isLiqCoin, parseLiqMapCached, syntheticLiqMap } from './ui/map/liqmap';
 import { mountBookLadder } from './ui/rail/bookLadder';
 import { TapeList } from './ui/rail/tapeList';
@@ -40,7 +40,6 @@ import { mountPositioningPanes } from './ui/panes/positioningPanes';
 import { mountOiVenues } from './ui/panes/oiVenues';
 import { mountTopbar } from './ui/topbar';
 import { FillSound } from './sound/fills';
-import { HlAlgoWatch } from './algos/hlAlgoWatch';
 import { mountVenues } from './ui/venues';
 import type { WorkerIn, WorkerOut } from './worker/protocol';
 
@@ -153,6 +152,7 @@ function showScope() {
   }
 }
 scopeChoice.addEventListener('change', () => {
+  resetArchive();
   scope = scopeChoice.value as MarketScope;
   worker?.postMessage({ kind: 'scope', scope } satisfies WorkerIn);
   store.set({ marketScope: scope, ladderVenue: 'all', ladder: null, tapePrints: [], tapeNotes: [], hits: [], sweeps: [], absorbs: [], walls: [] });
@@ -261,67 +261,113 @@ store.on('ladderVenue', venue => {
   if (demoMode && ladder) store.set({ ladder: { ...ladder, venue } });
 });
 
-async function restoreSharedDepth(after: number | null = null) {
+// Cancel obsolete backfills when the market or scope changes, even on a quick Both → Spot → Both.
+let generation = 0;
+let secondsReady = false, minutesStarted = false, loadingMinutes = false;
+let viewStart: number | undefined;
+function resetArchive() {
+  generation++;
+  secondsReady = minutesStarted = loadingMinutes = false;
+  viewStart = undefined;
+}
+
+async function restoreSharedDepth(after: number | null = null, cached: GridColumn[] = []) {
+  const token = generation;
   const { coin, epoch } = store.get();
   if (!SHARED_DEPTH_COINS.some(market => market === coin)) return;
-  for (const range of depthWindows(Date.now(), after)) {
+  const pages = missingWindows(Date.now(), after, cached);
+  let pending: GridColumn[] = [];
+  let painted = -Infinity;
+  for (const range of pages) {
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (scope !== 'all' || store.get().epoch !== epoch) return;
+      if (token !== generation || scope !== 'all' || store.get().epoch !== epoch) return;
       try {
         const columns = await fetchSharedDepth(coin, range.after, range.until);
-        if (scope !== 'all' || store.get().epoch !== epoch) return;
-        map.restoreColumns(columns);
+        if (token !== generation || scope !== 'all' || store.get().epoch !== epoch) return;
+        pending = columns.concat(pending);
+        // Show the newest page immediately. Batch older pages that arrive close together.
+        if (pending.length && (performance.now() - painted > 600 || range === pages.at(-1))) {
+          map.restoreColumns(pending);
+          pending = [];
+          painted = performance.now();
+        }
         break;
       } catch {
         if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 4000));
       }
     }
   }
+  if (pending.length && token === generation) map.restoreColumns(pending);
 }
 
 /** The 24 h 1-minute book layer: newest 6 h first, then older. A failed fetch only means no coarse layer. */
 async function restoreBookMinutes(coin: Coin, epoch: number, after: number | null = null) {
   if (demoMode || !SHARED_DEPTH_COINS.some(market => market === coin)) return;
+  const token = generation;
   for (const range of minuteWindows(Date.now(), after)) {
-    if (scope !== 'all' || store.get().epoch !== epoch) return;
+    if (token !== generation || scope !== 'all' || store.get().epoch !== epoch) return;
     try {
       const columns = await fetchBookMinutes(coin, range.after, range.until);
-      if (scope !== 'all' || store.get().epoch !== epoch) return;
+      if (token !== generation || scope !== 'all' || store.get().epoch !== epoch) return;
       map.restoreMinutes(columns);
     } catch { /* no coarse layer this round */ }
   }
 }
-setInterval(() => {
-  if (demoMode || document.visibilityState === 'hidden') return;
+// The minute layer is drawn only to the left of the first real second. Fetch it on the first
+// pan/zoom that needs it, or immediately when the second archive is incomplete.
+function ensureMinutes(refresh = false) {
+  if (demoMode || scope !== 'all' || !secondsReady || loadingMinutes) return;
+  if (minutesStarted && !refresh) return;
+  const first = map.firstSecond();
+  if (!minutesStarted && first !== null && (viewStart === undefined || viewStart >= first)) return;
   const { coin, epoch } = store.get();
-  void restoreBookMinutes(coin, epoch, map.lastMinute());
+  const token = generation;
+  minutesStarted = loadingMinutes = true;
+  void restoreBookMinutes(coin, epoch, map.lastMinute()).finally(() => {
+    if (generation === token) loadingMinutes = false;
+  });
+}
+window.addEventListener('map:view', event => {
+  const start = (event as CustomEvent<MapViewDetail>).detail.t0;
+  if (start > 0) { viewStart = start; ensureMinutes(); }
+});
+setInterval(() => {
+  if (document.visibilityState !== 'hidden') ensureMinutes(true);
 }, 300_000);
 
-function loadDepth(coin: Coin, request: number) {
+async function loadDepth(coin: Coin, request: number) {
   if (scope !== 'all') return;
-  void restoreSharedDepth().then(() => restoreBookMinutes(coin, request));
-  void Promise.resolve(heatHistory?.read(coin)).then(columns => {
-    if (scope !== 'all' || request !== store.get().epoch) return;
-    map.restoreColumns(columns?.filter(column => column.bin === binFor(coin)) ?? []);
-  }).catch(() => { heatHistory = null; });
+  const token = generation;
+  const current = () => token === generation && request === store.get().epoch;
+  const local = Promise.resolve(heatHistory?.read(coin)).then(columns => {
+    if (!current()) return [];
+    const cached = columns?.filter(column => column.bin === binFor(coin)) ?? [];
+    map.restoreColumns(cached);
+    return cached;
+  }).catch(() => { heatHistory = null; return []; });
+  // A blocked IndexedDB open must never block the chart.
+  const cached = await Promise.race([local, new Promise<GridColumn[]>(resolve => setTimeout(() => resolve([]), 100))]);
+  if (!current()) return;
+  await restoreSharedDepth(null, cached);
+  if (!current()) return;
+  secondsReady = true;
+  ensureMinutes();
 }
 
-const algoWatch = demoMode ? null : new HlAlgoWatch(store.get().coin, items => store.pushAlgos(items));
+let minuteBars: Candle[] = [], shortBars: Candle[] = [];
 
 function setCoin(next: Coin) {
   if (next === store.get().coin && store.get().epoch) return;
   const market = catalog?.markets.find(item => item.coin === next);
   if (!isGraderCoin(next) && (!market || demoMode)) return;
   if (market) rememberMarket(market);
+  resetArchive();
   store.setCoin(next);
   cvd.setCoin(next);
   positioning.setCoin(next, market);
   oiVenues.setCoin(next);
-  if (algoWatch) {
-    // No catalog yet (first load) falls back to the coin's own name; a catalog market without an HL perp pauses the watch.
-    const hl = market ? market.feeds.hyperliquid_perp : { wire: next, units: 1 };
-    algoWatch.setCoin(next, hl ? hl.wire : null, hl?.units ?? 1);
-  }
+  minuteBars = [];
+  shortBars = [];
   if (market && store.get().ladderVenue !== 'all' && !market.feeds[store.get().ladderVenue as VenueId]) {
     store.set({ ladderVenue: 'all' });
   }
@@ -429,7 +475,7 @@ function wireWorker() {
     const coin = store.get().coin;
     if (data.coin !== coin) return;
     // Reference candles, paired CVD lanes, recording and research run independently of the display filter.
-    if (data.kind !== 'lanes' && (data.scope ?? 'all') !== scope) return;
+    if (data.kind !== 'lanes' && data.kind !== 'candles' && data.kind !== 'algos' && (data.scope ?? 'all') !== scope) return;
     switch (data.kind) {
       case 'column': {
         const previous = lastObservedDepth;
@@ -449,10 +495,13 @@ function wireWorker() {
         map.setPrice(data.px);
         gradeLevels();
         break;
+      case 'algos': store.pushAlgos(data.items); break;
       case 'candles': {
         candleVenue = data.venue;
-        map.setCandles(data.candles, data.short);
-        if (!store.get().lastPx) chart.setQuote(coin, data.candles.at(-1)?.c ?? null);
+        minuteBars = mergeUpdate(minuteBars, data.keep?.[0], data.candles);
+        shortBars = mergeUpdate(shortBars, data.keep?.[1], data.short);
+        map.setCandles(minuteBars, shortBars);
+        if (!store.get().lastPx) chart.setQuote(coin, minuteBars.at(-1)?.c ?? null);
         showSource(null);
         break;
       }

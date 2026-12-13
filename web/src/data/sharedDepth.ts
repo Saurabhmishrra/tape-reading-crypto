@@ -42,6 +42,20 @@ export function depthWindows(now: number, after: number | null) {
   return windows;
 }
 
+/** Exclude seconds already observed locally. Coalesce holes within a page to bound network requests. */
+export function missingWindows(now: number, after: number | null, cached: readonly GridColumn[]) {
+  const pages = depthWindows(now, after);
+  if (!cached.length) return pages;
+  const known = new Set(cached.map(c => c.t));
+  return pages.flatMap(page => {
+    let first = (Math.floor(page.after / 1000) + 1) * 1000;
+    let last = Math.floor(page.until / 1000) * 1000;
+    while (first <= last && known.has(first)) first += 1000;
+    while (last >= first && known.has(last)) last -= 1000;
+    return first > last ? [] : [{ after: Math.max(first - 1000, page.after), until: last }];
+  });
+}
+
 export async function fetchSharedDepth(coin: Coin, after: number | null = null, until: number | null = null, fetchFn = fetch, endpoint = base) {
   if (!endpoint || !SHARED_DEPTH_COINS.some(market => market === coin)) return [];
   const url = new URL(`${endpoint.replace(/\/$/, '')}/${coin}`);
