@@ -7,7 +7,7 @@ import { parseMarketCatalog, rememberMarket, type MarketEntry } from '../src/dat
 import { decodeSharedCvd, fetchSharedCvd } from '../src/data/sharedCvd';
 import { ArchiveUnavailable, decodeBookMinutes, decodeSharedDepth, fetchBookMinutes, fetchSharedDepth } from '../src/data/sharedDepth';
 import { ArchiveMarket } from '../src/server/catalogArchive';
-import { router, streams } from '../src/server/catalogFeeds';
+import { router, streams, subscriptions } from '../src/server/catalogFeeds';
 import { CatalogStore } from '../src/server/catalogStore';
 
 const T = 1_800_000_000_000;
@@ -88,6 +88,31 @@ describe('catalog archive', () => {
       b: [['.003', '5']], a: [['.004', '6']] } }))[0]).toMatchObject({
       kind: 'snapshot', coin: 'PEPE', partialBook: true, bids: [[.000003, 5000]], asks: [[.000004, 6000]],
     });
+  });
+
+  it('isolates busy depth from trade subscriptions, independent of listing order', () => {
+    const markets = ['SOL', 'AAPL', 'TSLA', 'AMD', 'XAU', 'NEAR'].map(coin => ({
+      ...market(coin), feeds: { bybit_perp: feed(coin), okx_perp: feed(coin), okx_spot: feed(coin) },
+    }));
+    const venues = new Set(['bybit_perp', 'okx_perp'] as const);
+    const groups = streams(markets, venues);
+    expect(groups).toEqual(streams([...markets].reverse(), venues));
+    for (const venue of venues) {
+      const selected = [...groups.values()].filter(g => g.venue === venue);
+      expect(selected.filter(g => g.depthOnly).length).toBeGreaterThan(1);
+      for (const depthOnly of [true, false]) {
+        const lane = selected.filter(g => g.depthOnly === depthOnly);
+        expect(lane.flatMap(g => g.routes.map(r => r.coin)).sort()).toEqual(markets.map(m => m.coin).sort());
+        for (const group of lane) {
+          expect(group.routes.every(r => r.book === depthOnly)).toBe(true);
+          const jobs = JSON.stringify(subscriptions(group));
+          expect(/orderbook\.1000\.|"books"/.test(jobs)).toBe(depthOnly);
+          expect(/publicTrade\.|"trades"/.test(jobs)).toBe(!depthOnly);
+        }
+      }
+    }
+    const spot = [...groups.values()].filter(g => g.venue === 'okx_spot');
+    expect(spot.every(g => !g.depthOnly && JSON.stringify(subscriptions(g)).includes('"trades"'))).toBe(true);
   });
 
   it('restores observed seconds, minutes and deduplicated signed flow after restart, with gaps and expiry', () => {

@@ -1,3 +1,4 @@
+import { binIndex } from '../book/grid';
 import { continuity, UNSEQUENCED } from '../book/sync';
 import type { BookSide } from '../book/venueBook';
 import type { BookMsg, Order } from '../feeds/types';
@@ -48,6 +49,16 @@ class PackedSide {
     }
   }
 
+  // No per-level tuple allocations when sampling the full catalog every second.
+  accumulate(cells: Float32Array, bin: number, base: number) {
+    for (let i = 0; i < this.n * 2; i += 2) {
+      const px = this.data[i]!;
+      const index = binIndex(px, bin) - base;
+      if (index >= 0 && index < cells.length) cells[index] = cells[index]! + px * this.data[i + 1]!;
+      else if (this.bid ? index < 0 : index >= cells.length) break;
+    }
+  }
+
   *[Symbol.iterator](): IterableIterator<Order> {
     for (let i = 0; i < this.n * 2; i += 2) yield [this.data[i]!, this.data[i + 1]!];
   }
@@ -65,6 +76,9 @@ export class ArchiveBook {
 
   get ready() { return this.linked && this.bids.best !== null && this.asks.best !== null; }
   levels(side: BookSide): Iterable<Order> { return side === 'bid' ? this.bids : this.asks; }
+  accumulate(side: BookSide, cells: Float32Array, bin: number, base: number) {
+    (side === 'bid' ? this.bids : this.asks).accumulate(cells, bin, base);
+  }
   coverage() { return { bid: this.bids.edge, ask: this.asks.edge }; }
   mid() { return this.ready ? (this.bids.best! + this.asks.best!) / 2 : null; }
 

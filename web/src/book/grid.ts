@@ -20,6 +20,7 @@ export const binIndex = (px: number, bin: number) => Math.floor(px / bin + 1e-9)
 
 type HeatBook = Pick<VenueBook, 'ready' | 'precision' | 'coverage'> & {
   levels(side: BookSide): Iterable<[number, number]>;
+  accumulate?(side: BookSide, cells: Float32Array, bin: number, base: number): void;
 };
 
 export function aggregate(books: Iterable<HeatBook>, coin: Coin, mid: number, t: number): GridColumn {
@@ -32,7 +33,6 @@ export function aggregate(books: Iterable<HeatBook>, coin: Coin, mid: number, t:
   for (const book of books) {
     if (!book.ready) continue;
     for (const [side, cells] of [['bid', bids], ['ask', asks]] as [BookSide, Float32Array][]) {
-      const levels = book.levels(side);
       const edge = book.coverage()[side];
       // Hyperliquid's rounded levels are buckets (bids floored, asks ceiled): spread each over the rows it covers.
       const rounded = book.precision === 'rounded';
@@ -40,7 +40,11 @@ export function aggregate(books: Iterable<HeatBook>, coin: Coin, mid: number, t:
         low = Math.min(low, edge);
         high = Math.max(high, edge);
       }
-      for (const [px, size] of levels) {
+      if (!rounded && book.accumulate) {
+        book.accumulate(side, cells, bin, base);
+        continue;
+      }
+      for (const [px, size] of book.levels(side)) {
         const step = rounded ? bucketStep(px, sigFigs) : 0;
         if (step === 0 || !spread(cells, px, size, side === 'bid', step, mid, p0, bin)) {
           const idx = binIndex(px, bin) - base;

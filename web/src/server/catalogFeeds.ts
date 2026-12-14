@@ -1,3 +1,4 @@
+import NodeWebSocket from 'ws';
 import { VENUES } from '../config';
 import type { FeedMarket, MarketEntry } from '../data/markets';
 import * as binance from '../feeds/binance';
@@ -31,19 +32,23 @@ const urls: Record<VenueId, string> = {
 export function streams(markets: MarketEntry[], venues: ReadonlySet<VenueId>) {
   const groups = new Map<string, Stream>();
   for (const m of markets) {
+    // Mix the upper bits too. Many short exchange symbols share the same low two bits.
+    let hash = 2166136261;
+    for (const ch of m.coin) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619);
+    hash = (hash ^ (hash >>> 16)) >>> 0;
     const perps = VENUES.filter(v => v.kind === 'perp' && m.feeds[v.id]);
     const fallback = perps.some(v => venues.has(v.id)) ? undefined : perps[0]?.id;
     for (const { id: venue, kind } of VENUES) {
       const spec = m.feeds[venue];
       if (!spec) continue;
       const book = kind === 'perp' && (venues.has(venue) || venue === fallback);
-      let hash = 0;
-      for (const ch of m.coin) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-      const shards = venue === 'hyperliquid_perp' ? 1 : venue === 'bitfinex_spot' ? 8 : 4;
-      for (const depthOnly of venue === 'binance_perp' && book ? [false, true] : [false]) {
+      // High-volume books get smaller partitions. A book resync must not reset the trade tape.
+      const split = venue === 'binance_perp' || venue === 'bybit_perp' || venue === 'okx_perp';
+      for (const depthOnly of split && book ? [false, true] : [false]) {
+        const shards = venue === 'hyperliquid_perp' ? 1 : depthOnly || venue === 'bitfinex_spot' ? 8 : 4;
         const key = venue + '/' + hash % shards + (depthOnly ? '/depth' : '');
         const group = groups.get(key) ?? { venue, depthOnly, routes: [] };
-        group.routes.push({ ...spec, coin: m.coin, book: venue === 'binance_perp' ? depthOnly : book });
+        group.routes.push({ ...spec, coin: m.coin, book: split ? depthOnly : book });
         groups.set(key, group);
       }
     }
@@ -52,20 +57,20 @@ export function streams(markets: MarketEntry[], venues: ReadonlySet<VenueId>) {
   return groups;
 }
 
-function subscriptions({ venue, routes, depthOnly }: Stream) {
+export function subscriptions({ venue, routes, depthOnly }: Stream) {
   const names = routes.map(r => r.wire);
   switch (venue) {
     case 'binance_perp': case 'binance_spot':
       return [{ method: 'SUBSCRIBE', id: 1, params: names.map(w => w.toLowerCase() + 'usdt@' + (depthOnly ? 'depth20@500ms' : 'aggTrade')) }];
     case 'bybit_perp': case 'bybit_spot': {
-      const args = routes.flatMap(r => ['publicTrade.' + r.wire + 'USDT', ...(r.book ? ['orderbook.1000.' + r.wire + 'USDT'] : [])]);
+      const args = names.map(w => (depthOnly ? 'orderbook.1000.' : 'publicTrade.') + w + 'USDT');
       const jobs = [];
       for (let i = 0; i < args.length; i += 10) jobs.push({ op: 'subscribe', args: args.slice(i, i + 10) });
       return jobs;
     }
     case 'okx_perp': case 'okx_spot':
-      return [{ op: 'subscribe', args: routes.flatMap(r => (r.book ? ['books', 'trades'] : ['trades'])
-        .map(channel => ({ channel, instId: r.wire + (venue === 'okx_perp' ? '-USDT-SWAP' : '-USDT') }))) }];
+      return [{ op: 'subscribe', args: names.map(w => ({ channel: depthOnly ? 'books' : 'trades',
+        instId: w + (venue === 'okx_perp' ? '-USDT-SWAP' : '-USDT') })) }];
     case 'bitget_perp':
       return [{ op: 'subscribe', args: routes.flatMap(r => (r.book ? ['books', 'trade'] : ['trade'])
         .map(channel => ({ channel, instId: r.wire + 'USDT', instType: 'USDT-FUTURES' }))) }];
@@ -139,13 +144,19 @@ export function router({ venue, routes, depthOnly }: Stream) {
   };
 }
 
+// Thousands of depth frames per second can queue behind asynchronous per-frame
+// decompression on a single core. Only the catalog uses this server-side client.
+function createSocket(address: string) {
+  return new NodeWebSocket(address, { perMessageDeflate: false, handshakeTimeout: 15_000 }) as unknown as WebSocket;
+}
+
 function openStream(group: Stream, sink: Sink) {
   const { venue, depthOnly, routes } = group;
   const ping = venue.startsWith('bybit_') ? () => '{"op":"ping"}'
     : venue.startsWith('okx_') || venue === 'bitget_perp' ? () => 'ping'
     : venue === 'hyperliquid_perp' || venue === 'kraken_spot' ? kraken.ping : undefined;
-  const url = depthOnly ? 'wss://fstream.binance.com/public/stream' : urls[venue];
-  let read = router(group), last = Date.now();
+  const url = venue === 'binance_perp' && depthOnly ? 'wss://fstream.binance.com/public/stream' : urls[venue];
+  let read = router(group), last = Date.now(), lastWarning = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const socket: ReconnectingSocket = new ReconnectingSocket(url, {
     ping, pingMs: 20_000, backoffMs: [3000, 60_000],
@@ -173,13 +184,19 @@ function openStream(group: Stream, sink: Sink) {
       }
       if (venue === 'bitfinex_spot' && bitfinex.wantsReconnect(raw)) return socket.reconnect();
       try {
-        for (const e of read(raw)) if (sink.event(e)) return socket.reconnect();
+        for (const e of read(raw)) if (sink.event(e)) {
+          if (last - lastWarning > 60_000) {
+            console.warn('Resyncing archive book', venue, e.coin, 'age ms', last - e.t);
+            lastWarning = last;
+          }
+          return socket.reconnect();
+        }
       } catch (err) {
         console.error('Invalid archive frame', venue, err);
         socket.reconnect();
       }
     },
-  });
+  }, createSocket);
   const watch = setInterval(() => {
     if (socket.status === 'up' && Date.now() - last > 90_000) socket.reconnect();
   }, 30_000);
@@ -197,8 +214,16 @@ export class CatalogFeeds {
       current.close();
       this.open.delete(id);
     }
+    // Space handshakes to the same host and avoid decoding all the initial snapshots at once.
+    const delays = new Map<string, number>();
     for (const [id, group] of next) {
-      if (!this.open.has(id)) this.open.set(id, { key: JSON.stringify(group.routes), close: openStream(group, this.sink) });
+      if (this.open.has(id)) continue;
+      const host = new URL(urls[group.venue]).host;
+      const delay = delays.get(host) ?? 0;
+      delays.set(host, delay + (host === new URL(urls.okx_perp).host ? 400 : 150));
+      let stop: (() => void) | undefined;
+      const timer = setTimeout(() => { stop = openStream(group, this.sink); }, delay);
+      this.open.set(id, { key: JSON.stringify(group.routes), close() { clearTimeout(timer); stop?.(); } });
     }
   }
   close() { this.update([]); }
