@@ -34,3 +34,5 @@ export function fmtDay(ms: number): string {
   const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()]!;
   return `${d.getUTCDate()} ${m} ${d.getUTCFullYear()}`;
 }
+
+export const oiFormat = (v: number) => (Math.abs(v) >= 1e9 ? `$${(v / 1e9).toFixed(3)}B` : fmtUsd(v));

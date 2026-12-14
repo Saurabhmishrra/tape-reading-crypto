@@ -127,6 +127,10 @@ export class OiHistory {
     return [...this.points.values()].sort((a, b) => a.t - b.t);
   }
 
+  completeTotal(): OiPoint | null {
+    return this.missing.length ? null : this.latest;
+  }
+
   view(): PositioningData {
     return { venues: this.perps.length, missing: this.missing, latest: this.latest, history: this.history() };
   }

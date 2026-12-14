@@ -61,3 +61,24 @@ export async function loadMarketCatalog(fetchFn = fetch): Promise<MarketCatalog>
   if (!response.ok) throw new Error(`Market catalog HTTP ${response.status}`);
   return parseMarketCatalog(await response.json());
 }
+
+export interface MarketTotal { t: number; usd: number }
+export const TOTAL_MAX_AGE = 180_000;
+
+/** Match the recorder's exact set of perpetual contracts, including lot-prefixed wires. */
+export function readMarketTotals(raw: unknown, catalog: MarketCatalog, now: number) {
+  const data = object(raw);
+  const rows = data?.version === 1 && object(data.totals);
+  const totals = new Map<Coin, MarketTotal>();
+  if (!rows) return totals;
+  for (const { coin, feeds } of catalog.markets) {
+    const row = rows[coin];
+    if (!Array.isArray(row) || row.length !== 3) continue;
+    const [key, t, usd] = row;
+    if (!Number.isSafeInteger(t) || t % 60_000 || t > now || now - t > TOTAL_MAX_AGE || !positive(usd)) continue;
+    const signature = VENUES.filter(v => v.kind === 'perp' && feeds[v.id])
+      .map(v => `${v.id}:${feeds[v.id]!.wire}`).sort().join(',');
+    if (signature === key) totals.set(coin, { t, usd });
+  }
+  return totals;
+}

@@ -4,8 +4,8 @@ import { sessionLabel } from '../session/clock';
 import type { Store } from '../app/state';
 import type { Coin } from '../types';
 import { THRESHOLDS, loadPrefs, savePrefs } from '../sound/fills';
-import { fmtUsd } from '../util/format';
-import { isGraderCoin, marketFor, type MarketCatalog } from '../data/markets';
+import { fmtUsd, oiFormat } from '../util/format';
+import { isGraderCoin, marketFor, readMarketTotals, TOTAL_MAX_AGE, type MarketTotal, type MarketCatalog } from '../data/markets';
 
 /** What the top bar needs from the fill sound player. */
 export interface SoundControl { setEnabled(on: boolean): boolean | void; setThreshold(usd: number): void; setVolume(v: number): void }
@@ -14,6 +14,8 @@ export interface TopbarHandle {
   el: HTMLElement;
   setCoin(c: Coin): void;
   setMarkets(catalog: MarketCatalog): void;
+  setTotals(raw: unknown): void;
+  setLiveTotal(coin: Coin, point: MarketTotal | null): void;
   /** Redraws the clock, pace caption and grader age. `volRatio` is this hour's volatility against the usual. */
   tick(now: number, volRatio: number | null): void;
 }
@@ -97,24 +99,54 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
 
   const sw = el.querySelector<HTMLSelectElement>('.coin-switch')!;
   let catalog: MarketCatalog | null = null;
-  function drawMarkets(coin: Coin) {
-    const markets = catalog?.markets ?? [];
-    const offered = new Set(markets.map(market => market.coin));
-    sw.replaceChildren();
-    for (const market of markets) {
-      const option = document.createElement('option');
-      option.value = market.coin;
-      option.textContent = `${market.coin} · ${fmtUsd(market.oi_usd)} OI`;
-      sw.append(option);
+  let latest: unknown;
+  let shared = new Map<Coin, MarketTotal>();
+  let live: MarketTotal | null = null;
+  let nextExpiry = Infinity;
+  const fallback = new Map<Coin, MarketTotal>();
+  const options = new Map<Coin, HTMLOptionElement>();
+
+  function labelMarket(coin: Coin, now: number) {
+    const option = options.get(coin);
+    if (!option) return;
+    const selected = sw.value === coin;
+    const sample = shared.get(coin);
+    const snapshot = fallback.get(coin);
+    const chart = selected && live && now - live.t <= TOTAL_MAX_AGE ? live : null;
+    const stored = sample && sample.t >= (snapshot?.t ?? 0) ? sample : snapshot;
+    const total = chart ?? stored;
+    const stale = total && now - total.t > TOTAL_MAX_AGE;
+    if (total && !stale) nextExpiry = Math.min(nextExpiry, total.t + TOTAL_MAX_AGE);
+    const text = total && !stale ? `${coin} · ${oiFormat(total.usd)} OI`
+      : stale ? `${coin} · OI stale` : coin;
+    if (option.textContent !== text) option.textContent = text;
+    if (selected) {
+      const source = chart ? 'Live chart' : stored === sample ? 'Minute history' : 'Market catalog';
+      const title = total
+        ? `${source} · ${coin} perpetual open interest as of ${istClock(total.t)}${stale ? ' · stale' : ''}`
+        : 'Waiting for complete perpetual open interest';
+      if (sw.title !== title) sw.title = title;
     }
-    for (const fallback of new Set([...COINS, coin])) {
-      if (offered.has(fallback)) continue;
+  }
+  function updateTotals(now: number) {
+    nextExpiry = Infinity;
+    for (const coin of options.keys()) labelMarket(coin, now);
+  }
+  function drawMarkets(coin: Coin) {
+    sw.replaceChildren();
+    options.clear();
+    fallback.clear();
+    if (catalog) for (const market of catalog.markets) {
+      fallback.set(market.coin, { t: catalog.generated_ms, usd: market.oi_usd });
+    }
+    for (const id of new Set([...fallback.keys(), ...COINS, coin])) {
       const option = document.createElement('option');
-      option.value = fallback;
-      option.textContent = fallback;
+      option.value = id;
+      options.set(id, option);
       sw.append(option);
     }
     sw.value = coin;
+    updateTotals(Date.now());
   }
   sw.addEventListener('change', () => opts.onCoin?.(sw.value));
   const dots = el.querySelector<HTMLElement>('.lamp-dots')!;
@@ -201,13 +233,28 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
   const handle: TopbarHandle = {
     el,
     setCoin(c) {
-      if (![...sw.options].some(option => option.value === c)) drawMarkets(c);
+      live = null;
+      if (!options.has(c)) drawMarkets(c);
       sw.value = c;
+      updateTotals(Date.now());
     },
     setMarkets(value) {
       if (catalog && catalog.generated_ms > value.generated_ms) return;
       catalog = value;
+      shared = readMarketTotals(latest, catalog, Date.now());
       drawMarkets(store.get().coin);
+    },
+    setTotals(raw) {
+      latest = raw;
+      if (!catalog) return;
+      const now = Date.now();
+      shared = readMarketTotals(raw, catalog, now);
+      updateTotals(now);
+    },
+    setLiveTotal(coin, point) {
+      if (coin !== sw.value) return;
+      live = point;
+      labelMarket(coin, Date.now());
     },
     tick(now, volRatio) {
       lastNow = now;
@@ -216,9 +263,7 @@ export function mountTopbar(store: Store, opts: { onCoin?: (c: Coin) => void; de
         : `${sessionLabel(volRatio)[0]!.toUpperCase()}${sessionLabel(volRatio).slice(1)} hour, ${volRatio.toFixed(1)}× usual volatility`;
       drawPace();
       drawAge(now);
-      sw.title = catalog
-        ? `Combined perpetual open interest across six exchanges, as of ${istClock(catalog.generated_ms)} (${Math.max(0, Math.floor((now - catalog.generated_ms) / 60_000))} min ago)`
-        : 'Loading the $50M open-interest market catalog';
+      if (now > nextExpiry) updateTotals(now);
     },
   };
   handle.setCoin(store.get().coin);

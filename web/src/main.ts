@@ -105,7 +105,7 @@ canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simula
 const panes = mountPaneStack(panesCell, 2);
 const cvd = mountCvdPanes(panes, { demo: demoMode });
 const oiVenues = mountOiVenues(panes.tableHost, { demo: demoMode });
-const positioning = mountPositioningPanes(panes, { demo: demoMode });
+const positioning = mountPositioningPanes(panes, { demo: demoMode, onTotal: top.setLiveTotal });
 phone.init();
 const inspector = mountBehaviour(drawer.panel('lab'), store, demoMode, (id, at, venue) => {
   phone.open('replay');
@@ -408,6 +408,19 @@ function setCoin(next: Coin) {
   }).catch(() => {});
 }
 
+async function refreshTotals() {
+  const base = import.meta.env.VITE_OI_HISTORY_BASE;
+  if (!base) return;
+  try {
+    const response = await fetch(`${base}/latest`, { signal: AbortSignal.timeout(8000) });
+    if (response.ok) top.setTotals(await response.json());
+  } catch {
+    // Live chart totals continue independently. Old readings expire in the selector.
+  } finally {
+    setTimeout(() => void refreshTotals(), 60_000);
+  }
+}
+
 async function refreshMarkets() {
   try {
     const next = await loadMarketCatalog();
@@ -558,6 +571,7 @@ if (!demoMode) {
   wireWorker();
   void refreshRemote();
   void refreshMarkets();
+  void refreshTotals();
 }
 setCoin(store.get().coin);
 setInterval(tick, 1000);

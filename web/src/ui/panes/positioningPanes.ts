@@ -1,4 +1,4 @@
-import { fmtUsd } from '../../util/format';
+import { fmtUsd, oiFormat } from '../../util/format';
 import { OI_CHANGE_MS, OI_SAMPLE_MS, OiHistory, oiSplit, type PositioningData } from '../../data/positioning';
 import type { MarketEntry } from '../../data/markets';
 import type { DerivativeContext } from '../../research/types';
@@ -10,7 +10,6 @@ import type { PaneStack } from './stack';
 
 const OI_TITLE = 'Open interest';
 const BARS_SHARE = 0.35;
-const oiFormat = (v: number) => (Math.abs(v) >= 1e9 ? `$${(v / 1e9).toFixed(3)}B` : fmtUsd(v));
 const signedUsd = (v: number) => `${v >= 0 ? '+' : ''}${fmtUsd(v)}`;
 
 /** One-sided USD open interest across all tracked perps for the market. */
@@ -76,7 +75,7 @@ export interface PositioningPanes {
   update(coin: Coin, contexts: DerivativeContext[]): void;
 }
 
-export function mountPositioningPanes(stack: PaneStack, opts: { demo: boolean }): PositioningPanes {
+export function mountPositioningPanes(stack: PaneStack, opts: { demo: boolean; onTotal?: (coin: Coin, point: { t: number; usd: number } | null) => void }): PositioningPanes {
   let coin: Coin | undefined;
   let history: OiHistory | null = null;
   let view: MapViewDetail | null = stack.view();
@@ -136,6 +135,7 @@ export function mountPositioningPanes(stack: PaneStack, opts: { demo: boolean })
     update(next, contexts) {
       if (!history || next !== coin) return;
       history.observe(contexts);
+      opts.onTotal?.(next, history.completeTotal());
       spec = null;
       schedule();
     },

@@ -11,7 +11,7 @@ export interface Reactions {
 export interface BehaviourRow {
   coin: string; type: LevelType; scope: Scope; side: LevelSide | '*'; real: Reactions; control: Reactions;
 }
-export interface OrderCoverage { holders: number; checked: number; oldest_ms: number | null }
+export interface OrderCoverage { holders: number; checked: number; oldest_ms: number | null; notional_share?: number | null }
 const count = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0;
 const metric = (n: unknown) => Number.isFinite(n) && Number(n) >= 0;
 
@@ -43,6 +43,8 @@ export function readCoverage(raw: unknown): Record<string, OrderCoverage> {
 }
 export function coverageText(c: OrderCoverage) {
   return 'Order checks within 15m at snapshot · ' + c.checked + '/' + c.holders + ' holders'
+    + (typeof c.notional_share === 'number' && c.notional_share >= 0 && c.notional_share <= 1
+      ? ' · ' + (100 * c.notional_share).toFixed(1) + '% of tracked position value' : '')
     + (c.oldest_ms === null ? '' : ' · oldest check ' + (c.oldest_ms / 60000).toFixed(1) + 'm');
 }
 
