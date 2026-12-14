@@ -143,7 +143,7 @@ describe('price axis, Auto, Back to live, ranges and book history', () => {
     expect(auto.hidden).toBe(true);
   });
 
-  it('the area before the oldest heat column is hatched and labelled with when book history starts', () => {
+  it('the area before the oldest heat column is labelled with when book history starts', () => {
     const { map, view } = mount();
     map.reset();
     map.setCandles(candles as never);

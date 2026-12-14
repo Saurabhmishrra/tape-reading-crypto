@@ -1,6 +1,6 @@
 import type { Coin } from '../types';
 import { CvdSeries, validCoverage } from './cvd';
-import { SHARED_DEPTH_COINS } from './sharedDepth';
+import { hasArchive } from './sharedDepth';
 
 const base = import.meta.env.VITE_DEPTH_BASE;
 const KEEP_MS = 8 * 3_600_000;
@@ -36,10 +36,11 @@ export function decodeSharedCvd(payload: unknown, coin: Coin, now: number): CvdS
 }
 
 export async function fetchSharedCvd(coin: Coin, fetchFn = fetch, endpoint = base): Promise<CvdSeries | null> {
-  if (!endpoint || !SHARED_DEPTH_COINS.some(market => market === coin)) return null;
+  if (!endpoint || !hasArchive(coin)) return null;
   const url = new URL(`${endpoint.replace(/\/$/, '')}/${coin}`);
   url.searchParams.set('series', 'cvd');
   const response = await fetchFn(url, { signal: AbortSignal.timeout(12_000) });
+  if (response.status === 404) return null;
   if (!response.ok) throw new Error(`CVD history HTTP ${response.status}`);
   return decodeSharedCvd(await response.json(), coin, Date.now());
 }

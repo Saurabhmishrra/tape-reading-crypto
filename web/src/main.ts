@@ -9,8 +9,8 @@ import { VENUES, matchesScope, type MarketScope } from './config';
 import { createStore } from './app/state';
 import { detectHits } from './app/hits';
 import { DATA_POLL_MS, freshWalletSnapshot, loadRemote, visibleLevels } from './data/remote';
-import { HeatHistory } from './data/heatHistory';
-import { missingWindows, fetchBookMinutes, fetchSharedDepth, minuteWindows, SHARED_DEPTH_COINS } from './data/sharedDepth';
+import { DEPTH_HISTORY_MS, HeatHistory } from './data/heatHistory';
+import { missingWindows, fetchBookMinutes, fetchSharedDepth, minuteWindows, alignDepth, archiveConfigured, ArchiveUnavailable, hasArchive } from './data/sharedDepth';
 import { isGraderCoin, loadMarketCatalog, MARKET_REFRESH_MS, marketFor, rememberMarket, type MarketCatalog } from './data/markets';
 import { binFor } from './book/grid';
 import { candleSizeLabel, fetchVenueKlines, mergeUpdate } from './engine/candles';
@@ -105,7 +105,7 @@ canvas.setAttribute('aria-label', demoMode ? 'Demo liquidity heatmap with simula
 const panes = mountPaneStack(panesCell, 2);
 const cvd = mountCvdPanes(panes, { demo: demoMode });
 const oiVenues = mountOiVenues(panes.tableHost, { demo: demoMode });
-const positioning = mountPositioningPanes(panes, { demo: demoMode, onTotal: top.setLiveTotal });
+const positioning = mountPositioningPanes(panes, { demo: demoMode, onTotal: top.setLiveTotal, onHistory: oiVenues.restore });
 phone.init();
 const inspector = mountBehaviour(drawer.panel('lab'), store, demoMode, (id, at, venue) => {
   phone.open('replay');
@@ -139,17 +139,27 @@ scopeBar.innerHTML = `<label>Live <select aria-label="Live heat, tape and ladder
 const scopeChoice = scopeBar.querySelector('select')!;
 const contributors = scopeBar.querySelector('span')!;
 if (!demoMode) mapCell.insertBefore(scopeBar, mapCell.querySelector('.map-plot'));
+let archiveNote = '';
 function showScope() {
   const archived = !map.followsLive();
   const names = VENUES.filter(v => matchesScope(v.id, scope)
     && store.get().statuses.some(s => s.id === v.id && s.state === 'up')).map(v => v.label);
-  for (const opt of scopeChoice.options) opt.disabled = archived && opt.value !== 'all';
-  const note = archived ? 'Archive available in Both only' : scope === 'all' ? 'Combined archive' : 'Live only';
-  const label = note + ' · Live books · ' + (names.join(' · ') || 'Waiting for depth');
+  const note = scope !== 'all' ? 'Live only' : archiveNote || (archiveConfigured ? 'Loading depth history' : 'Local history');
+  const market = marketFor(store.get().coin);
+  for (const option of scopeChoice.options) {
+    option.disabled = option.value !== 'all' && (archived ||
+      (!!market && !VENUES.some(v => market.feeds[v.id] && v.kind === option.value)));
+  }
+  const label = note + ' · ' + (names.length ? names.length + (names.length === 1 ? ' live book' : ' live books') : 'Waiting for depth');
   if (label !== contributors.textContent) {
     contributors.textContent = label;
-    contributors.title = label;
   }
+  contributors.title = [archived ? 'Archive available in Both only' : note, ...names].join(' · ');
+}
+function reportArchive(loaded: boolean) {
+  if (loaded) archiveNote = 'Shared depth';
+  else if (!archiveNote) archiveNote = 'Local history';
+  showScope();
 }
 scopeChoice.addEventListener('change', () => {
   resetArchive();
@@ -267,6 +277,7 @@ let secondsReady = false, minutesStarted = false, loadingMinutes = false;
 let viewStart: number | undefined;
 function resetArchive() {
   generation++;
+  archiveNote = '';
   secondsReady = minutesStarted = loadingMinutes = false;
   viewStart = undefined;
 }
@@ -274,7 +285,7 @@ function resetArchive() {
 async function restoreSharedDepth(after: number | null = null, cached: GridColumn[] = []) {
   const token = generation;
   const { coin, epoch } = store.get();
-  if (!SHARED_DEPTH_COINS.some(market => market === coin)) return;
+  if (!archiveConfigured || !hasArchive(coin)) return;
   const pages = missingWindows(Date.now(), after, cached);
   let pending: GridColumn[] = [];
   let painted = -Infinity;
@@ -284,6 +295,7 @@ async function restoreSharedDepth(after: number | null = null, cached: GridColum
       try {
         const columns = await fetchSharedDepth(coin, range.after, range.until);
         if (token !== generation || scope !== 'all' || store.get().epoch !== epoch) return;
+        if (columns.length) reportArchive(true);
         pending = columns.concat(pending);
         // Show the newest page immediately. Batch older pages that arrive close together.
         if (pending.length && (performance.now() - painted > 600 || range === pages.at(-1))) {
@@ -292,7 +304,11 @@ async function restoreSharedDepth(after: number | null = null, cached: GridColum
           painted = performance.now();
         }
         break;
-      } catch {
+      } catch (error) {
+        if (error instanceof ArchiveUnavailable) {
+          if (token === generation && pending.length) map.restoreColumns(pending);
+          return;
+        }
         if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 4000));
       }
     }
@@ -302,13 +318,14 @@ async function restoreSharedDepth(after: number | null = null, cached: GridColum
 
 /** The 24 h 1-minute book layer: newest 6 h first, then older. A failed fetch only means no coarse layer. */
 async function restoreBookMinutes(coin: Coin, epoch: number, after: number | null = null) {
-  if (demoMode || !SHARED_DEPTH_COINS.some(market => market === coin)) return;
+  if (demoMode || !hasArchive(coin)) return;
   const token = generation;
   for (const range of minuteWindows(Date.now(), after)) {
     if (token !== generation || scope !== 'all' || store.get().epoch !== epoch) return;
     try {
       const columns = await fetchBookMinutes(coin, range.after, range.until);
       if (token !== generation || scope !== 'all' || store.get().epoch !== epoch) return;
+      if (columns.length) reportArchive(true);
       map.restoreMinutes(columns);
     } catch { /* no coarse layer this round */ }
   }
@@ -316,7 +333,8 @@ async function restoreBookMinutes(coin: Coin, epoch: number, after: number | nul
 // The minute layer is drawn only to the left of the first real second. Fetch it on the first
 // pan/zoom that needs it, or immediately when the second archive is incomplete.
 function ensureMinutes(refresh = false) {
-  if (demoMode || scope !== 'all' || !secondsReady || loadingMinutes) return;
+  if (demoMode || !archiveConfigured || scope !== 'all' || loadingMinutes) return;
+  if (!secondsReady && (viewStart === undefined || viewStart >= Date.now() - DEPTH_HISTORY_MS)) return;
   if (minutesStarted && !refresh) return;
   const first = map.firstSecond();
   if (!minutesStarted && first !== null && (viewStart === undefined || viewStart >= first)) return;
@@ -332,7 +350,10 @@ window.addEventListener('map:view', event => {
   if (start > 0) { viewStart = start; ensureMinutes(); }
 });
 setInterval(() => {
-  if (document.visibilityState !== 'hidden') ensureMinutes(true);
+  if (document.visibilityState === 'hidden' || demoMode || scope !== 'all' || !archiveConfigured) return;
+  // A newly listed market can appear in the browser one catalog refresh ahead of the collector.
+  if (secondsReady && archiveNote === 'Local history') void restoreSharedDepth();
+  ensureMinutes(true);
 }, 300_000);
 
 async function loadDepth(coin: Coin, request: number) {
@@ -341,7 +362,8 @@ async function loadDepth(coin: Coin, request: number) {
   const current = () => token === generation && request === store.get().epoch;
   const local = Promise.resolve(heatHistory?.read(coin)).then(columns => {
     if (!current()) return [];
-    const cached = columns?.filter(column => column.bin === binFor(coin)) ?? [];
+    const bin = binFor(coin);
+    const cached = columns?.map(column => alignDepth(column, bin)).filter((c): c is GridColumn => !!c) ?? [];
     map.restoreColumns(cached);
     return cached;
   }).catch(() => { heatHistory = null; return []; });
@@ -350,6 +372,7 @@ async function loadDepth(coin: Coin, request: number) {
   if (!current()) return;
   await restoreSharedDepth(null, cached);
   if (!current()) return;
+  reportArchive(false);
   secondsReady = true;
   ensureMinutes();
 }
@@ -360,12 +383,19 @@ function setCoin(next: Coin) {
   if (next === store.get().coin && store.get().epoch) return;
   const market = catalog?.markets.find(item => item.coin === next);
   if (!isGraderCoin(next) && (!market || demoMode)) return;
-  if (market) rememberMarket(market);
+  if (market) {
+    rememberMarket(market);
+    if (scope !== 'all' && !VENUES.some(v => market.feeds[v.id] && matchesScope(v.id, scope))) {
+      scopeChoice.value = scope = 'all';
+      store.set({ marketScope: scope });
+    }
+  }
   resetArchive();
   store.setCoin(next);
+  showScope();
   cvd.setCoin(next);
-  positioning.setCoin(next, market);
   oiVenues.setCoin(next);
+  positioning.setCoin(next, market);
   minuteBars = [];
   shortBars = [];
   if (market && store.get().ladderVenue !== 'all' && !market.feeds[store.get().ladderVenue as VenueId]) {

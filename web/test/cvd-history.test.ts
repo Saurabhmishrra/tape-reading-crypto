@@ -26,6 +26,17 @@ function series(t0: number, buckets: number, perBucket: number): CvdSeries {
 const lastV = (s: CvdSeries) => { const l = s.lines(0, Infinity).perp; return l[l.length - 1]?.v ?? 0; };
 
 describe('CvdSeries.stitch', () => {
+  it('keeps older local data and an observed spot leg across a new perp-only archive', () => {
+    const local = CvdSeries.fromJSON({ bucketMs: 5000, keys: [T, T + 5000, T + 10000],
+      perp: [10, 20, 30], spot: [-1, -2, -3], coverage: [65, 65, 65], end: T + 15000 });
+    const server = series(T + 5000, 1, 100);
+    const merged = CvdSeries.stitch(server, local);
+    expect(merged.toJSON().perp).toEqual([10, 100, 30]);
+    expect(merged.toJSON().spot).toEqual([-1, -2, -3]);
+    expect(merged.toJSON().coverage).toEqual([65, 65, 65]);
+    expect(CvdSeries.stitch(server, merged).toJSON()).toEqual(merged.toJSON());
+  });
+
   it('continues the server line with local buckets, no break', () => {
     const server = series(T, 10, 100); // keys T..T+45000, end T+50000
     const local = series(T + 50_000, 4, 7);

@@ -1,3 +1,5 @@
+import type { OiPoint } from '../../data/positioning';
+import { marketFor } from '../../data/markets';
 import { VENUES } from '../../config';
 import type { DerivativeContext } from '../../research/types';
 import type { VenueId } from '../../types';
@@ -41,7 +43,11 @@ export interface OiTable { coin: string; asOf: number | null; cells: VenueCell[]
 export class OiVenueBook {
   private coin = '';
   private samples = new Map<VenueId, Sample[]>();
-  setCoin(coin: string): void { if (coin !== this.coin) { this.coin = coin; this.samples.clear(); } }
+  private archived: OiPoint[] = [];
+  restore(coin: string, points: OiPoint[]) {
+    if (coin === this.coin) this.archived = points.slice(-10);
+  }
+  setCoin(coin: string): void { if (coin !== this.coin) { this.coin = coin; this.samples.clear(); this.archived = []; } }
   update(coin: string, contexts: DerivativeContext[]): OiTable {
     this.setCoin(coin);
     const latest = new Map<VenueId, DerivativeContext>();
@@ -57,13 +63,21 @@ export class OiVenueBook {
       this.samples.set(id, list);
     }
     let total = 0, totalDelta = 0, anyDelta = false, asOf: number | null = null;
-    const cells: VenueCell[] = PERPS.map(({ id, name }) => {
+    const market = marketFor(coin);
+    const cells: VenueCell[] = PERPS.filter(v => !market || market.feeds[v.id]).map(({ id, name }) => {
       const c = latest.get(id);
       if (!c || !Number.isFinite(c.oiBase)) return { name, oi: null, delta: null, share: null };
       total += c.oiBase;
       asOf = asOf === null ? c.at : Math.max(asOf, c.at);
       let base: Sample | null = null;
       for (const s of this.samples.get(id) ?? []) if (s.at <= c.at - DELTA_MS && s.at >= c.at - DELTA_MAX_MS) base = s;
+      // Linear legs are stored in underlying units. Fixed USD face cannot supply the inverse base quantity.
+      if (!base && (id !== 'deribit_perp' || market?.feeds.deribit_perp?.linear)) {
+        for (const p of this.archived) {
+          const leg = p.legs?.[id];
+          if (leg && Number.isFinite(leg[0]) && leg[0] >= 0 && p.t <= c.at - DELTA_MS && p.t >= c.at - DELTA_MAX_MS) base = { at: p.t, oi: leg[0] };
+        }
+      }
       const delta = base ? c.oiBase - base.oi : null;
       if (delta !== null) { totalDelta += delta; anyDelta = true; }
       return { name, oi: c.oiBase, delta, share: null };
@@ -74,7 +88,7 @@ export class OiVenueBook {
   }
 }
 
-export interface OiVenues { setCoin(coin: string): void; update(coin: string, contexts: DerivativeContext[]): void }
+export interface OiVenues { restore(coin: string, points: OiPoint[]): void; setCoin(coin: string): void; update(coin: string, contexts: DerivativeContext[]): void }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, cls?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -139,6 +153,7 @@ export function mountOiVenues(host: HTMLElement, opts: { demo: boolean }): OiVen
   const emptyTable = (c: string): OiTable => ({ coin: c, asOf: null, cells: [], total: null, totalDelta: null });
   draw();
   return {
+    restore: (next, points) => book.restore(next, points),
     setCoin(next) { if (next === coin) return; coin = next; book.setCoin(next); table = null; draw(); },
     update(next, contexts) {
       if (opts.demo) return;

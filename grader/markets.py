@@ -13,7 +13,11 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-MIN_OI = 50_000_000
+MIN_OI = 10_000_000
+# Ticker matches with a different underlying or price convention. Only re-enable
+# after confirming the venue's contract and supplying any required unit conversion.
+EXCLUDED_FEEDS = {("META", "coinbase_spot"), ("LIT", "kraken_spot"),
+                  ("QNT", "okx_perp"), ("OPENAI", "okx_perp")}
 BINANCE = "https://fapi.binance.com/fapi/v1"
 OKX = "https://www.okx.com/api/v5/public"
 BYBIT = "https://api.bybit.com/v5/market/tickers"
@@ -221,6 +225,8 @@ def assemble(contracts, spots, now_ms):
     for item in sorted(contracts, key=lambda item: item.oi, reverse=True):
         coin, units = symbol(item.base)
         key = (item.venue, item.wire)
+        if (coin, item.venue) in EXCLUDED_FEEDS:
+            continue
         if not COIN.fullmatch(coin) or key in seen or not item.scale or not item.wire:
             continue
         seen.add(key)
@@ -231,10 +237,10 @@ def assemble(contracts, spots, now_ms):
     universe = []
     for coin, venue_oi in totals.items():
         total = sum(venue_oi.values())
-        if total < MIN_OI or not prices[coin]:
+        if round(total) <= MIN_OI or not prices[coin]:
             continue
         for venue, bases in spots.items():
-            if coin in bases:
+            if coin in bases and (coin, venue) not in EXCLUDED_FEEDS:
                 feeds[coin][venue] = {"wire": coin, "units": 1, "scale": 1, "linear": False}
         universe.append({"coin": coin, "oi_usd": round(total), "price": max(prices[coin])[1],
                          "oi": {venue: round(value) for venue, value in venue_oi.items()}, "feeds": feeds[coin]})
@@ -266,7 +272,7 @@ def main():
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(catalog, separators=(",", ":"), allow_nan=False) + "\n")
     temp.replace(path)
-    print(f"{len(catalog['markets'])} markets above $50M")
+    print(f"{len(catalog['markets'])} markets above $10M")
 
 
 if __name__ == "__main__":

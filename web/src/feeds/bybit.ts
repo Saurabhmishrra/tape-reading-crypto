@@ -1,6 +1,6 @@
 // Adapted from tape_reader/normalize.py
 import type { Coin } from '../types';
-import { bookSides, decode, liq, trade, type Channels, type FeedEvent } from './types';
+import { bookSides, decode, liq, trade, type Channels, type FeedEvent, type Wire } from './types';
 
 export type BybitVenue = 'bybit_perp' | 'bybit_spot';
 export const urls = (venue: BybitVenue = 'bybit_perp') =>
@@ -13,8 +13,8 @@ export function subscribe(ws: WebSocket, coin: Coin, venue: BybitVenue = 'bybit_
   ws.send(JSON.stringify({ op: 'subscribe', args }));
 }
 
-export function parse(raw: string, { coin, venue = 'bybit_perp' }: { coin: Coin; venue?: BybitVenue }): FeedEvent[] {
-  const m = decode(raw);
+export function parse(raw: string | Wire | null, { coin, venue = 'bybit_perp' }: { coin: Coin; venue?: BybitVenue }): FeedEvent[] {
+  const m = typeof raw === 'string' ? decode(raw) : raw;
   const topic = m?.topic;
   if (typeof topic !== 'string' || !topic.endsWith(`.${coin}USDT`)) return [];
   if (topic.startsWith('orderbook.') && (m?.type === 'snapshot' || m?.type === 'delta') && m.data) {

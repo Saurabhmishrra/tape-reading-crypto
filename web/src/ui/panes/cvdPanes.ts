@@ -1,7 +1,8 @@
+import { marketFor } from '../../data/markets';
 import { VENUES } from '../../config';
 import { CvdSeries, GAP_MS, type CvdPoint } from '../../data/cvd';
 import { fetchSharedCvd } from '../../data/sharedCvd';
-import { SHARED_DEPTH_COINS } from '../../data/sharedDepth';
+import { hasArchive } from '../../data/sharedDepth';
 import { loadCvd, saveCvd } from '../../data/cvdStore';
 import { fmtUsd } from '../../util/format';
 import { currentHover, onHover } from '../crosshair';
@@ -63,7 +64,7 @@ export function netSince(points: CvdPoint[], t0: number): CvdPoint[] {
 /** Fills the first slot of the stack with the combined spot-vs-perp CVD pane. */
 export function mountCvdPanes(stack: PaneStack, opts: { demo: boolean; now?: () => number; fetchHistory?: (coin: string) => Promise<CvdSeries | null> }): CvdPanes {
   const now = opts.now ?? Date.now;
-  const fetchHistory = opts.fetchHistory ?? ((c: string) => fetchSharedCvd(c as never));
+  const fetchHistory = opts.fetchHistory ?? ((c: string) => fetchSharedCvd(c));
   let coin = '';
   let series = new CvdSeries();
   let loading: Promise<void> = Promise.resolve();
@@ -90,17 +91,23 @@ export function mountCvdPanes(stack: PaneStack, opts: { demo: boolean; now?: () 
     } as const;
     if (opts.demo) return { ...base, title: COMBINED_TITLE, note: 'No data in demo', series: [{ points: [] }] };
     const first = series.firstT();
+    const compact = phone?.matches;
+    const title = compact ? 'CVD' : COMBINED_TITLE;
     const lines = series.lines(v.t0, v.t1, now());
     const line = (kind: 'perp' | 'spot', label: string, color: string): PaneSeries => {
+      const market = marketFor(coin);
+      if (market && !VENUES.some(v => v.kind === kind && market.feeds[v.id])) {
+        return { label, color, points: [], missing: 'not listed' };
+      }
       const real = netSince(lines[kind], v.t0);
-      return { label, color, ...scaled(real, v.t0, v.t1), step: series.bucketMs };
+      return { label, color, ...scaled(real, v.t0, v.t1), markIsolated: true, step: series.bucketMs };
     };
     const mask = series.coverageAt(hoverT(), now());
     const count = (kind: 'perp' | 'spot') => VENUES.filter((v, i) => v.kind === kind && ((mask ?? 0) & (1 << i))).length;
     const note = mask === undefined ? undefined : mask === null ? 'Coverage unrecorded' : `${count('perp')} perp · ${count('spot')} spot venues traded`;
     return {
-      ...base, note,
-      title: first === null ? COMBINED_TITLE : `${COMBINED_TITLE} · net since ${istHm(Math.max(v.t0, first))}`,
+      ...base, note: compact ? undefined : note,
+      title: first === null ? title : `${title} · net since ${istHm(Math.max(v.t0, first))}`,
       series: [line('perp', 'Perp', PALETTE.text), line('spot', 'Spot', PALETTE.spot)],
     };
   }
@@ -192,7 +199,7 @@ export function mountCvdPanes(stack: PaneStack, opts: { demo: boolean; now?: () 
 
   function add(m: LanesChunk) {
     const end = series.endT();
-    if (end !== null && m.t0 - end > GAP_MS && (SHARED_DEPTH_COINS as readonly string[]).includes(coin)) {
+    if (end !== null && m.t0 - end > GAP_MS && hasArchive(coin)) {
       series.addLanes(m, KINDS);
       void loading.then(() => trigger(true));
     } else series.addLanes(m, KINDS);

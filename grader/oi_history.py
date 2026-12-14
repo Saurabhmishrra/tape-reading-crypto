@@ -28,9 +28,10 @@ PERPS = {"binance_perp", "bybit_perp", "okx_perp", "bitget_perp", "deribit_perp"
 
 def selections(catalog):
     result = {}
-    for m in catalog["markets"]:
+    for m in [*catalog.get("additional_markets", []), *catalog["markets"]]:
         coin = m["coin"]
-        feeds = {v: spec["wire"] for v, spec in m["feeds"].items() if v in PERPS}
+        feeds = {v: spec["wire"] for v, spec in m["feeds"].items()
+                 if v in PERPS and (coin, v) not in markets.EXCLUDED_FEEDS}
         if COIN.fullmatch(coin) and feeds and all(re.fullmatch(r"[A-Za-z0-9_]{1,28}", w) for w in feeds.values()):
             result[coin] = feeds
     if not result:
@@ -38,24 +39,46 @@ def selections(catalog):
     return result
 
 
-def binance_selected(wires):
-    prices = {r["symbol"]: (markets.number(r["markPrice"]), r.get("time")) for r in markets.read(markets.BINANCE + "/premiumIndex")}
-    amounts = {}
-    for wire in sorted(wires, key=lambda x: (x not in ("BTC", "ETH"), x)):
+def binance_selected(wires, deadline=None):
+    # Allow reads to overlap while retaining one start per 260 ms across all workers.
+    # Leave the request timeout inside the sweep budget. Rotate the tail on very large lists.
+    if deadline is None:
+        deadline = time.monotonic() + 59
+    prices = {r["symbol"]: (markets.number(r["markPrice"]), r.get("time"))
+              for r in markets.read(markets.BINANCE + "/premiumIndex")}
+    priority = sorted(set(wires) & {"BTC", "ETH"})
+    rest = sorted(set(wires) - set(priority))
+    offset = (int(time.time() // 60) * 73) % max(1, len(rest))
+    stop = threading.Event()
+    lock = threading.Lock()
+    next_start = 0.0
+
+    def interest(wire):
+        nonlocal next_start
+        with lock:
+            wait = max(0, next_start - time.monotonic())
+            if time.monotonic() + wait + 10 >= deadline or stop.wait(wait):
+                return None
+            next_start = time.monotonic() + 0.26
         symbol = wire + "USDT"
         try:
             row = markets.read(markets.BINANCE + "/openInterest", {"symbol": symbol})
             mark, marked = prices.get(symbol, (0, None))
             now = time.time() * 1000
-            if row.get("symbol") == symbol and all(isinstance(t, (float, int)) and -2000 <= now - t <= 180_000 for t in (marked, row.get("time"))):
-                amounts["binance_perp", wire] = (mark * markets.number(row.get("openInterest")), mark / markets.symbol(wire)[1])
+            if row.get("symbol") == symbol and all(isinstance(t, (float, int)) and -2000 <= now - t <= 180_000
+                                                   for t in (marked, row.get("time"))):
+                return (mark * markets.number(row.get("openInterest")), mark / markets.symbol(wire)[1])
         except HTTPError as exc:
             if exc.code in (418, 429):
-                break
+                stop.set()
         except (TimeoutError, OSError, ValueError):
             pass
-        time.sleep(0.26)
-    return amounts
+        return None
+
+    order = priority + rest[offset:] + rest[:offset]
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        return {("binance_perp", wire): value for wire, value in zip(order, pool.map(interest, order))
+                if value is not None}
 
 
 def bulk(reader):
@@ -64,13 +87,13 @@ def bulk(reader):
                                   else r.price / markets.symbol(r.base)[1]) for r in reader()}
 
 
-def amounts_for(universe):
+def amounts_for(universe, deadline=None):
     wires = {feeds["binance_perp"] for feeds in universe.values() if "binance_perp" in feeds}
     amounts = {}
     with ThreadPoolExecutor(max_workers=6) as pool:
         jobs = [pool.submit(bulk, reader) for reader in
                 (markets.bybit, markets.okx, markets.bitget, markets.hyperliquid, markets.deribit)]
-        jobs.append(pool.submit(binance_selected, wires))
+        jobs.append(pool.submit(binance_selected, wires, deadline))
         for job in jobs:
             try:
                 amounts.update(job.result())
@@ -109,6 +132,7 @@ def collect_forever():
     universe, refreshed = {}, 0
     while True:
         started = time.time()
+        deadline = time.monotonic() + 59
         try:
             if not universe or started - refreshed >= 900:
                 try:
@@ -117,7 +141,7 @@ def collect_forever():
                 except Exception:
                     if not universe:
                         raise
-            amounts = amounts_for(universe)
+            amounts = amounts_for(universe, deadline)
             # Discard slow sweeps rather than treating old venue responses as one current sample.
             if time.time() - started < 60:
                 minute = int(started // 60) * MINUTE

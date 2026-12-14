@@ -1,9 +1,34 @@
 import { binFor } from '../book/grid';
+import { isGraderCoin, marketFor } from './markets';
 import type { Coin, GridColumn } from '../types';
 import { DEPTH_HISTORY_MS } from './heatHistory';
 
 const base = import.meta.env.VITE_DEPTH_BASE;
-export const SHARED_DEPTH_COINS = ['BTC', 'ETH'] as const;
+export const hasArchive = (coin: Coin) => isGraderCoin(coin) || !!marketFor(coin);
+export const archiveConfigured = !!base;
+export class ArchiveUnavailable extends Error {}
+
+/** Catalog prices move. Align saved USD to the active grid by overlap, never by array index. */
+export function alignDepth(col: GridColumn, bin: number): GridColumn | null {
+  const index = col.p0 / col.bin;
+  if (!Number.isFinite(col.bin) || col.bin <= 0 || !Number.isSafeInteger(Math.round(index))
+    || Math.abs(index - Math.round(index)) > 1e-8) return null;
+  if (col.bin === bin) return col;
+  const start = col.p0 / bin, width = col.bin / bin;
+  const base = Math.floor(start + 1e-9), n = Math.ceil(start + width * col.bids.length - 1e-9) - base;
+  if (!Number.isSafeInteger(n) || n <= 0 || n > 4096) return null;
+  const bids = new Float32Array(n), asks = new Float32Array(n);
+  for (let i = 0; i < col.bids.length; i++) {
+    const lo = start - base + width * i, hi = lo + width;
+    for (let j = Math.max(0, Math.floor(lo)); j < Math.min(n, hi); j++) {
+      const share = (Math.min(hi, j + 1) - Math.max(lo, j)) / width;
+      if (share < 1e-9) continue;
+      bids[j]! += col.bids[i]! * share;
+      asks[j]! += col.asks[i]! * share;
+    }
+  }
+  return { ...col, p0: base * bin, bin, bids, asks };
+}
 
 function cells(values: unknown): values is number[] {
   return Array.isArray(values) && values.length > 0 && values.length <= 4096 &&
@@ -19,13 +44,14 @@ export function decodeSharedDepth(payload: unknown, coin: Coin, now: number): Gr
   const bin = binFor(coin);
   const observed = new Map<number, GridColumn>();
   for (const row of columns) {
-    if (!Array.isArray(row) || row.length !== 5) continue;
-    const [t, p0, archivedVenues, bids, asks] = row;
+    if (!Array.isArray(row) || (row.length !== 5 && row.length !== 6)) continue;
+    const [t, p0, archivedVenues, bids, asks, sourceBin = bin] = row;
     if (!Number.isSafeInteger(t) || t % 1000 !== 0 || t < now - DEPTH_HISTORY_MS || t > now ||
-        !Number.isFinite(p0) || p0 < 0 || p0 % bin !== 0 ||
+        !Number.isFinite(p0) || p0 < 0 ||
         !Number.isInteger(archivedVenues) || archivedVenues < 1 || archivedVenues > 12 ||
         !cells(bids) || !cells(asks) || bids.length !== asks.length) continue;
-    observed.set(t, { t, p0, bin, archivedVenues, bids: Float32Array.from(bids), asks: Float32Array.from(asks) });
+    const col = alignDepth({ t, p0, bin: sourceBin, archivedVenues, bids: Float32Array.from(bids), asks: Float32Array.from(asks) }, bin);
+    if (col) observed.set(t, col);
   }
   return [...observed.values()].sort((a, b) => a.t - b.t);
 }
@@ -57,11 +83,12 @@ export function missingWindows(now: number, after: number | null, cached: readon
 }
 
 export async function fetchSharedDepth(coin: Coin, after: number | null = null, until: number | null = null, fetchFn = fetch, endpoint = base) {
-  if (!endpoint || !SHARED_DEPTH_COINS.some(market => market === coin)) return [];
+  if (!endpoint || !hasArchive(coin)) return [];
   const url = new URL(`${endpoint.replace(/\/$/, '')}/${coin}`);
   if (after !== null) url.searchParams.set('after', String(after));
   if (until !== null) url.searchParams.set('until', String(until));
   const response = await fetchFn(url, { signal: AbortSignal.timeout(12_000) });
+  if (response.status === 404) throw new ArchiveUnavailable(coin);
   if (!response.ok) throw new Error(`Depth history HTTP ${response.status}`);
   return decodeSharedDepth(await response.json(), coin, Date.now());
 }
@@ -81,14 +108,15 @@ export function decodeBookMinutes(payload: unknown, coin: Coin, now: number): Bo
   const bin = binFor(coin);
   const observed = new Map<number, BookMinute>();
   for (const row of columns) {
-    if (!Array.isArray(row) || row.length !== 6) continue;
-    const [t, p0, archivedVenues, bids, asks, n] = row;
+    if (!Array.isArray(row) || (row.length !== 6 && row.length !== 7)) continue;
+    const [t, p0, archivedVenues, bids, asks, n, sourceBin = bin] = row;
     if (!Number.isSafeInteger(t) || t % BOOK_MINUTE_STEP !== 0 || t < now - BOOK_MINUTES_MS || t > now ||
-        !Number.isFinite(p0) || p0 < 0 || p0 % bin !== 0 ||
+        !Number.isFinite(p0) || p0 < 0 ||
         !Number.isInteger(archivedVenues) || archivedVenues < 1 || archivedVenues > 12 ||
         !Number.isInteger(n) || n < 1 || n > 120 ||
         !cells(bids) || !cells(asks) || bids.length !== asks.length) continue;
-    observed.set(t, { t, p0, bin, archivedVenues, bids: Float32Array.from(bids), asks: Float32Array.from(asks), n });
+    const col = alignDepth({ t, p0, bin: sourceBin, archivedVenues, bids: Float32Array.from(bids), asks: Float32Array.from(asks) }, bin);
+    if (col) observed.set(t, { ...col, archivedVenues, n });
   }
   return [...observed.values()].sort((a, b) => a.t - b.t);
 }
@@ -101,12 +129,13 @@ export function minuteWindows(now: number, after: number | null) {
 }
 
 export async function fetchBookMinutes(coin: Coin, after: number | null = null, until: number | null = null, fetchFn = fetch, endpoint = base) {
-  if (!endpoint || !SHARED_DEPTH_COINS.some(market => market === coin)) return [];
+  if (!endpoint || !hasArchive(coin)) return [];
   const url = new URL(`${endpoint.replace(/\/$/, '')}/${coin}`);
   url.searchParams.set('series', 'book1m');
   if (after !== null) url.searchParams.set('after', String(after));
   if (until !== null) url.searchParams.set('until', String(until));
   const response = await fetchFn(url, { signal: AbortSignal.timeout(20_000) });
+  if (response.status === 404) throw new ArchiveUnavailable(coin);
   if (!response.ok) throw new Error(`Book minutes HTTP ${response.status}`);
   return decodeBookMinutes(await response.json(), coin, Date.now());
 }

@@ -1,7 +1,7 @@
 import { DATA_BASE, VENUES } from '../config';
 import type { Coin, VenueId } from '../types';
 
-export const MIN_OPEN_INTEREST = 50_000_000;
+export const MIN_OPEN_INTEREST = 10_000_000;
 export const MARKET_REFRESH_MS = 5 * 60_000;
 const PRICE = /^[A-Za-z0-9_]{1,28}$/;
 const ASSET = /^[A-Z0-9]{1,18}$/;
@@ -16,6 +16,11 @@ export interface MarketEntry {
   feeds: Partial<Record<VenueId, FeedMarket>>;
 }
 export interface MarketCatalog { generated_ms: number; markets: MarketEntry[] }
+
+// Also guard old publications cached during the transition. See grader/markets.py.
+const incompatible = new Map<string, VenueId>([
+  ['META', 'coinbase_spot'], ['LIT', 'kraken_spot'], ['QNT', 'okx_perp'], ['OPENAI', 'okx_perp'],
+]);
 
 const known = new Map<Coin, MarketEntry>();
 export function rememberMarket(market: MarketEntry) {
@@ -33,10 +38,11 @@ export function parseMarketCatalog(value: unknown, now = Date.now()): MarketCata
   if (payload?.version !== 1 || !positive(payload.generated_ms) || payload.generated_ms > now + 60_000
       || !Array.isArray(payload.markets)) throw new Error('Invalid market snapshot');
   const entries = new Map<Coin, MarketEntry>();
-  for (const raw of payload.markets) {
+  const extra = Array.isArray(payload.additional_markets) ? payload.additional_markets : [];
+  for (const raw of [...extra, ...payload.markets]) {
     const item = object(raw);
     if (!item || typeof item.coin !== 'string' || !ASSET.test(item.coin) ||
-        !positive(item.price) || !positive(item.oi_usd) || item.oi_usd < MIN_OPEN_INTEREST) continue;
+        !positive(item.price) || !positive(item.oi_usd) || item.oi_usd <= MIN_OPEN_INTEREST) continue;
     const oi: MarketEntry['oi'] = {}, feeds: MarketEntry['feeds'] = {};
     const specs = object(item.feeds), totals = object(item.oi);
     for (const { id, kind } of VENUES) {
@@ -50,14 +56,23 @@ export function parseMarketCatalog(value: unknown, now = Date.now()): MarketCata
     }
     const sum = Object.values(oi).reduce((total, part) => total + part, 0);
     if (Math.abs(sum - item.oi_usd) > 4 || !Object.keys(feeds).some(id => id.endsWith('_perp'))) continue;
-    entries.set(item.coin, { coin: item.coin, price: item.price, oi_usd: item.oi_usd, feeds, oi });
+    const excluded = incompatible.get(item.coin);
+    let usd = item.oi_usd;
+    if (excluded) {
+      usd -= oi[excluded] ?? 0;
+      delete oi[excluded];
+      delete feeds[excluded];
+    }
+    if (usd > MIN_OPEN_INTEREST && VENUES.some(v => v.kind === 'perp' && feeds[v.id] && oi[v.id])) {
+      entries.set(item.coin, { coin: item.coin, price: item.price, oi_usd: usd, feeds, oi });
+    }
   }
   if (entries.size === 0) throw new Error('No eligible markets in snapshot');
   return { generated_ms: payload.generated_ms, markets: [...entries.values()].sort((a, b) => b.oi_usd - a.oi_usd) };
 }
 
-export async function loadMarketCatalog(fetchFn = fetch): Promise<MarketCatalog> {
-  const response = await fetchFn(BASE, { cache: 'no-cache', signal: AbortSignal.timeout(8000) });
+export async function loadMarketCatalog(fetchFn = fetch, endpoint = BASE): Promise<MarketCatalog> {
+  const response = await fetchFn(endpoint, { cache: 'no-cache', signal: AbortSignal.timeout(8000) });
   if (!response.ok) throw new Error(`Market catalog HTTP ${response.status}`);
   return parseMarketCatalog(await response.json());
 }

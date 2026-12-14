@@ -3,6 +3,7 @@ reference/*.db
 node_modules/
 web/dist/
 web/dist-depth/
+web/catalog-data/
 __pycache__/
 *.pyc
 /data/

@@ -440,7 +440,9 @@ export class MapRenderer {
     const x0 = this.xOf(span.t0), x1 = this.xOf(span.t1);
     g.imageSmoothingEnabled = (x1 - x0) / (sx1 - sx0) < 1 || fy < 1;
     g.imageSmoothingQuality = 'high';
+    g.globalAlpha = 0.82;
     g.drawImage(this.minStrip, sx0, cy0, sx1 - sx0, cy1 - cy0, x0, p.t + (cy0 - sy0) * fy, x1 - x0, (cy1 - cy0) * fy);
+    g.globalAlpha = 1;
   }
 
   private initView(c: GridColumn): void {
@@ -566,7 +568,7 @@ export class MapRenderer {
     this.liq = map ? { map, share, generatedMs } : null;
     this.invalidate();
   }
-  /** False for markets the grader does not map: the plot says "Liq map: BTC and ETH" instead of a ladder. */
+  /** False for markets the grader does not map: hide the wallet ladder and its readout. */
   setLiqSupported(supported: boolean): void {
     if (this.liqSupported === supported) return;
     this.liqSupported = supported;
@@ -1027,7 +1029,14 @@ export class MapRenderer {
     }
     if (this.source === 'demo') return { text: 'Demo', tone: 'idle' };
     if (this.feedAvailable) {
-      const start = Math.floor((this.view.t0 - this.colT0) / this.colMs);
+      const partial = { text: 'Live · partial depth history', tone: 'ok' } as const;
+      const first = this.firstSecond();
+      if (first === null) return partial;
+      // A closed, observed minute covers older history even when no second strip exists there.
+      for (let t = Math.floor(this.view.t0 / MINUTE_MS) * MINUTE_MS; t < Math.min(first, this.view.t1); t += MINUTE_MS) {
+        if (!this.mins[(t - this.minT0) / MINUTE_MS]) return partial;
+      }
+      const start = Math.floor((Math.max(this.view.t0, first) - this.colT0) / this.colMs);
       const end = Math.min(this.cols.length - 1, Math.floor((this.view.t1 - this.colT0 - 1) / this.colMs)); // the live margin is not missing depth
       for (let i = start; i <= end; i++) {
         if (!this.cols[i]) return { text: 'Live · partial depth history', tone: 'ok' };
@@ -1055,7 +1064,7 @@ export class MapRenderer {
     if (cx1 <= cx0 || cy1 <= cy0) return;
     g.imageSmoothingEnabled = fx < 1 || fy < 1; // sharp cells when zoomed in, soft when minified
     g.imageSmoothingQuality = 'high';
-    g.globalAlpha = 1;
+    g.globalAlpha = 0.82;
     g.drawImage(this.strip, cx0, cy0, cx1 - cx0, cy1 - cy0,
       p.l + (cx0 - sx0) * fx, p.t + (cy0 - sy0) * fy, (cx1 - cx0) * fx, (cy1 - cy0) * fy);
     g.globalAlpha = 1;
@@ -1081,7 +1090,7 @@ export class MapRenderer {
     const cy0 = Math.max(0, sy0), cy1 = Math.min(this.stripRows, sy1);
     if (cy1 <= cy0) return;
     g.imageSmoothingEnabled = fy < 1;
-    g.globalAlpha = 0.7;
+    g.globalAlpha = 0.52;
     g.drawImage(this.strip, idx, cy0, 1, cy1 - cy0, from, p.t + (cy0 - sy0) * fy, right - from, (cy1 - cy0) * fy);
     g.globalAlpha = 1;
     if (x >= p.l) {
@@ -1090,19 +1099,17 @@ export class MapRenderer {
     }
   }
 
-  /** Hatch the plot left of the oldest heat column and say when book history starts. */
+  /** Mark the first observed book without drawing a pattern through older candles. */
   private drawHistoryStart(g: CanvasRenderingContext2D, p: Plot): void {
     const oldest = historyStartTime(this.firstSecond(), this.mins.length ? this.minT0 : null);
     if (oldest === null || this.view.t0 >= oldest) return;
     const right = Math.min(p.l + p.w, this.xOf(oldest));
     if (right <= p.l) return;
-    g.save();
-    g.beginPath(); g.rect(p.l, p.t, right - p.l, p.h); g.clip();
-    g.strokeStyle = PALETTE.rule; g.lineWidth = 1; g.setLineDash([]);
-    g.beginPath();
-    for (let x = p.l - p.h; x < right; x += 6) { g.moveTo(x, p.t + p.h); g.lineTo(x + p.h, p.t); }
-    g.stroke();
-    g.restore();
+    // Keep candles legible when only a small part of the requested history has been observed.
+    if (right < p.l + p.w) {
+      g.fillStyle = PALETTE.rule2;
+      g.fillRect(Math.floor(right), p.t, 1, p.h);
+    }
     g.font = `400 11px ${FONT_UI}`;
     const label = `Book history starts ${istHm(oldest)}`;
     if (g.measureText(label).width + 16 > right - p.l) return;
@@ -1120,12 +1127,15 @@ export class MapRenderer {
     const x = this.xOf(first.t);
     g.font = `400 11px ${FONT_UI}`;
     g.textBaseline = 'top';
-    g.fillStyle = PALETTE.muted;
     const label = `Candles from ${istHms(first.t)}`;
     const width = g.measureText(label).width;
-    if (x - p.l >= width + 14) { g.textAlign = 'right'; g.fillText(label, x - 6, p.t + 24); }
-    else if (p.l + p.w - x >= width + 14) { g.textAlign = 'left'; g.fillText(label, x + 6, p.t + 24); }
+    const left = x - p.l >= width + 14 ? x - 6 - width : x + 6;
+    if (left + width + 4 > p.l + p.w) return;
+    g.fillStyle = 'rgb(10 11 13 / 0.85)';
+    g.fillRect(left - 4, p.t + 21, width + 8, 17);
+    g.fillStyle = PALETTE.muted;
     g.textAlign = 'left';
+    g.fillText(label, left, p.t + 24);
   }
 
   private layoutPriceAxis(g: CanvasRenderingContext2D): PriceTick[] {
@@ -1192,7 +1202,7 @@ export class MapRenderer {
     const { bars, ms } = this.drawn(t1 - t0);
     const dim = this.dimHistory(t1 - t0);
     if (dim.length) {
-      g.save(); g.globalAlpha = 0.45;
+      g.save(); g.globalAlpha = 0.75;
       this.drawBars(g, p, dim, CANDLE_MS);
       g.restore();
     }
@@ -1250,7 +1260,8 @@ export class MapRenderer {
       g.beginPath(); g.moveTo(x, this.yOf(c.h)); g.lineTo(x, this.yOf(c.l)); g.stroke();
       // body: dark fill, outlined in the candle colour
       const y0 = this.yOf(Math.max(c.o, c.c)), bh = Math.max(2, Math.abs(this.yOf(c.o) - this.yOf(c.c)));
-      g.fillStyle = 'rgb(10 11 13 / 0.88)'; g.fillRect(x - bw / 2, y0, bw, bh);
+      // Extend the same dark halo around candle bodies where their outline meets a bright wall.
+      g.fillStyle = 'rgb(10 11 13 / 0.9)'; g.fillRect(x - bw / 2 - 1, y0 - 1, bw + 2, bh + 2);
       g.lineWidth = 1.4; g.strokeStyle = col; g.strokeRect(x - bw / 2 + 0.5, y0 + 0.5, bw - 1, bh - 1);
     }
   }
@@ -1423,13 +1434,6 @@ export class MapRenderer {
   private drawLadder(g: CanvasRenderingContext2D, p: Plot, now: number): void {
     this.ladderCache = [];
     g.textBaseline = 'middle'; g.textAlign = 'left';
-    if (this.layers.liqmap && !this.liqSupported && !this.phone && p.w >= LADDER_MIN_PLOT_W) {
-      g.font = `400 11px ${FONT_UI}`;
-      const text = 'Liq map: BTC and ETH', w = g.measureText(text).width;
-      g.fillStyle = 'rgb(10 11 13 / 0.7)'; g.fillRect(p.l + p.w - w - 18, 6, w + 12, 18);
-      g.fillStyle = PALETTE.muted; g.fillText(text, p.l + p.w - w - 12, 15);
-      return;
-    }
     const lw = this.ladderWidth();
     if (!lw || !this.liq) return;
     const { map, share } = this.liq;
@@ -1604,20 +1608,20 @@ export class MapRenderer {
     }
 
     // tooltip: price, resting USD at the cell, nearest level
-    const ci = Math.round((t - this.colT0) / this.colMs);
+    const ci = Math.floor((t - this.colT0) / this.colMs);
     const col = this.isFill(ci) ? undefined : this.cols[ci];
     let heat = col ? '—' : 'No depth sample';
     let coarse: BookMinute | undefined;
     if (!col && this.mins.length && t < (this.firstSecond() ?? Infinity)) {
       coarse = this.mins[Math.floor((t - this.minT0) / MINUTE_MS)];
       if (coarse) {
-        const bi = Math.floor((price - coarse.p0) / coarse.bin);
+        const bi = Math.floor((price - coarse.p0) / coarse.bin + 1e-9);
         const bid = coarse.bids[bi] ?? 0, ask = coarse.asks[bi] ?? 0;
         heat = bid + ask > 0 ? `${fmtUsd(bid + ask)} ${bid >= ask ? 'bid' : 'ask'}` : '—';
       }
     }
     if (col) {
-      const bi = Math.floor((price - col.p0) / col.bin);
+      const bi = Math.floor((price - col.p0) / col.bin + 1e-9);
       const usd = (col.bids[bi] ?? 0) + (col.asks[bi] ?? 0);
       if (usd > 0) heat = `${fmtUsd(usd)} ${(col.bids[bi] ?? 0) >= (col.asks[bi] ?? 0) ? 'bid' : 'ask'}`;
     }

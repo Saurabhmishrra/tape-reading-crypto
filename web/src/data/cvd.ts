@@ -125,34 +125,39 @@ export class CvdSeries {
     return s;
   }
 
-  /**
-   * Server history up to the last complete 5 s bucket before its end, then this page's own buckets from there on.
-   * The server's last, partial bucket is never used. A gap between the two becomes a break.
-   */
+  /** Prefer complete shared buckets, retaining older browser data and locally observed gaps.
+   * Each side comes from a single source so repeated refreshes never double count a print. */
   static stitch(server: CvdSeries, local: CvdSeries, now = Date.now()): CvdSeries {
     const out = new CvdSeries(local.bucketMs, local.keepMs);
-    const sEnd = server.end;
-    if (sEnd === null || server.bucketMs !== local.bucketMs) {
-      out.keys = [...local.keys]; out.perp = [...local.perp]; out.spot = [...local.spot];
-      out.coverage = [...local.coverage]; out.breaks = new Set(local.breaks); out.end = local.end;
-      return out;
+    const until = server.end === null || server.bucketMs !== local.bucketMs ? null
+      : Math.floor(Math.min(server.end, now) / out.bucketMs) * out.bucketMs;
+    let i = 0, j = 0, lastServer = false;
+    while (true) {
+      const a = until !== null && (server.keys[i] ?? Infinity) < until ? server.keys[i]! : Infinity;
+      const b = local.keys[j] ?? Infinity;
+      const key = Math.min(a, b);
+      if (key === Infinity) break;
+      const prev = out.keys.at(-1);
+      if (prev !== undefined && (key - prev - out.bucketMs > GAP_MS ||
+        (a === key ? server.breaks.has(key) : !lastServer && local.breaks.has(key)))) out.breaks.add(key);
+      const main = a === key ? server : local, index = a === key ? i : j;
+      let mask = main.coverage[index]!;
+      let perp = main.perp[index]!, spot = main.spot[index]!;
+      if (a === b && mask !== null) {
+        const observed = local.coverage[j];
+        if (observed && !(mask & PERPS) && (observed & PERPS)) {
+          perp = local.perp[j]!; mask |= observed & PERPS;
+        }
+        if (observed && !(mask & SPOTS) && (observed & SPOTS)) {
+          spot = local.spot[j]!; mask |= observed & SPOTS;
+        }
+      }
+      out.keys.push(key); out.perp.push(perp); out.spot.push(spot); out.coverage.push(mask);
+      lastServer = a === key;
+      if (a === key) i++;
+      if (b === key) j++;
     }
-    const X = Math.min(Math.floor(sEnd / server.bucketMs), Math.floor(now / server.bucketMs)) * server.bucketMs; // never past now
-    for (let i = 0; i < server.keys.length && server.keys[i]! < X; i++) {
-      out.keys.push(server.keys[i]!); out.perp.push(server.perp[i]!); out.spot.push(server.spot[i]!); out.coverage.push(server.coverage[i]!);
-    }
-    for (const b of server.breaks) if (b < X) out.breaks.add(b);
-    let firstLocal = -1;
-    for (let i = 0; i < local.keys.length; i++) {
-      if (local.keys[i]! < X) continue;
-      if (firstLocal < 0) firstLocal = i;
-      out.keys.push(local.keys[i]!); out.perp.push(local.perp[i]!); out.spot.push(local.spot[i]!); out.coverage.push(local.coverage[i]!);
-    }
-    // The server covers up to X, so a break the local series put at its first key at or after X is not a real hole.
-    const firstKey = firstLocal >= 0 ? local.keys[firstLocal]! : null;
-    for (const b of local.breaks) if (b >= X && b !== firstKey) out.breaks.add(b);
-    if (firstLocal >= 0 && local.keys[firstLocal]! - X > GAP_MS) out.breaks.add(local.keys[firstLocal]!);
-    out.end = firstLocal >= 0 ? Math.max(local.end ?? 0, X) : X;
+    out.end = until === null ? local.end : Math.max(until, local.end ?? 0);
     out.prune();
     return out;
   }

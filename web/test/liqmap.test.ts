@@ -227,12 +227,12 @@ describe('map renderer with a liquidation map', () => {
     expect(header.querySelector<HTMLElement>('[data-liq-readout]')!.hidden).toBe(true);
   });
 
-  it('other markets get a note instead of a ladder', () => {
+  it('other markets have no wallet label on top of book history', () => {
     const { map } = mount();
     map.setLiqSupported(false);
     map.setLiqMap(null);
     draw(map);
-    expect(texts).toContain('Liq map: BTC and ETH');
+    expect(texts).not.toContain('Liq map: BTC and ETH');
     expect(map.ladderWidth()).toBe(0);
   });
 

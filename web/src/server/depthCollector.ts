@@ -6,26 +6,30 @@ import { gzip as zip } from 'node:zlib';
 import { VENUES } from '../config';
 import { CvdSeries } from '../data/cvd';
 import { DEPTH_HISTORY_MS } from '../data/heatHistory';
-import { decodeBookMinutes, decodeSharedDepth, BOOK_MINUTES_MS, SHARED_DEPTH_COINS } from '../data/sharedDepth';
+import { decodeBookMinutes, decodeSharedDepth, BOOK_MINUTES_MS } from '../data/sharedDepth';
 import type { GridColumn } from '../types';
 import type { WorkerOut } from '../worker/protocol';
 import { BookMinutes, restoreBookMinutesText } from './bookMinutes';
 import { Checkpoints, saveGzip, readGzip } from './checkpoints';
 import { cvdPayload, restoreCvdText } from './cvdHistory';
+import { startCatalog } from './catalogArchive';
 
-type Market = typeof SHARED_DEPTH_COINS[number];
+const mode = process.env.DEPTH_MODE ?? 'all';
+if (!['all', 'core', 'catalog'].includes(mode)) throw new Error('Invalid DEPTH_MODE');
+type Market = 'BTC' | 'ETH';
+const coreCoins: Market[] = mode === 'catalog' ? [] : ['BTC', 'ETH'];
 type Sample = { t: number; json: string };
-const history = new Map<string, Sample[]>(SHARED_DEPTH_COINS.map(coin => [coin, []]));
+const history = new Map<string, Sample[]>(coreCoins.map(coin => [coin, []]));
 const dir = process.env.DEPTH_DIR;
 const gzip = promisify(zip);
-const files = new Map(SHARED_DEPTH_COINS.map(coin => [coin, {
+const files = new Map(coreCoins.map(coin => [coin, {
   seconds: new Checkpoints(dir ?? '.', coin, 1000, DEPTH_HISTORY_MS),
   minutes: new Checkpoints(dir ?? '.', coin, 60_000, BOOK_MINUTES_MS),
 }]));
 const saveEveryMs = 30_000;
 const configuredVenues = (process.env.DEPTH_VENUES ?? 'binance_perp,bybit_perp,okx_perp,hyperliquid_perp').split(',');
-const minutes = new Map<string, BookMinutes>(SHARED_DEPTH_COINS.map(coin => [coin, new BookMinutes()]));
-const cvd = new Map<string, CvdSeries>(SHARED_DEPTH_COINS.map(coin => [coin, new CvdSeries()]));
+const minutes = new Map<string, BookMinutes>(coreCoins.map(coin => [coin, new BookMinutes()]));
+const cvd = new Map<string, CvdSeries>(coreCoins.map(coin => [coin, new CvdSeries()]));
 const laneKinds = VENUES.map(venue => venue.kind);
 const archiveVenues = new Set(VENUES.filter(venue => configuredVenues.includes(venue.id)).map(venue => venue.id));
 if (!archiveVenues.size || archiveVenues.size !== new Set(configuredVenues).size) throw new Error('Invalid depth venues');
@@ -125,7 +129,7 @@ let writing: Promise<void> | undefined;
 function checkpoint() {
   if (!dir || writing) return writing;
   const now = Date.now();
-  const jobs = SHARED_DEPTH_COINS.flatMap(coin => {
+  const jobs = coreCoins.flatMap(coin => {
     const archive = files.get(coin)!, samples = history.get(coin)!;
     trim(samples, now);
     return [
@@ -143,7 +147,7 @@ function checkpoint() {
 
 if (dir) {
   await mkdir(dir, { recursive: true });
-  await Promise.all(SHARED_DEPTH_COINS.map(restoreSegments));
+  await Promise.all(coreCoins.map(restoreSegments));
 }
 
 // Host the same market engine that builds the browser heatmap. Only aggregated book columns are retained.
@@ -158,15 +162,17 @@ Object.assign(globalThis, { self: {
   },
 } });
 const { Market: LiveMarket } = await import('../worker/engine.worker');
-const markets = SHARED_DEPTH_COINS.map(coin => new LiveMarket(coin, Date.now, undefined, archiveVenues));
-const tradeMarkets = SHARED_DEPTH_COINS.map(coin => new LiveMarket(coin, Date.now, undefined, undefined, 'trades'));
+const markets = coreCoins.map(coin => new LiveMarket(coin, Date.now, undefined, archiveVenues));
+const tradeMarkets = coreCoins.map(coin => new LiveMarket(coin, Date.now, undefined, undefined, 'trades'));
 for (const market of [...markets, ...tradeMarkets]) market.start();
 
+const catalog = mode === 'core' ? null : startCatalog(dir, archiveVenues);
 const server = createServer(async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
   const [path, query] = (req.url ?? '/').split('?', 2);
   const coin = path!.slice(1);
   const samples = history.get(coin);
-  if (req.method !== 'GET' || !samples) { res.writeHead(404).end(); return; }
+  if (req.method !== 'GET' || (!samples && !catalog?.has(coin))) { res.writeHead(404).end(); return; }
   const params = new URLSearchParams(query);
   const series = params.get('series');
   if (series !== null && series !== 'cvd' && series !== 'book1m') { res.writeHead(400).end(); return; }
@@ -174,13 +180,14 @@ const server = createServer(async (req, res) => {
   const after = requestedAfter === null ? -1 : Number(requestedAfter);
   const until = params.has('until') ? Number(params.get('until')) : Number.MAX_SAFE_INTEGER;
   if (!Number.isSafeInteger(after) || !Number.isSafeInteger(until) || until < after) { res.writeHead(400).end(); return; }
-  const body = series === 'cvd' ? cvdPayload(coin, cvd.get(coin)!)
-    : series === 'book1m' ? minutes.get(coin)!.payload(coin, after, until) : publication(coin, after, until);
   const headers: Record<string, string> = {
-    'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3',
+    'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3',
     'Vary': 'Accept-Encoding', 'X-Content-Type-Options': 'nosniff',
   };
   try {
+    const body = !samples ? catalog!.payload(coin, series, after, until)
+      : series === 'cvd' ? cvdPayload(coin, cvd.get(coin)!)
+      : series === 'book1m' ? minutes.get(coin)!.payload(coin, after, until) : publication(coin, after, until);
     if (req.headers['accept-encoding']?.split(',').some(item => item.trim() === 'gzip')) {
       const bytes = await gzip(body, { level: 1 });
       res.writeHead(200, { ...headers, 'Content-Encoding': 'gzip' }).end(bytes);
@@ -194,12 +201,13 @@ const port = Number(process.env.PORT || '8093');
 server.listen(port, process.env.HOST || '127.0.0.1', () => console.log(`Depth history listening on port ${port} for ${[...archiveVenues].join(', ')}`));
 const save = dir ? setInterval(checkpoint, saveEveryMs) : null;
 process.on('SIGHUP', () => {
-  void Promise.all(SHARED_DEPTH_COINS.map(coin => restore(coin, `${coin}.seed.json`))).then(checkpoint);
+  void Promise.all(coreCoins.map(coin => restore(coin, `${coin}.seed.json`))).then(checkpoint);
 });
 
 async function stop() {
   if (save) clearInterval(save);
   for (const market of [...markets, ...tradeMarkets]) market.close();
+  catalog?.close();
   server.close();
   await writing;
   await checkpoint();

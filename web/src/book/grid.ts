@@ -18,7 +18,11 @@ export function binFor(coin: Coin) {
  */
 export const binIndex = (px: number, bin: number) => Math.floor(px / bin + 1e-9);
 
-export function aggregate(books: Iterable<VenueBook>, coin: Coin, mid: number, t: number): GridColumn {
+type HeatBook = Pick<VenueBook, 'ready' | 'precision' | 'coverage'> & {
+  levels(side: BookSide): Iterable<[number, number]>;
+};
+
+export function aggregate(books: Iterable<HeatBook>, coin: Coin, mid: number, t: number): GridColumn {
   const bin = binFor(coin);
   const base = binIndex(mid * .95, bin), p0 = base * bin;
   const size = Math.ceil((mid * 1.05 - p0) / bin);

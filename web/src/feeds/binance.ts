@@ -1,6 +1,6 @@
 // Adapted from tape_reader/normalize.py and tape_reader/bookfeeds.py
 import type { Coin } from '../types';
-import { bookSides, decode, jsonAt, liq, trade, type BookMsg, type FeedEvent } from './types';
+import { bookSides, decode, jsonAt, liq, trade, type BookMsg, type FeedEvent, type Wire } from './types';
 
 export type BinanceVenue = 'binance_perp' | 'binance_spot';
 
@@ -16,8 +16,8 @@ export function urls(coin: Coin, venue: BinanceVenue) {
   return { trades: `${root}/${symbol}@aggTrade`, book: `${root}/${symbol}@depth@100ms` };
 }
 
-export function parse(raw: string, ctx: { coin: Coin; venue: BinanceVenue }): FeedEvent[] {
-  const root = decode(raw);
+export function parse(raw: string | Wire | null, ctx: { coin: Coin; venue: BinanceVenue }): FeedEvent[] {
+  const root = typeof raw === 'string' ? decode(raw) : raw;
   const m = root?.data ?? root;
   if (!m) return [];
   const { coin, venue } = ctx;

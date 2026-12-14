@@ -12,13 +12,11 @@ export interface PaneStack {
 }
 
 export const AXIS_HEIGHT = 22;
-const PHONE_PANES = 1;
 
 /**
  * Builds the stack in `cell` with `count` equal panes and a 22 px time axis; tracks `map:view`. Each slot gets the
  * map's plot edges as CSS variables (`--plot-left`, `--plot-width`, `--gutter`, in px) so every pane's plot lines up
- * with the chart's. On the phone only the first slot (the combined CVD) exists; they change in place (and `root` fires
- * `panes:change`) when the layout crosses the breakpoint.
+ * with the chart's. The phone keeps both plots and omits the wide per-venue table.
  */
 export function mountPaneStack(cell: HTMLElement, count: number): PaneStack {
   const root = document.createElement('div');
@@ -41,7 +39,6 @@ export function mountPaneStack(cell: HTMLElement, count: number): PaneStack {
   let frame = 0;
 
   const phoneQuery = typeof matchMedia === 'function' ? matchMedia(PHONE_QUERY) : null;
-  const wanted = () => phoneQuery?.matches ? Math.min(count, PHONE_PANES) : count;
   const cellWidth = () => cell.getBoundingClientRect().width || cell.clientWidth;
 
   function place() {
@@ -68,7 +65,7 @@ export function mountPaneStack(cell: HTMLElement, count: number): PaneStack {
   }
 
   function sync() {
-    const n = wanted();
+    const n = count;
     let changed = false;
     while (slots.length < n) {
       const el = document.createElement('section');

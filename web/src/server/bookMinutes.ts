@@ -18,6 +18,7 @@ export function round3(v: number): number {
  * keeps 24 h of closed minutes as ready-made JSON rows.
  */
 export class BookMinutes {
+  constructor(private readonly persist?: (row: Row, bin: number) => void) {}
   private rows: Row[] = [];
   private open: Open | null = null;
 
@@ -61,7 +62,9 @@ export class BookMinutes {
     }
     const bids: number[] = [], asks: number[] = [];
     for (let i = lo; i < hi; i++) { bids.push(round3(o.bids[i - o.lo]! / o.n)); asks.push(round3(o.asks[i - o.lo]! / o.n)); }
-    this.rows.push({ t: o.t, json: JSON.stringify([o.t, lo * o.bin, o.venues, bids, asks, o.n]) });
+    const row = { t: o.t, json: JSON.stringify([o.t, lo * o.bin, o.venues, bids, asks, o.n]) };
+    if (this.persist) { this.persist(row, o.bin); return; }
+    this.rows.push(row);
     this.trim(now);
   }
 

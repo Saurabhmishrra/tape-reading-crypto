@@ -1,3 +1,4 @@
+import { isLiqCoin } from './liqmap';
 import { candleSizeLabel } from '../../engine/candles';
 import type { Coin } from '../../types';
 import { fmtUsd } from '../../util/format';
@@ -84,6 +85,7 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
   }
   backToLive.querySelector('button')!.addEventListener('click', () => map.goLive());
   autoButton.addEventListener('click', () => map.setAutoPrice(true));
+  const liqButton = header.querySelector<HTMLButtonElement>('[data-layer="liqmap"]')!;
   const sma = header.querySelector<HTMLButtonElement>('[data-layer="sma"]')!;
   map.setHooks({
     average(value, ms) {
@@ -105,6 +107,7 @@ export function mountChartControls(panel: HTMLElement, map: MapRenderer, demo: b
   return {
     setQuote(coin: Coin, value: number | null) {
       pair.textContent = coin;
+      liqButton.hidden = !isLiqCoin(coin);
       price.value = value === null ? '—' : fullPrice(value);
     },
     /** The reference venue and what the candles are, e.g. "Binance perp · 1m". */

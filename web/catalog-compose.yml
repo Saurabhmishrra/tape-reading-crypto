@@ -1,0 +1,30 @@
+# Run alongside the BTC/ETH collector on the tape proxy network.
+services:
+  tape-catalog:
+    image: node:22-alpine
+    command: ["node", "--max-old-space-size=88", "--max-semi-space-size=4", "dist-depth/depthCollector.js"]
+    working_dir: /app
+    environment:
+      DEPTH_MODE: catalog
+      DEPTH_DIR: /data
+      HOST: 0.0.0.0
+      PORT: "8093"
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 180m
+    memswap_limit: 224m
+    cpus: 0.44
+    cpu_shares: 512
+    pids_limit: 48
+    volumes:
+      - ./dist-depth:/app/dist-depth:ro
+      - ./package.json:/app/package.json:ro
+      - ./catalog-data:/data
+    networks: [proxy]
+networks:
+  proxy:
+    name: tv-forwarder_default
+    external: true

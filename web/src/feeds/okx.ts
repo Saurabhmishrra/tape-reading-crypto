@@ -1,6 +1,6 @@
 // Adapted from tape_reader/normalize.py and tape_reader/feeds.py
 import type { Coin } from '../types';
-import { bookSides, decode, jsonAt, liq, positive, trade, type BookMsg, type Channels, type FeedEvent } from './types';
+import { bookSides, decode, jsonAt, liq, positive, trade, type BookMsg, type Channels, type FeedEvent, type Wire } from './types';
 
 export type OkxVenue = 'okx_perp' | 'okx_spot';
 const instrument = (coin: Coin, venue: OkxVenue = 'okx_perp') => venue === 'okx_spot' ? `${coin}-USDT` : `${coin}-USDT-SWAP`;
@@ -18,8 +18,8 @@ export function subscribe(ws: WebSocket, coin: Coin, venue: OkxVenue = 'okx_perp
 }
 
 /** Spot sizes are already base coin, so the caller passes scale 1. */
-export function parse(raw: string, { coin, scale, venue = 'okx_perp' }: { coin: Coin; scale: number; venue?: OkxVenue }): FeedEvent[] {
-  const m = decode(raw);
+export function parse(raw: string | Wire | null, { coin, scale, venue = 'okx_perp' }: { coin: Coin; scale: number; venue?: OkxVenue }): FeedEvent[] {
+  const m = typeof raw === 'string' ? decode(raw) : raw;
   if (!m || !Array.isArray(m.data)) return [];
   const instId = instrument(coin, venue);
   if (venue === 'okx_perp' && m.arg?.channel === 'liquidation-orders') {

@@ -15,6 +15,14 @@ def gh(*args, body=None):
     return json.loads(result.stdout)
 
 
+def publication(snapshot):
+    # The existing scheduled publisher and deployed OI reader can be upgraded independently.
+    # A legacy serial reader would discard the entire minute if given the larger universe.
+    return {**snapshot,
+            "markets": [m for m in snapshot["markets"] if m["oi_usd"] >= 50_000_000],
+            "additional_markets": [m for m in snapshot["markets"] if m["oi_usd"] < 50_000_000]}
+
+
 def main():
     repo = gh("repo", "view", REPO, "--json", "isPrivate,defaultBranchRef")
     if repo["isPrivate"] or repo["defaultBranchRef"]["name"] != "main":
@@ -25,7 +33,7 @@ def main():
     if snapshot["generated_ms"] <= previous["generated_ms"]:
         print("The catalog already has a newer snapshot")
         return
-    payload = json.dumps(snapshot, separators=(",", ":"), allow_nan=False).encode()
+    payload = json.dumps(publication(snapshot), separators=(",", ":"), allow_nan=False).encode()
     update = {
         "message": "Refresh perpetual open interest",
         "content": base64.b64encode(payload).decode(),

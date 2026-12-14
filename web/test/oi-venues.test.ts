@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { rememberMarket } from '../src/data/markets';
 import { derivativeSnapshots, hyperliquidContext } from '../src/research/derivatives';
 import { fmtCoins, fmtDelta, renderOiTable, mountOiVenues, OiVenueBook } from '../src/ui/panes/oiVenues';
 import type { DerivativeContext } from '../src/research/types';
@@ -148,4 +149,18 @@ describe('missing open interest is not a zero reading', () => {
     expect((await bybit({ openInterest: '10' }))?.oiBase).toBe(5);
     expect((await bybit({ singleOpenInterest: '7', openInterest: '10' }))?.oiBase).toBe(7);
   });
+});
+
+it('restores five-minute changes for the selected market and excludes unlisted venues', () => {
+  const book = new OiVenueBook();
+  rememberMarket({ coin: 'NATGAS', price: 4, oi_usd: 12e6, oi: { bitget_perp: 12e6 },
+    feeds: { bitget_perp: { wire: 'NATGAS', units: 1, scale: 1, linear: true } } });
+  book.setCoin('NATGAS');
+  book.restore('NATGAS', [{ t: T, usd: 400, legs: { bitget_perp: [100, 4] } }]);
+  book.restore('BTC', [{ t: T, usd: 800, legs: { bitget_perp: [200, 4] } }]);
+  const table = book.update('NATGAS', [ctx('bitget_perp', T + 310_000, 110)]);
+  expect(table.cells).toEqual([{ name: 'Bitget', oi: 110, delta: 10, share: 1 }]);
+  expect(table.totalDelta).toBe(10);
+  book.setCoin('ETH');
+  expect(book.update('NATGAS', [ctx('bitget_perp', T + 320_000, 110)]).totalDelta).toBeNull();
 });

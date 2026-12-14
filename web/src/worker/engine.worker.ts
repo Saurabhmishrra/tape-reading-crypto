@@ -1,3 +1,4 @@
+import { normalizeEvent } from '../feeds/normalize';
 import { AlgoWatch, hlFills } from '../engine/algos';
 import { matchesScope, type MarketScope } from '../config';
 import { CHIP_USD, TAPE_LIMITS, VENUES } from '../config';
@@ -182,21 +183,7 @@ export class Market {
   private units(venue: VenueId) { return this.market?.feeds[venue]?.units ?? 1; }
 
   private normalize<T extends FeedEvent>(event: T): T {
-    const units = this.units(event.venue);
-    if (event.coin === this.coin && units === 1) return event;
-    const normalized = { ...event, coin: this.coin };
-    if (normalized.kind === 'trade' || normalized.kind === 'liquidation') normalized.px /= units;
-    else if (units !== 1) {
-      const convert = ([price, size]: Order): Order => [price / units, size * units];
-      normalized.bids = normalized.bids.map(convert);
-      normalized.asks = normalized.asks.map(convert);
-      // Count maps are keyed by price, so they move to the converted price with the same expression.
-      if (normalized.counts) {
-        const rekey = (counts: Map<number, number>) => new Map([...counts].map(([price, n]): [number, number] => [price / units, n]));
-        normalized.counts = { bids: rekey(normalized.counts.bids), asks: rekey(normalized.counts.asks) };
-      }
-    }
-    return normalized;
+    return normalizeEvent(event, this.coin, this.units(event.venue));
   }
 
   start() {

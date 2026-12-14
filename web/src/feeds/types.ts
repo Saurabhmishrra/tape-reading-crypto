@@ -11,6 +11,8 @@ export interface BookMsg {
   asks: Order[];
   /** Never advance a sequence over a partially decoded frame. */
   invalidDepth?: true;
+  /** Standalone top-of-book snapshots, never mixed with incremental depth. */
+  partialBook?: true;
   seq?: number;
   prevSeq?: number;
   firstSeq?: number;

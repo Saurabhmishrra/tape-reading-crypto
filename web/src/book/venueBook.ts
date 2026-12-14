@@ -94,7 +94,8 @@ export class VenueBook {
       this.covAsk = edge(m.asks, Math.max);
       this.precision = m.precision;
       this.needsSnapshot = false;
-      this.linked = !this.venue.startsWith('binance_');
+      // A self-contained partial-depth stream has no REST-to-delta handoff.
+      this.linked = !this.venue.startsWith('binance_') || m.partialBook === true;
     } else {
       if (this.needsSnapshot) return 'ignored';
       const verdict = continuity(this.venue, m, this.lastSeq, this.linked);

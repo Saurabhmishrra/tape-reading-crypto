@@ -1,5 +1,5 @@
 import { fmtUsd, oiFormat } from '../../util/format';
-import { OI_CHANGE_MS, OI_SAMPLE_MS, OiHistory, oiSplit, type PositioningData } from '../../data/positioning';
+import { OI_CHANGE_MS, OI_SAMPLE_MS, OiHistory, oiSplit, type OiPoint, type PositioningData } from '../../data/positioning';
 import type { MarketEntry } from '../../data/markets';
 import type { DerivativeContext } from '../../research/types';
 import type { Coin } from '../../types';
@@ -65,7 +65,7 @@ export function buildOiSpec(data: PositioningData | null): PaneSpec {
   const hint = 'One-sided USD open interest across the tracked perpetual contracts. The line and five-minute changes use complete venue coverage. Shared one-minute observations restore up to eight hours. Missing minutes leave gaps. Size uses prior marks. Mark uses current quantities. Fixed USD inverse contracts have no mark effect.'
     + (missing.length ? ` Missing OI from ${missing.join(', ')}.` : '');
   return {
-    title: `${OI_TITLE} · ${count}/${venues} perps`, note: note ?? (coverage || undefined), hint, format: oiFormat,
+    title: `${OI_TITLE} · ${count}/${venues} ${venues === 1 ? 'perp' : 'perps'}`, note: note ?? (coverage || undefined), hint, format: oiFormat,
     series: [{ points, markIsolated: true }], minRelativeSpan: 0.0005, bars, barStepMs: OI_CHANGE_MS, barBand: BARS_SHARE, barTone: 'grey', hoverText,
   };
 }
@@ -75,7 +75,7 @@ export interface PositioningPanes {
   update(coin: Coin, contexts: DerivativeContext[]): void;
 }
 
-export function mountPositioningPanes(stack: PaneStack, opts: { demo: boolean; onTotal?: (coin: Coin, point: { t: number; usd: number } | null) => void }): PositioningPanes {
+export function mountPositioningPanes(stack: PaneStack, opts: { demo: boolean; onHistory?: (coin: Coin, points: OiPoint[]) => void; onTotal?: (coin: Coin, point: { t: number; usd: number } | null) => void }): PositioningPanes {
   let coin: Coin | undefined;
   let history: OiHistory | null = null;
   let view: MapViewDetail | null = stack.view();
@@ -91,7 +91,11 @@ export function mountPositioningPanes(stack: PaneStack, opts: { demo: boolean; o
     if (!v || !oi) return;
     spec ??= buildOiSpec(history?.view() ?? null);
     if (opts.demo) spec.note = 'No data in demo';
-    drawPane(oi, v, spec, currentHover()?.t ?? null);
+    const compact = oi.el.clientWidth > 0 && oi.el.clientWidth < 530;
+    drawPane(oi, v, compact ? {
+      ...spec, title: spec.title.replace('Open interest', 'OI').replace(/ perps?$/, ''),
+      hoverText: t => (spec!.hoverText?.(t) ?? '').replace('Size ', 'Qty '),
+    } : spec, currentHover()?.t ?? null);
   }
   const schedule = () => {
     if (frame) return;
@@ -111,6 +115,7 @@ export function mountPositioningPanes(stack: PaneStack, opts: { demo: boolean; o
       controller?.abort();
       if (!opts.demo) {
         const active = history = new OiHistory(next, market);
+        opts.onHistory?.(next, active.view().history);
         const base = import.meta.env.VITE_OI_HISTORY_BASE;
         if (base) {
           const scope = controller = new AbortController();
@@ -122,6 +127,7 @@ export function mountPositioningPanes(stack: PaneStack, opts: { demo: boolean; o
               const data: unknown = await response.json();
               if (history !== active) return;
               active.mergeShared(data, next);
+              opts.onHistory?.(next, active.view().history);
               spec = null;
               schedule();
             } catch { /* Live browser observations continue during a collector outage. */ }
