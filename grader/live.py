@@ -87,8 +87,11 @@ def extra_order_checks(client, tracker):
     # any requests still in the window from the previous minute.
     remaining = min(6, (client.limit - client.weight_used) // cfg.ORDER_WEIGHT)
     client.deadline = min(client.deadline, client.clock() + 15)
+    # Let InfoClient expire reservations or wait for capacity within this
+    # deadline. A snapshot of total at the minute boundary can include the
+    # previous batch for a few more milliseconds.
     for _ in range(remaining):
-        if client.clock() + REQUEST_TIMEOUT > client.deadline or client.total + cfg.ORDER_WEIGHT > client.limit:
+        if client.clock() + REQUEST_TIMEOUT > client.deadline:
             break
         if not tracker.step(extra_client=client):
             break

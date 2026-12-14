@@ -188,14 +188,17 @@ class Tracker:
             return "new"
         if not _has(w["positions"]):
             return "flat"
-        return "near" if self._near(w) else "holding"
+        if self._near(w):
+            return "near"
+        return "large" if w.get("large") else "holding"
 
     def position_due(self, w):
         """Time a wallet's positions are next due, or None for a never-polled wallet (due now)."""
         tier = self.tier(w)
         if tier == "new":
             return None
-        every = {"near": cfg.NEAR_EVERY_MS, "holding": cfg.HOLD_EVERY_MS, "flat": cfg.FLAT_EVERY_MS}[tier]
+        every = {"near": cfg.NEAR_EVERY_MS, "large": cfg.LARGE_EVERY_MS,
+                 "holding": cfg.HOLD_EVERY_MS, "flat": cfg.FLAT_EVERY_MS}[tier]
         if tier == "flat" and w["trade_ms"] > w["position_ms"]:
             every = cfg.FLAT_TRADE_EVERY_MS
         return max(w["position_ms"] + every, w["retry_ms"])
@@ -205,7 +208,7 @@ class Tracker:
         if due is None:
             return w["retry_ms"], (2, -w["trade_ms"], addr)
         tier = self.tier(w)
-        if tier == "near":
+        if tier in ("near", "large"):
             return due, (0, due, addr)
         if tier == "holding":
             return due, (1, -w["notional"], addr)
@@ -247,7 +250,7 @@ class Tracker:
         return spent + cfg.ORDER_WEIGHT <= cfg.ORDER_BUDGET_SHARE * self.client.limit
 
     def next_orders(self, now):
-        """Reserve one slot per market for large exposures and one for rotation."""
+        """Interleave large exposures, near-price orders and oldest-check rotation."""
         slot = (self.order_polls + 1) % cfg.ORDER_ROTATE_EVERY
         target = {4: "BTC", 6: "ETH"}.get(slot)
         best = None
@@ -258,14 +261,15 @@ class Tracker:
                 continue
             exposure = w["positions"].get(target)
             usd = exposure[3] if exposure else 0
-            interval = cfg.POSITION_MAX_AGE_MS if usd >= cfg.ORDER_LARGE_USD else cfg.ORDER_EVERY_MS
+            large_slot = slot in (2, 7) and w.get("large", False)
+            interval = cfg.LARGE_ORDER_MS if large_slot or usd >= cfg.ORDER_LARGE_USD else cfg.ORDER_EVERY_MS
             if w["order_ms"] is not None and now - w["order_ms"] < interval:
                 continue
             priority = (not self._near(w), -w["notional"], addr)
             if slot == 0:
                 key = (w["order_ms"] if w["order_ms"] is not None else -1, *priority)
             else:
-                key = (-usd, *priority)
+                key = (not large_slot, -usd, *priority)
             if best is None or key < best[0]:
                 best = key, addr
         return best[1] if best else None
@@ -406,6 +410,15 @@ class Tracker:
                                         "ms": w["order_ms"]})
             for addr in [a for a in self.wallets if a not in registry.wallets]:
                 del self.wallets[addr]
+            # Hourly refreshes would leave even the largest positions off the
+            # map for 45 minutes. Bound the extra work independently per coin.
+            for w in self.wallets.values():
+                w["large"] = False
+            for coin in COINS:
+                candidates = ((pos[3], addr) for addr, w in self.wallets.items()
+                              if (pos := w["positions"].get(coin)) and pos[3] >= cfg.ORDER_LARGE_USD)
+                for _, addr in heapq.nlargest(cfg.LARGE_PER_COIN, candidates):
+                    self.wallets[addr]["large"] = True
 
     def stats(self):
         with self.lock:

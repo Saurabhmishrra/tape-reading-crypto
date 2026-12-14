@@ -61,6 +61,9 @@ WINDOW_DAYS = 28
 # bot, so the grade run and the tracker each get a fixed slice of a 450/min total.
 GRADE_WEIGHT = 200            # grade run client per minute: meta, two 1m candle requests, occasional dailies
 TRACKER_WEIGHT = 250          # wallet tracker client per minute
+LARGE_PER_COIN = 32           # at most 64 holders / 12 minutes, leaving capacity for near positions
+LARGE_EVERY_MS = 12 * MINUTE_MS
+LARGE_ORDER_MS = 14 * MINUTE_MS
 STREAM_MIN_USD = 1_000        # a BTC/ETH print this large makes both counterparties candidates
 STREAM_EXPIRY_MS = 6 * 60 * MINUTE_MS  # stream-only wallets without a BTC/ETH position leave the registry after this
 NEAR_RANGE = 0.10             # liquidation or trigger within this fraction of price puts a wallet in the near tier

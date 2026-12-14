@@ -68,6 +68,45 @@ class RefreshTests(unittest.TestCase):
         extra_order_checks(client, tr)
         self.assertEqual(tr.drain(), [])
 
+    def test_warm_cycles_wait_for_rolling_budget_instead_of_skipping_a_batch(self):
+        world = World()
+        tr = world.tracker()
+        now = tr.now_ms()
+        tr.wallets = {str(i): wallet(position_ms=now, positions={"BTC": (1, 100000, 99000, 1e5)})
+                      for i in range(40)}
+        client = InfoClient(world.transport, world.clock, world.sleep, cfg.GRADE_WEIGHT)
+        start = world.clock()
+        for minute in range(5):
+            world.t = start + 60 * minute
+            client.deadline = world.t + 55
+            client.weight_used = 0
+            client._reserve(62)
+            world.t += 2 if minute % 2 == 0 else 1
+            extra_order_checks(client, tr)
+            self.assertEqual(len(tr.drain()), 6)
+            self.assertLessEqual(client.total, client.limit)
+            self.assertLess(world.t, start + 60 * minute + 4)
+
+    def test_largest_positions_refresh_before_expiry_with_bounded_work(self):
+        tr = World().tracker()
+        reg = Registry()
+        for coin in ("BTC", "ETH"):
+            for i in range(100):
+                addr = coin+str(i)
+                reg.add(addr, T)
+                reg.record_positions(addr, {coin: (1, 1, None, 1e6+i)}, T)
+        tr.sync(reg, tr.prices, T)
+        self.assertEqual(sum(w["large"] for w in tr.wallets.values()), 2*cfg.LARGE_PER_COIN)
+        self.assertIsNone(tr.next_positions(T + 11*M))
+        self.assertEqual(tr.next_positions(T + 12*M), "BTC68")
+        self.assertEqual(tr.position_due(tr.wallets["ETH0"]), T + 60*M)
+        self.assertEqual(tr.position_due(tr.wallets["ETH99"]), T + 12*M)
+        tr.order_polls = 1
+        for w in tr.wallets.values():
+            w["order_ms"] = T
+        self.assertIsNone(tr.next_orders(T + 13*M))
+        self.assertEqual(tr.next_orders(T + 14*M), "BTC99")
+
     def test_market_slots_and_overlapping_requests(self):
         tr = World().tracker()
         now = tr.now_ms()
