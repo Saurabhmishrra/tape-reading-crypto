@@ -159,6 +159,7 @@ class Tracker:
         self.outbox = []
         self._ready = None
         self._waiting = []
+        self._promoted = set()
         self._pending = set()
         self.order_polls = 0
         self.order_log = deque()  # (ms, weight) of order requests, for the share cap
@@ -206,13 +207,15 @@ class Tracker:
     def _position_key(self, addr, w):
         due = self.position_due(w)
         if due is None:
-            return w["retry_ms"], (2, -w["trade_ms"], addr)
+            return w["retry_ms"], (1 if addr in self._promoted else 3, -w["trade_ms"], addr)
         tier = self.tier(w)
         if tier in ("near", "large"):
             return due, (0, due, addr)
+        if addr in self._promoted:
+            return due, (1, due, addr)
         if tier == "holding":
-            return due, (1, -w["notional"], addr)
-        return due, (3, due, addr)
+            return due, (2, -w["notional"], addr)
+        return due, (4, due, addr)
 
     def next_positions(self, now):
         """Build once per registry sync. Promote newly due wallets without rescanning the registry."""
@@ -419,6 +422,24 @@ class Tracker:
                               if (pos := w["positions"].get(coin)) and pos[3] >= cfg.ORDER_LARGE_USD)
                 for _, addr in heapq.nlargest(cfg.LARGE_PER_COIN, candidates):
                     self.wallets[addr]["large"] = True
+
+            # A continuous holder backlog can otherwise block discovery forever.
+            # Keep near/large refreshes first, then admit three new wallets and
+            # the most overdue ordinary holder and flat wallet per sync.
+            new = ((w["trade_ms"], addr) for addr, w in self.wallets.items()
+                   if w["position_ms"] is None and w["retry_ms"] <= now_ms)
+            self._promoted = {addr for _, addr in heapq.nlargest(3, new)}
+            oldest = {}
+            for addr, w in self.wallets.items():
+                if w["position_ms"] is None:
+                    continue
+                due = self.position_due(w)
+                if due > now_ms:
+                    continue
+                tier = self.tier(w)
+                if tier in ("flat", "holding") and (tier not in oldest or (due, addr) < oldest[tier]):
+                    oldest[tier] = due, addr
+            self._promoted.update(addr for _, addr in oldest.values())
 
     def stats(self):
         with self.lock:

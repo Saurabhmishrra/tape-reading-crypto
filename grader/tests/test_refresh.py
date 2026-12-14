@@ -87,6 +87,24 @@ class RefreshTests(unittest.TestCase):
             self.assertLessEqual(client.total, client.limit)
             self.assertLess(world.t, start + 60 * minute + 4)
 
+    def test_discovery_and_overdue_flat_checks_survive_holder_backlog(self):
+        tr = World().tracker()
+        now = tr.now_ms()
+        reg = Registry()
+        for i in range(100):
+            reg.add(str(i), now)
+            reg.record_positions(str(i), {"BTC": (1, 1, None, 100000+i)}, now-(61+i)*M)
+        reg.add("flat", now-181*M)
+        reg.record_positions("flat", {}, now-181*M)
+        for i in range(5):
+            reg.add("new"+str(i), now-i)
+        tr.sync(reg, tr.prices, now)
+        # Exhaust the order share for this simulated minute.
+        tr.order_log.append((now, 80))
+        for _ in range(6):
+            self.assertTrue(tr.step())
+        self.assertEqual([row["addr"] for row in tr.drain()], ["new0", "new1", "new2", "99", "flat", "98"])
+
     def test_largest_positions_refresh_before_expiry_with_bounded_work(self):
         tr = World().tracker()
         reg = Registry()
