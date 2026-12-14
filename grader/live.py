@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from . import config as cfg, store
 from .health import assess
-from .hlapi import InfoClient, stream_leaderboard
+from .hlapi import InfoClient, REQUEST_TIMEOUT, stream_leaderboard
 from .registry import Registry
 from .run import run
 from .tracker import Tracker, TradeStream
@@ -81,6 +81,19 @@ def publish_minute(root, now_ms, run_grade):
     return meta
 
 
+def extra_order_checks(client, tracker):
+    """Spend only spare grade weight after publication. Leave the tracker position budget intact."""
+    # A warm run uses 62 weight. The rolling limiter also counts retries and
+    # any requests still in the window from the previous minute.
+    remaining = min(6, (client.limit - client.weight_used) // cfg.ORDER_WEIGHT)
+    client.deadline = min(client.deadline, client.clock() + 15)
+    for _ in range(remaining):
+        if client.clock() + REQUEST_TIMEOUT > client.deadline or client.total + cfg.ORDER_WEIGHT > client.limit:
+            break
+        if not tracker.step(extra_client=client):
+            break
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
@@ -97,6 +110,7 @@ def main():
         Thread(target=server.serve_forever, daemon=True).start()
         # The bot on this IP shares Hyperliquid's per-IP limit: grade run 200/min plus tracker 250/min = 450/min.
         client = InfoClient(weight_per_min=cfg.GRADE_WEIGHT)
+        client.closed_cache = {}
         stream = TradeStream().start()
         tracker = Tracker()
         tracker.sync(Registry(store._read_json(root / "current" / "state" / "registry.json.gz", {}, compressed=True)),
@@ -112,7 +126,8 @@ def main():
                     logging.info("published run=%d watermark=%d candles=%d wallets=%d orders=%d",
                                  meta["run_started_ms"], meta["watermark_ms"], meta["candles_processed"],
                                  meta["wallets_polled"], meta["orders_polled"])
-                    logging.info("weight grade=%d tracker_last_60s=%d tracker=%s reconnects=%d", meta["weight_used"],
+                    extra_order_checks(client, tracker)
+                    logging.info("weight grade=%d tracker_last_60s=%d tracker=%s reconnects=%d", client.weight_used,
                                  tracker.client.total, tracker.stats(), stream.reconnects)
             except Exception:
                 logging.exception("grade cycle failed")

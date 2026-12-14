@@ -7,6 +7,7 @@ The grade run drains both once a minute (see run.py) and keeps the registry as t
 
 import asyncio
 from collections import deque
+import heapq
 import json
 import logging
 from math import isfinite
@@ -16,7 +17,7 @@ import time
 from . import config as cfg
 from .contract import COINS
 from .hlapi import ADDRESS, InfoClient
-from .hlmap import classify_orders, parse_positions
+from .hlmap import classify_orders, parse_positions, matching_exit, new_exposure
 
 WS_URL = "wss://api.hyperliquid.xyz/ws"
 log = logging.getLogger(__name__)
@@ -156,6 +157,9 @@ class Tracker:
         self.wallets = {}
         self.prices = {}
         self.outbox = []
+        self._ready = None
+        self._waiting = []
+        self._pending = set()
         self.order_polls = 0
         self.order_log = deque()  # (ms, weight) of order requests, for the share cap
         self.errors = 0
@@ -196,23 +200,45 @@ class Tracker:
             every = cfg.FLAT_TRADE_EVERY_MS
         return max(w["position_ms"] + every, w["retry_ms"])
 
+    def _position_key(self, addr, w):
+        due = self.position_due(w)
+        if due is None:
+            return w["retry_ms"], (2, -w["trade_ms"], addr)
+        tier = self.tier(w)
+        if tier == "near":
+            return due, (0, due, addr)
+        if tier == "holding":
+            return due, (1, -w["notional"], addr)
+        return due, (3, due, addr)
+
     def next_positions(self, now):
-        """What the map needs most: due near-liquidation wallets (most overdue first), then due holders (largest
-        first, so a restart backlog refreshes the big positions before the long tail), then never-polled wallets
-        (newest trade first), then due flat wallets (most overdue first)."""
-        best = None
-        for addr, w in self.wallets.items():
-            due = self.position_due(w)
-            if due is None:
-                key = (2, -w["trade_ms"], addr) if w["retry_ms"] <= now else None
-            elif due <= now:
-                tier = self.tier(w)
-                key = (0, due, addr) if tier == "near" else (1, -w["notional"], addr) if tier == "holding" else (3, due, addr)
+        """Build once per registry sync. Promote newly due wallets without rescanning the registry."""
+        if self._ready is None:
+            self._waiting = []
+            self._ready = []
+            for addr, w in self.wallets.items():
+                due, key = self._position_key(addr, w)
+                if due <= now:
+                    self._ready.append(key)
+                else:
+                    self._waiting.append((due, key))
+            heapq.heapify(self._ready)
+            heapq.heapify(self._waiting)
+        while self._waiting and self._waiting[0][0] <= now:
+            heapq.heappush(self._ready, heapq.heappop(self._waiting)[1])
+        while self._ready:
+            # The previous winner may have completed a poll or entered backoff.
+            first = self._ready[0]
+            addr = first[2]
+            due, key = self._position_key(addr, self.wallets[addr])
+            if due <= now and key == first:
+                return addr
+            heapq.heappop(self._ready)
+            if due > now:
+                heapq.heappush(self._waiting, (due, key))
             else:
-                key = None
-            if key and (best is None or key < best[0]):
-                best = key, addr
-        return best[1] if best else None
+                heapq.heappush(self._ready, key)
+        return None
 
     def order_room(self, now):
         while self.order_log and self.order_log[0][0] <= now - 60_000:
@@ -221,81 +247,108 @@ class Tracker:
         return spent + cfg.ORDER_WEIGHT <= cfg.ORDER_BUDGET_SHARE * self.client.limit
 
     def next_orders(self, now):
-        """Every eighth request rotates through the least recently observed holders."""
-        rotate = (self.order_polls + 1) % cfg.ORDER_ROTATE_EVERY == 0
+        """Reserve one slot per market for large exposures and one for rotation."""
+        slot = (self.order_polls + 1) % cfg.ORDER_ROTATE_EVERY
+        target = {4: "BTC", 6: "ETH"}.get(slot)
         best = None
         for addr, w in self.wallets.items():
-            if not _has(w["positions"]) or w["retry_ms"] > now:
+            if not w["positions"] or w["retry_ms"] > now or addr in self._pending:
                 continue
-            if w["order_ms"] is not None and now - w["order_ms"] < cfg.ORDER_EVERY_MS:
+            if w["position_ms"] is None or not 0 <= now - w["position_ms"] < cfg.POSITION_MAX_AGE_MS:
+                continue
+            exposure = w["positions"].get(target)
+            usd = exposure[3] if exposure else 0
+            interval = cfg.POSITION_MAX_AGE_MS if usd >= cfg.ORDER_LARGE_USD else cfg.ORDER_EVERY_MS
+            if w["order_ms"] is not None and now - w["order_ms"] < interval:
                 continue
             priority = (not self._near(w), -w["notional"], addr)
-            key = ((w["order_ms"] if w["order_ms"] is not None else -1), *priority) if rotate else priority
+            if slot == 0:
+                key = (w["order_ms"] if w["order_ms"] is not None else -1, *priority)
+            else:
+                key = (-usd, *priority)
             if best is None or key < best[0]:
                 best = key, addr
         return best[1] if best else None
 
     # ---- polling --------------------------------------------------------------------------------------------
-    def step(self):
+    def step(self, *, extra_client=None):
         """Poll the next due item. Returns False when nothing is due (or the order budget is used up)."""
         with self.lock:
             now = self.now_ms()
             if not self.prices:
                 return False
             kind = addr = None
-            if self.order_room(now) and (addr := self.next_orders(now)):
+            if (extra_client is not None or self.order_room(now)) and (addr := self.next_orders(now)):
                 kind = "orders"
+            elif extra_client is not None:
+                return False
             elif addr := self.next_positions(now):
                 kind = "positions"
             if kind is None:
                 return False
             if kind == "orders":
                 self.order_polls += 1
-                self.order_log.append((now, cfg.ORDER_WEIGHT))
+                if extra_client is None:
+                    self.order_log.append((now, cfg.ORDER_WEIGHT))
+                self._pending.add(addr)
+                positions = self.wallets[addr]["positions"]
         try:
             if kind == "positions":
                 result = parse_positions(self.client.clearinghouse(addr))
             else:
-                orders = self.client.open_orders(addr)
+                orders = (extra_client or self.client).open_orders(addr)
+                if not isinstance(orders, list):
+                    raise ValueError("invalid order response")
+                triggers = classify_orders(orders, positions)
         except Exception as exc:
+            if kind == "orders":
+                with self.lock:
+                    self._pending.discard(addr)
+            if extra_client is not None:
+                log.warning("extra order check stopped: %s", type(exc).__name__)
+                return False
             self._failed(addr, exc)
             return True
         with self.lock:
             w = self.wallets.get(addr)
-            self.consecutive = 0
+            if kind == "orders":
+                self._pending.discard(addr)
+                # A position refresh may have overlapped an extra request. Never
+                # attach checks to a position that changed while in flight.
+                if w is None or w["positions"] is not positions:
+                    return True
+            if extra_client is None:
+                self.consecutive = 0
             if w is None:
                 return True
             done = self.now_ms()
             if kind == "positions":
+                if new_exposure(w["positions"], result):
+                    w["order_ms"] = None
                 w["positions"], w["position_ms"], w["retry_ms"] = result, done, 0
                 w["notional"] = sum(p[3] for p in result.values())
                 self.outbox.append({"kind": "positions", "addr": addr, "positions": result, "ms": done})
                 if not _has(result) and w["triggers"]:
                     w["triggers"], w["order_ms"] = [], done
                     self.outbox.append({"kind": "orders", "addr": addr, "triggers": [], "ms": done})
+                else:
+                    w["triggers"] = [o for o in w["triggers"] if matching_exit(o, result)]
             else:
-                try:
-                    triggers = classify_orders(orders, w["positions"])
-                except Exception as exc:
-                    self._failed(addr, exc, locked=True)
-                    return True
-                w["triggers"], w["order_ms"], w["retry_ms"] = triggers, done, 0
+                was_near = self._near(w)
+                w["triggers"], w["order_ms"] = triggers, done
+                if was_near != self._near(w):
+                    self._ready = None
                 self.outbox.append({"kind": "orders", "addr": addr, "triggers": triggers, "ms": done})
             self.polled[kind] += 1
         return True
 
-    def _failed(self, addr, exc, locked=False):
-        def mark():
+    def _failed(self, addr, exc):
+        with self.lock:
             self.errors += 1
             self.consecutive += 1
             if addr in self.wallets:
                 self.wallets[addr]["retry_ms"] = self.now_ms() + cfg.TRACKER_RETRY_MS
 
-        if locked:
-            mark()
-        else:
-            with self.lock:
-                mark()
         log.warning("tracker request failed (%d in a row): %s: %s", self.consecutive, type(exc).__name__, str(exc)[:120])
         self.sleep(min(60, 2 ** min(self.consecutive, 6)))
 
@@ -330,6 +383,7 @@ class Tracker:
     def sync(self, registry, prices, now_ms):
         """Learn wallets the registry has that we lack, forget the ones it dropped, and refresh prices."""
         with self.lock:
+            self._ready = None
             if prices:
                 self.prices = dict(prices)
             for addr, r in registry.wallets.items():

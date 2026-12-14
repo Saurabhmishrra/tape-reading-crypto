@@ -3,7 +3,7 @@
 from copy import deepcopy
 
 from . import config as cfg
-from .hlmap import matching_exit
+from .hlmap import matching_exit, new_exposure
 
 
 class Registry:
@@ -59,6 +59,8 @@ class Registry:
 
     def record_positions(self, addr, positions, now_ms):
         wallet = self.wallets[addr]
+        if new_exposure(wallet["positions"], positions):
+            wallet["order_ms"] = None
         wallet["positions"], wallet["position_ms"] = positions, now_ms
         # A position that closes or flips cannot resurrect its old stops on reopening.
         wallet["triggers"] = [o for o in wallet["triggers"] if matching_exit(o, positions)]
@@ -78,10 +80,13 @@ class Registry:
         for coin in coins:
             holders = [w for w in self.wallets.values() if w["positions"].get(coin)
                        and w["position_ms"] is not None and 0 <= now_ms - w["position_ms"] <= cfg.POSITION_MAX_AGE_MS]
-            ages = [now_ms - w["order_ms"] for w in holders if w["order_ms"] is not None
-                    and 0 <= now_ms - w["order_ms"] <= cfg.POSITION_MAX_AGE_MS]
-            out[coin] = {"holders": len(holders), "checked": len(ages),
-                         "oldest_ms": max(ages, default=None)}
+            checked = [w for w in holders if w["order_ms"] is not None
+                       and 0 <= now_ms - w["order_ms"] <= cfg.POSITION_MAX_AGE_MS]
+            total = sum(w["positions"][coin][3] for w in holders)
+            covered = sum(w["positions"][coin][3] for w in checked)
+            out[coin] = {"holders": len(holders), "checked": len(checked),
+                         "oldest_ms": max((now_ms - w["order_ms"] for w in checked), default=None),
+                         "notional_share": covered / total if total else None}
         return out
 
     def wallets_for_map(self, now_ms):

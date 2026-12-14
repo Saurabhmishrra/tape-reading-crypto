@@ -129,12 +129,23 @@ def collect_forever():
         time.sleep(max(1, 60 - time.time() % 60))
 
 
+def latest_totals(db, now_ms):
+    # Complete baskets only. Use a per-market timestamp so a missed venue
+    # cannot make an old total look as recent as the last successful sweep.
+    rows = db.execute("""SELECT coin,contracts,t,usd FROM samples WHERE t >= ?
+                         AND t <= ? ORDER BY t""", (now_ms - 3 * MINUTE, now_ms))
+    return {coin: [signature, t, round(usd)] for coin, signature, t, usd in rows}
+
+
 class History(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def do_GET(self):
         coin = self.path.removeprefix("/")
+        if coin == "latest":
+            with closing(sqlite3.connect(DB)) as db:
+                return self.respond(dict(version=1, totals=latest_totals(db, int(time.time()*1000))))
         if not COIN.fullmatch(coin):
             return self.send_error(404)
         with closing(sqlite3.connect(DB)) as db:
@@ -144,7 +155,10 @@ class History(BaseHTTPRequestHandler):
         signature = rows[-1][0] if rows else ""
         points = [[t, round(usd)] for key, t, usd, _ in rows if key == signature]
         components = {t: json.loads(legs) for key, t, _, legs in rows if key == signature and legs}
-        body = json.dumps(dict(version=1, coin=coin, contracts=signature, points=points, components=components), separators=(",", ":")).encode()
+        self.respond(dict(version=1, coin=coin, contracts=signature, points=points, components=components))
+
+    def respond(self, payload):
+        body = json.dumps(payload, separators=(",", ":")).encode()
         self.send_response(200)
         for name, value in [("Content-Type", "application/json"), ("Content-Length", str(len(body))),
                             ("Cache-Control", "public, max-age=15"), ("Access-Control-Allow-Origin", "*")]:

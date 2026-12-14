@@ -35,6 +35,31 @@ def candle_rows(raw, end_ms, span):
     return [candles[t] for t in sorted(candles)]
 
 
+def closed_candles(client, coin, interval, start, end):
+    """Reuse only complete closed prefixes on the persistent live client."""
+    span = cfg.DAY_MS if interval == "1d" else cfg.MINUTE_MS
+    cache = getattr(client, "closed_cache", None)
+    if cache is None:
+        return candle_rows(client.candles(coin, interval, start, end), end, span)
+    key = coin, interval
+    first, stop = start // span * span, end // span * span
+    refreshed, previous = cache.get(key, (0, []))
+    prefix = []
+    # Re-read recent corrections every tick and the full window at least hourly.
+    if previous and 0 <= end - refreshed < HOUR_MS and previous[0][0] <= first:
+        if interval == "1d" and previous[-1][0] == stop - span and previous[0][0] == first:
+            return previous
+        if interval == "1m" and 0 < stop - previous[-1][0] <= 10 * span:
+            prefix = [row for row in previous if first <= row[0] < stop - 10 * span]
+    since = prefix[-1][0] + span if prefix else start
+    rows = prefix + candle_rows(client.candles(coin, interval, since, end), end, span)
+    if (len(rows) == (stop - first) // span and rows and rows[0][0] == first and rows[-1][0] == stop - span):
+        cache[key] = (refreshed if prefix else end, rows)
+    else:
+        cache.pop(key, None)
+    return rows
+
+
 def price_context(result):
     metadata, contexts = result
     prices, open_interest = {}, {}
@@ -292,8 +317,8 @@ def _run(data_dir, now_ms, max_seconds, client, listen, backfill_days, seed, clo
             first = ready + cfg.MINUTE_MS
             start = max(last_done - (cfg.CANDLE_LIMIT - 1) * cfg.MINUTE_MS,
                         min(first - cfg.DAY_MS, last_done - cfg.DAY_MS))
-            daily = candle_rows(client.candles(coin, "1d", candle_end - 16 * cfg.DAY_MS, candle_end), candle_end, cfg.DAY_MS)
-            minute = candle_rows(client.candles(coin, "1m", start, candle_end), candle_end, cfg.MINUTE_MS)
+            daily = closed_candles(client, coin, "1d", candle_end - 16 * cfg.DAY_MS, candle_end)
+            minute = closed_candles(client, coin, "1m", start, candle_end)
             fetched[coin] = first, daily, minute
     except API_ERRORS as exc:
         return abort(f"hyperliquid candles unavailable: {type(exc).__name__}: {exc}")

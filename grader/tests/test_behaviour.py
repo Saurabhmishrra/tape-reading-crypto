@@ -73,7 +73,7 @@ class BehaviourTests(unittest.TestCase):
             w.update(positions={"BTC": (1, 50000, 49000, 50000)}, position_ms=T0,
                      order_ms=T0-age*M if age is not None else None)
         self.assertEqual(registry.order_coverage(T0, ["BTC"])["BTC"],
-                         {"holders": 4, "checked": 2, "oldest_ms": 15*M})
+                         {"holders": 4, "checked": 2, "oldest_ms": 15*M, "notional_share": 0.5})
         self.assertEqual(registry.order_coverage(T0+16*M, ["BTC"])["BTC"]["holders"], 0)
 
     def test_order_rotation_retains_budget(self):
@@ -85,6 +85,8 @@ class BehaviourTests(unittest.TestCase):
         seen = set()
         for minute in range(60):
             t = T0 + minute*M
+            for w in tracker.wallets.values():
+                w["position_ms"] = t
             for _ in range(4):
                 self.assertTrue(tracker.order_room(t))
                 addr = tracker.next_orders(t)

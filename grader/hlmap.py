@@ -62,6 +62,10 @@ def parse_pnl(portfolio):
     return None
 
 
+def new_exposure(before, after):
+    return any(c not in before or pos[0] * before[c][0] <= 0 for c, pos in after.items())
+
+
 def matching_exit(order, positions):
     pos = positions.get(order["coin"])
     return bool(not order.get("unmatched") and pos and pos[0] and (pos[0] > 0) == (order["side"] == "long"))
