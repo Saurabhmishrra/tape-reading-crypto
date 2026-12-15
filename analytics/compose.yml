@@ -10,6 +10,8 @@ services:
     pids_limit: 48
     mem_limit: 48m
     cpus: 0.35
+    # CPU weight below tape_reader and cpr_bot (1024): on the shared 1-vCPU host the alert reader goes first (15 Dec 2026).
+    cpu_shares: 128
     volumes:
       - ./server.py:/app/server.py:ro
       - ./report-password:/run/secrets/report-password:ro

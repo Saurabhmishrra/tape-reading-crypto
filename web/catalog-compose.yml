@@ -17,7 +17,8 @@ services:
     mem_limit: 180m
     memswap_limit: 224m
     cpus: 0.44
-    cpu_shares: 512
+    # CPU weight below tape_reader and cpr_bot (1024): on the shared 1-vCPU host the alert reader goes first (15 Dec 2026).
+    cpu_shares: 128
     pids_limit: 48
     volumes:
       - ./dist-depth:/app/dist-depth:ro
