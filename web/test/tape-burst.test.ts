@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createStore } from '../src/app/state';
 import { TapeList, TAPE_ROWS } from '../src/ui/rail/tapeList';
 import type { Trade } from '../src/types';
@@ -19,6 +19,35 @@ const sizes = (root: HTMLElement) => rows(root).filter(r => !r.classList.contain
 const T0 = 1_700_000_000_000;
 
 describe('tape bursts', () => {
+  it('coalesces incoming batches into the next frame and leaves the other panel alone', () => {
+    const frames = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { frames.set(++id, fn); return id; });
+    vi.stubGlobal('cancelAnimationFrame', (i: number) => frames.delete(i));
+    const { store, root, list } = mount();
+    const events = new TapeList(document.createElement('div'), store, 'events');
+    try {
+      store.pushTape([tr(2_000_000, T0)]);
+      store.pushTape([tr(100_000_000, T0 + 1)]);
+      expect(frames.size).toBe(1);
+      expect(rows(root)).toHaveLength(0);
+      frames.get(1)!(16);
+      frames.clear();
+      expect(sizes(root)).toEqual(['$100.0M', '$2.0M']);
+      store.pushTape([tr(3_000_000, T0 + 2)]);
+      list.flush();
+      expect(frames.size).toBe(0);
+      expect(sizes(root)[0]).toBe('$3.0M');
+      store.pushTape([tr(4_000_000, T0 + 3)]);
+      list.destroy();
+      expect(frames.size).toBe(0);
+    } finally {
+      events.destroy();
+      root.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps the largest of 180 same-time prints and summarises the rest', () => {
     const { store, root, list } = mount();
     list.flush();

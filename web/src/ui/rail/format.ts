@@ -1,6 +1,6 @@
 import { BIG_USD, CHIP_USD, VENUES } from '../../config';
 import type { Coin, VenueId } from '../../types';
-import { priceDigits } from '../../app/ladderModel';
+import { formatPrice } from '../../app/ladderModel';
 
 /** Short venue names for the tape's 82 px column. */
 const SHORT: Record<VenueId, string> = {
@@ -15,11 +15,19 @@ const clock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 });
 /** UTC milliseconds as hh:mm:ss in IST. */
-export const istClock = (ms: number): string => clock.format(ms);
+let lastSecond = NaN;
+let lastClock = '';
+export function istClock(ms: number): string {
+  const second = Math.floor(ms / 1000);
+  if (second !== lastSecond) {
+    lastClock = clock.format(ms);
+    lastSecond = second;
+  }
+  return lastClock;
+}
 
-/** Whole dollars on BTC, cents on ETH. */
-export const fmtPx = (coin: Coin, v: number): string => v.toLocaleString('en-US', coin === 'BTC'
-  ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: priceDigits(v) });
+/** Whole dollars on BTC, at least two decimals elsewhere. */
+export const fmtPx = (coin: Coin, v: number): string => formatPrice(v, coin === 'BTC' ? 0 : 2);
 
 /** Print floors for the tape: the middle chip and the bold-size mark. */
 export { CHIP_USD, BIG_USD };

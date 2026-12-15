@@ -8,29 +8,29 @@ const BID_RAMP = PALETTE.bidRamp.map(hex);
 const ASK_RAMP = PALETTE.askRamp.map(hex);
 const STOPS = PALETTE.rampStops;
 
-const mix = (a: readonly number[], b: readonly number[], t: number): [number, number, number] => [
-  Math.round(a[0]! + (b[0]! - a[0]!) * t),
-  Math.round(a[1]! + (b[1]! - a[1]!) * t),
-  Math.round(a[2]! + (b[2]! - a[2]!) * t),
-];
-
-/** Position 0..1 on a log scale between lo and hi. */
-function logT(usd: number, lo: number, hi: number): number {
-  const a = Math.log(Math.max(lo, 1e-9));
-  const b = Math.log(Math.max(hi, lo * 1.0001));
-  return Math.min(1, Math.max(0, (Math.log(usd) - a) / (b - a)));
+/** Reuse the log range for a whole column. Write directly into the tile, leaving alpha to the caller. */
+export function heatWriter(lo: number, hi: number) {
+  const base = Math.log(Math.max(lo, 1e-9));
+  const span = Math.log(Math.max(hi, lo * 1.0001)) - base;
+  return (d: Uint8ClampedArray | RGBA, offset: number, usd: number, bid: boolean) => {
+    const t = Math.min(1, Math.max(0, (Math.log(usd) - base) / span));
+    let i = 1;
+    while (i < STOPS.length - 1 && t > STOPS[i]!) i++;
+    const k = (t - STOPS[i - 1]!) / (STOPS[i]! - STOPS[i - 1]!);
+    const ramp = bid ? BID_RAMP : ASK_RAMP;
+    const a = ramp[i - 1]!, b = ramp[i]!;
+    d[offset] = Math.round(a[0] + (b[0] - a[0]) * k);
+    d[offset + 1] = Math.round(a[1] + (b[1] - a[1]) * k);
+    d[offset + 2] = Math.round(a[2] + (b[2] - a[2]) * k);
+  };
 }
 
-/** Log-scaled colour for a resting-order USD size along the bid (green) or ask (red) ramp. `usd <= 0` is transparent. */
+/** Log-scaled colour for a resting-order USD size. */
 export function heatColor(usd: number, lo: number, hi: number, side: 'bid' | 'ask'): RGBA {
   if (!(usd > 0)) return [0, 0, 0, 0];
-  const t = logT(usd, lo, hi);
-  let i = 1;
-  while (i < STOPS.length - 1 && t > STOPS[i]!) i++;
-  const k = (t - STOPS[i - 1]!) / (STOPS[i]! - STOPS[i - 1]!);
-  const ramp = side === 'bid' ? BID_RAMP : ASK_RAMP;
-  const c = mix(ramp[i - 1]!, ramp[i]!, k);
-  return [c[0], c[1], c[2], 255];
+  const rgba: RGBA = [0, 0, 0, 255];
+  heatWriter(lo, hi)(rgba, 0, usd, side === 'bid');
+  return rgba;
 }
 
 /** The colour window used when nothing is visible yet. */

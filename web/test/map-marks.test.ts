@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MapRenderer, type GradedLevel } from '../src/ui/map/renderer';
+import { PrintLayer } from '../src/ui/map/printLayer';
 import { PALETTE } from '../src/ui/map/palette';
 import { setHover } from '../src/ui/crosshair';
 import { sweepStep } from '../src/engine/sweeps';
@@ -27,6 +28,7 @@ interface Tri { fill: string; verts: Array<[number, number]> }
 describe('sweep marks and merged level tags', () => {
   let frames: Array<() => void> = [];
   const flush = () => { const run = frames; frames = []; for (const f of run) f(); };
+  let dotArcs = 0;
   let tris: Tri[] = [];
   let texts: string[] = [];
   let bars: string[] = [];
@@ -46,7 +48,7 @@ describe('sweep marks and merged level tags', () => {
         if (k === 'fillText') return (s: string) => { texts.push(s); };
         if (k === 'beginPath') return () => { path = []; arcs = 0; };
         if (k === 'moveTo' || k === 'lineTo') return (x: number, y: number) => { path.push([x, y]); };
-        if (k === 'arc') return () => { arcs++; };
+        if (k === 'arc') return () => { arcs++; dotArcs++; };
         if (k === 'fillRect') return (x: number, _y: number, w: number) => { if (w === 2) bars.push(fillStyle); };
         if (k === 'fill') return () => { if (path.length === 3 && !arcs) tris.push({ fill: fillStyle, verts: [...path] }); };
         return fn;
@@ -77,6 +79,65 @@ describe('sweep marks and merged level tags', () => {
   const draw = (map: MapRenderer) => { tris = []; texts = []; bars = []; map.setView(VIEW); flush(); };
   const centre = (t: Tri) => [t.verts.reduce((s, v) => s + v[0], 0) / 3, t.verts.reduce((s, v) => s + v[1], 0) / 3] as const;
   const height = (t: Tri) => Math.max(...t.verts.map(v => v[1])) - Math.min(...t.verts.map(v => v[1]));
+
+  it('bounds the trade raster and skips it for sparse or oversized views', () => {
+    expect(PrintLayer.fits(50, { w: 800, h: 400 }, 1)).toBe(false);
+    expect(PrintLayer.fits(5000, { w: 800, h: 400 }, 2)).toBe(true);
+    expect(PrintLayer.fits(5000, { w: 2000, h: 1000 }, 2)).toBe(false);
+  });
+
+  it('clips both time edges when panning through out-of-order prints without rebuilding the interior', () => {
+    const { map } = mount();
+    const print = { venue: 'binance_perp', coin: 'BTC', px: 100, side: 'buy', usd: 300_000 } as const;
+    const inside = Array.from({ length: 512 }, () => ({ ...print, t: T0 + 300_000 }));
+    map.addPrints([...inside, ...[VIEW.t1 + 500, T0, T0 - 500, VIEW.t1].map(t => ({ ...print, t }))]);
+    flush();
+    dotArcs = 0;
+    map.setView({ ...VIEW, t0: T0 + 1000, t1: VIEW.t1 + 1000 });
+    flush();
+    // Both left prints are now outside and both right prints are in the cached interior.
+    expect(dotArcs).toBe(0);
+    map.setView(VIEW);
+    flush();
+    // Exactly the prints at the two inclusive boundaries are drawn in the narrow edge clips.
+    expect(dotArcs).toBe(4);
+  });
+
+  it('reuses dense dots, appends late prints and invalidates for zoom, reset and layer changes', () => {
+    const { map, ptr } = mount();
+    dotArcs = 0;
+    const print = { venue: 'binance_perp', coin: 'BTC', t: T0 + 300_000, px: 100, side: 'buy', usd: 400_000 } as const;
+    map.addPrints(Array.from({ length: 512 }, (_, i) => ({ ...print, t: print.t + i })));
+    flush();
+    expect(dotArcs).toBe(1024);
+    dotArcs = 0;
+    ptr(180, 80);
+    flush();
+    map.setView({ ...VIEW, t0: T0 + 1000, t1: VIEW.t1 + 1000 });
+    flush();
+    expect(dotArcs).toBe(0);
+    map.addPrints([{ ...print, t: print.t - 1000 }]);
+    flush();
+    expect(dotArcs).toBe(2);
+    dotArcs = 0;
+    map.setView({ ...VIEW, p1: 120 });
+    flush();
+    expect(dotArcs).toBe(1026);
+    dotArcs = 0;
+    map.setLayer('trades', false);
+    flush();
+    map.addPrints([print]);
+    flush();
+    expect(dotArcs).toBe(0);
+    map.setLayer('trades', true);
+    flush();
+    expect(dotArcs).toBe(1028);
+    dotArcs = 0;
+    map.resetDepth();
+    map.addPrints([print]);
+    flush();
+    expect(dotArcs).toBe(2);
+  });
 
   it('sizes marks in three steps from the coin sweep threshold', () => {
     expect([sweepStep('BTC', 499_999), sweepStep('BTC', 500_000), sweepStep('BTC', 1_999_999), sweepStep('BTC', 2_000_000)]).toEqual([0, 1, 1, 2]);

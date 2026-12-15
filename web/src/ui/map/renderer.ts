@@ -5,9 +5,10 @@ import { fmtUsd } from '../../util/format';
 import { sweepStep, type Sweep } from '../../engine/sweeps';
 import { noteFor } from '../rail/notes';
 import { fullPrice } from '../../app/ladderModel';
-import { autoWindow, EMPTY_WINDOW, heatColor, visibleWindow } from './heat';
+import { autoWindow, EMPTY_WINDOW, heatWriter, visibleWindow } from './heat';
 import type { BookMinute } from '../../data/sharedDepth';
 import { historyStartTime, MINUTE_MS, minuteDrawSpan, minuteStripSpan, paintMinuteColumn } from './minuteLayer';
+import { PrintLayer, paintPrints } from './printLayer';
 import { pruneBefore, stripGeometry } from './strip';
 import { HIT_FADE_MS, hitMark, levelName, levelState, levelStyle } from './levels';
 import { mergeTags, TAG_H, type MergedTag } from './tags';
@@ -143,6 +144,7 @@ export class MapRenderer {
   /** The 1-minute series merged into 5m/15m/1h candles for long ranges, cached like `mergedShort`. */
   private mergedLong: { ms: number; src: Candle[]; len: number; last: Candle | undefined; lastC?: number; lastH?: number; lastL?: number; lastV?: number; bars: Candle[] } | null = null;
   private prints: Trade[] = [];
+  private printLayer?: PrintLayer;
   private liqs: Liq[] = [];
   private levels: GradedLevel[] = [];
   private sweeps: readonly Sweep[] = [];
@@ -236,6 +238,7 @@ export class MapRenderer {
     this.colT0 = 0;
     this.receivedColumn = false;
     this.prints = [];
+    this.printLayer = undefined;
     this.liqs = [];
     this.sweeps = [];
     this.tagBoxes = [];
@@ -283,6 +286,7 @@ export class MapRenderer {
 
   setLayer(layer: ChartLayer, visible: boolean): void {
     this.layers[layer] = visible;
+    if (layer === 'trades' && !visible) this.printLayer = undefined;
     if ((layer === 'levels' || layer === 'sma') && this.live) this.adjustPriceFit(true);
     this.invalidate();
   }
@@ -360,6 +364,7 @@ export class MapRenderer {
     });
     if (start > this.colT0) {
       this.prints = pruneBefore(this.prints, start);
+      this.printLayer = undefined;
       this.liqs = pruneBefore(this.liqs, start);
     }
     this.colT0 = start;
@@ -549,11 +554,11 @@ export class MapRenderer {
   // trim() drops old marks when the strip rolls. A new batch only needs its own timestamps checked.
   addPrints(trades: Trade[]): void {
     for (const trade of trades) if (trade.t >= this.colT0) this.prints.push(trade);
-    this.invalidate();
+    if (this.layers.trades) this.invalidate();
   }
   addLiqs(items: Liq[]): void {
     for (const liq of items) if (liq.t >= this.colT0) this.liqs.push(liq);
-    this.invalidate();
+    if (this.layers.liquidations) this.invalidate();
   }
   setLevels(l: GradedLevel[], snapshotPrice = 0): void {
     this.levels = l;
@@ -642,6 +647,7 @@ export class MapRenderer {
     const n = c.bids.length;
     const d = img.data;
     const wl = this.win.lo * 0.5;
+    const write = heatWriter(this.win.lo, this.win.hi);
     for (let i = 0; i < n; i++) {
       const bid = c.bids[i]!;
       const ask = c.asks[i]!;
@@ -657,10 +663,10 @@ export class MapRenderer {
         continue;
       }
       if (usd <= wl) continue;
-      const col = heatColor(usd, this.win.lo, this.win.hi, bid >= ask ? 'bid' : 'ask');
+      write(d, o, usd, bid >= ask);
       // below the window floor, fade out rather than hard-cut
       const a = usd >= this.win.lo ? 255 : Math.round(255 * Math.max(0, Math.min(1, (usd - wl) / (this.win.lo - wl))));
-      d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = a;
+      d[o + 3] = a;
     }
   }
 
@@ -721,6 +727,7 @@ export class MapRenderer {
     this.cols.splice(0, k);
     this.colT0 += k * this.colMs;
     this.prints = pruneBefore(this.prints, this.colT0);
+    this.printLayer = undefined;
     this.liqs = pruneBefore(this.liqs, this.colT0);
     this.rebuildStrip();
   }
@@ -1268,17 +1275,15 @@ export class MapRenderer {
 
   private drawMarks(g: CanvasRenderingContext2D, p: Plot): void {
     const { t0, t1 } = this.view;
-    const prints = this.layers.trades ? this.prints : [];
     g.lineWidth = 1.3;
-    for (const t of prints) {
-      if (t.t < t0 || t.t > t1) continue;
-      const x = this.xOf(t.t), y = this.yOf(t.px);
-      if (y < -20 || y > p.h + 20) continue;
-      const r = Math.min(12, 2 + Math.sqrt(t.usd) / 320);
-      g.globalAlpha = 1; g.fillStyle = PALETTE.ink;
-      g.beginPath(); g.arc(x, y, r + 1.5, 0, Math.PI * 2); g.fill();
-      g.globalAlpha = 0.9; g.fillStyle = t.side === 'buy' ? PALETTE.buy : PALETTE.sell;
-      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    if (this.layers.trades && this.prints.length) {
+      if (PrintLayer.fits(this.prints.length, p, this.dpr)) {
+        this.printLayer ??= new PrintLayer();
+        this.printLayer.draw(g, this.prints, this.view, p, this.dpr);
+      } else {
+        this.printLayer = undefined;
+        paintPrints(g, this.prints, this.view, p);
+      }
     }
     g.globalAlpha = 1;
     const liqs = this.layers.liquidations ? this.liqs : [];

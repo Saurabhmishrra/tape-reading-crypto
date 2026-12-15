@@ -1,6 +1,6 @@
 import type { BookMinute } from '../../data/sharedDepth';
 import { MAX_STRIP_PIXELS } from './strip';
-import { heatColor } from './heat';
+import { heatWriter } from './heat';
 
 export const MINUTE_MS = 60_000;
 const MAX_MINUTE_COLS = 1441;
@@ -47,15 +47,15 @@ export function minuteStripSpan(minutes: readonly BookMinute[], bin: number) {
 /** Fill one pixel column (RGBA, `rows` tall, row 0 at price `top`) with the same colours the 1 s heat uses. */
 export function paintMinuteColumn(d: Uint8ClampedArray, m: BookMinute, top: number, rows: number, win: { lo: number; hi: number }) {
   const wl = win.lo * 0.5;
+  const write = heatWriter(win.lo, win.hi);
   for (let i = 0; i < m.bids.length; i++) {
     const bid = m.bids[i]!, ask = m.asks[i]!;
     const usd = bid + ask;
     if (!(usd > 0)) continue;
     const row = Math.round((top - (m.p0 + (i + 1) * m.bin)) / m.bin);
     if (row < 0 || row >= rows) continue;
-    const c = heatColor(Math.max(usd, wl), win.lo, win.hi, bid >= ask ? 'bid' : 'ask');
     const o = row * 4;
-    d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2];
+    write(d, o, Math.max(usd, wl), bid >= ask);
     d[o + 3] = usd >= win.lo ? 255 : Math.round(255 * Math.max(0, Math.min(1, (usd - wl) / (win.lo - wl))));
   }
 }

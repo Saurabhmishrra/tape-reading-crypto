@@ -11,6 +11,8 @@ import { drawLadder, LADDER_ROWS, ladderView, mountBookLadder, ORDERS_NOTE, trad
 import type { LadderSnapshot } from '../src/ui/rail/bookLadder';
 import type { BinOrders, LadderOrders } from '../src/engine/ladder';
 import { VENUES } from '../src/config';
+import { fmtPx, istClock } from '../src/ui/rail/format';
+import { fullPrice, priceDigits } from '../src/app/ladderModel';
 import { noteFor } from '../src/ui/rail/notes';
 import { TAPE_ROWS, TapeList } from '../src/ui/rail/tapeList';
 
@@ -633,4 +635,15 @@ describe('ladder resets', () => {
       expect(root.querySelector('.rail-wait')!.textContent).toBe('Waiting for OKX perp\'s book');
     } finally { vi.useRealTimers(); }
   });
+});
+
+it('formats interleaved market precisions and out-of-order timestamps without stale labels', () => {
+  for (const price of [48_000.77, 0.0000123456, 1.23456, 3500, 0, 1e-11, 48_000.77]) {
+    const expected = (min: number, max = priceDigits(price)) =>
+      price.toLocaleString('en-US', { minimumFractionDigits: min, maximumFractionDigits: max });
+    expect(fmtPx('BTC', price)).toBe(expected(0, 0));
+    expect(fmtPx('ETH', price)).toBe(expected(2));
+    expect(fullPrice(price)).toBe(expected(1));
+  }
+  expect([999, 1000, 1750, 100].map(istClock)).toEqual(['05:30:00', '05:30:01', '05:30:01', '05:30:00']);
 });

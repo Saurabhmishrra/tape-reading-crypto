@@ -12,7 +12,6 @@ const EMPTY_EVENTS = 'Sweeps, level hits, refills and Hyperliquid algos show her
 const EMPTY_SWEEPS = 'Sweeps show here.';
 const EMPTY_ALGOS = 'Hyperliquid TWAPs, sliced orders and limit chases show here once they pass the size floor.';
 export const TAPE_ROWS = 120;
-const REFRESH_MS = 200;
 const SUMMARY_TTL_MS = 10 * 60_000;
 
 /** One row standing in for prints a burst left out; never stored, only drawn. */
@@ -39,7 +38,7 @@ export class TapeList {
   private readonly list: HTMLElement;
   private readonly chips: Record<TapeFilter, HTMLButtonElement>;
   private readonly rows = new Map<string, HTMLElement>();
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private frame: number | undefined;
   private dirty = false;
   private readonly offs: (() => void)[] = [];
   private readonly onVis = () => { if (!this.hidden() && this.dirty) { this.baseline = true; this.flush(); } };
@@ -82,7 +81,7 @@ export class TapeList {
     }
     this.labelChips();
     if (mode === 'trades') for (const p of this.store.get().tapePrints) this.known.add(p);
-    this.offs.push(this.store.on('tapePrints', () => this.schedule()), this.store.on('tapeNotes', () => this.schedule()),
+    this.offs.push(this.store.on(mode === 'trades' ? 'tapePrints' : 'tapeNotes', () => this.schedule()),
       this.store.on('coin', () => { this.filter = this.defaultFilter(); this.baseline = true; this.labelChips(); this.flush(); }));
     document.addEventListener('visibilitychange', this.onVis);
   }
@@ -123,8 +122,12 @@ export class TapeList {
 
   private schedule() {
     this.dirty = true;
-    if (this.hidden() || this.timer) return;
-    this.timer = setTimeout(() => this.flush(), REFRESH_MS);
+    // The worker already batches trades. Coalesce only messages arriving before the next paint.
+    if (this.hidden() || this.frame !== undefined) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = undefined;
+      if (!this.hidden()) this.flush();
+    });
   }
 
   private visible(): (TapeItem | Overflow)[] {
@@ -141,9 +144,10 @@ export class TapeList {
   private trim(list: TapePrint[], limit: number, protect: boolean, coin: Coin): TapePrint[] {
     let excess = list.length - limit;
     if (excess <= 0) return list;
+    if (!protect) return list.slice(0, limit);
     const drop = new Set<TapePrint>();
     for (let i = list.length - 1; i >= 0 && excess > 0; i--) {
-      if (protect && list[i]!.usd >= BIG_USD(coin)) continue;
+      if (list[i]!.usd >= BIG_USD(coin)) continue;
       drop.add(list[i]!); excess--;
     }
     for (let i = list.length - 1; i >= 0 && excess > 0; i--) if (!drop.has(list[i]!)) { drop.add(list[i]!); excess--; }
@@ -207,7 +211,9 @@ export class TapeList {
 
   /** Brings the DOM to the store's state: new items prepended, absorb notes updated in place, the tail trimmed. */
   flush() {
-    clearTimeout(this.timer); this.timer = undefined; this.dirty = false;
+    if (this.frame !== undefined) cancelAnimationFrame(this.frame);
+    this.frame = undefined;
+    this.dirty = false;
     const fresh = this.rows.size > 0;
     const seen = new Set<string>();
     let cursor = this.list.firstElementChild as HTMLElement | null;
@@ -285,6 +291,6 @@ export class TapeList {
     for (const o of this.offs) o();
     document.removeEventListener('visibilitychange', this.onVis);
     document.removeEventListener('keydown', this.onKey);
-    clearTimeout(this.timer);
+    if (this.frame !== undefined) cancelAnimationFrame(this.frame);
   }
 }
