@@ -71,6 +71,8 @@ export function buildOiSpec(data: PositioningData | null): PaneSpec {
 }
 
 export interface PositioningPanes {
+  simulate(data: import('../../dev/demoFlow').DemoFlow): void;
+
   setCoin(coin: Coin, market?: MarketEntry): void;
   update(coin: Coin, contexts: DerivativeContext[]): void;
 }
@@ -90,7 +92,7 @@ export function mountPositioningPanes(stack: PaneStack, opts: { demo: boolean; o
     const oi = stack.slots[1];
     if (!v || !oi) return;
     spec ??= buildOiSpec(history?.view() ?? null);
-    if (opts.demo) spec.note = 'No data in demo';
+    if (opts.demo && !spec.series[0]?.points.length) spec.note = 'No data in demo';
     const compact = oi.el.clientWidth > 0 && oi.el.clientWidth < 530;
     drawPane(oi, v, compact ? {
       ...spec, title: spec.title.replace('Open interest', 'OI').replace(/ perps?$/, ''),
@@ -107,6 +109,13 @@ export function mountPositioningPanes(stack: PaneStack, opts: { demo: boolean; o
   onHover(schedule);
   schedule();
   return {
+    simulate(data) {
+      if (!opts.demo || data.table.coin !== coin) return;
+      spec = buildOiSpec(data.oi);
+      spec.note = 'Simulated';
+      spec.hint = 'Synthetic open interest for this demo only';
+      schedule();
+    },
     setCoin(next, market) {
       if (next === coin) return;
       coin = next;

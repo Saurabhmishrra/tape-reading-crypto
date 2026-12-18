@@ -24,6 +24,14 @@ class PackedSide {
   apply(rows: Order[], reset: boolean) {
     if (reset) { this.n = 0; this.reserve(rows.length); }
     for (const [price, qty] of rows) {
+      // Sorted snapshots can append directly into the reserved buffer. Out-of-order
+      // levels, duplicates and deletions still use the normal update path.
+      if (reset && qty && (!this.n || (this.bid ? price < this.edge! : price > this.edge!))) {
+        this.data[2 * this.n] = price;
+        this.data[2 * this.n + 1] = qty;
+        this.n++;
+        continue;
+      }
       let lo = 0, hi = this.n;
       while (lo < hi) {
         const mid = (lo + hi) >>> 1, p = this.data[2 * mid]!;

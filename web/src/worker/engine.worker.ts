@@ -1,3 +1,4 @@
+import { queuesAt } from '../engine/queue';
 import { normalizeEvent } from '../feeds/normalize';
 import { AlgoWatch, hlFills } from '../engine/algos';
 import { matchesScope, type MarketScope } from '../config';
@@ -64,6 +65,10 @@ const worker = self as unknown as {
 };
 let current: Market | null = null;
 worker.onmessage = ({ data }: MessageEvent<WorkerIn>) => {
+  if (data.kind === 'inspectQueue') {
+    if (current?.coin === data.coin) current.inspectQueue(data.side, data.price);
+    return;
+  }
   if (data.kind === 'scope') { current?.setScope(data.scope); return; }
   if (data.kind === 'ladderVenue') { current?.setLadderVenue(data.venue); return; }
   if (data.kind === 'record') { current?.setRecording(data.on); return; }
@@ -851,10 +856,19 @@ export class Market {
     this.send({ kind: 'pace', coin: this.coin, ratio: this.pace.ratio(now), usualPerMin: this.pace.usualPerMin(now), livePerMin: this.pace.livePerMin(now) });
   }
 
-  /** Book levels around mid for the chosen venue, or summed over every live book like the heat grid. */
+  private ladderBooks(now: number) {
+    return [...this.books.values()].filter(b => (this.ladderVenue === 'all' || b.venue === this.ladderVenue)
+      && this.live(b.venue, now) && matchesScope(b.venue, this.scope));
+  }
+
+  inspectQueue(side: 'bid' | 'ask', price: number) {
+    const t = this.clock();
+    this.send({ kind: 'queue', coin: this.coin, venue: this.ladderVenue, side, t,
+      rows: queuesAt(this.ladderBooks(t), this.coin, side, price) });
+  }
+
   private ladder() {
-    const now = this.clock(), live = [...this.books.values()].filter(b => this.live(b.venue, now) && matchesScope(b.venue, this.scope));
-    const books = this.ladderVenue === 'all' ? live : live.filter(b => b.venue === this.ladderVenue);
+    const now = this.clock(), books = this.ladderBooks(now);
     const mid = (books.find(b => b.venue === this.reference) ?? books[0])?.mid();
     if (!mid) {
       // No live book: say so with an empty ladder, so the page does not keep the last rows up.

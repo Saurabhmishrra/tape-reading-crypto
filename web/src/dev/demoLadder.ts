@@ -12,6 +12,10 @@ export function demoLadder(col: GridColumn, px: number, coin: Coin, venue: Venue
       if (cells[i]! > 0 && k >= 0 && k < 81) out[k]! += cells[i]!;
     }
   }
-  return { kind: 'ladder', coin, venue, t: Date.now(), p0, bin, bids, asks,
+  const split = (usd: number) => usd > 0 ? {
+    top: [.55, .24, .12, .06, .03].map(f => [usd * f, -1] as [number, number]), rest: 0,
+  } : null;
+  const orders = { lo: 0, bids: bids.map(split), asks: asks.map(split) };
+  return { orders, kind: 'ladder', coin, venue, t: Date.now(), p0, bin, bids, asks,
     tradedBuy: new Array<number>(81).fill(0), tradedSell: new Array<number>(81).fill(0) };
 }

@@ -27,6 +27,7 @@ import { mountBehaviour } from './ui/lab/behaviour';
 import { mountLab } from './ui/lab/lab';
 import { MapRenderer, type MapViewDetail } from './ui/map/renderer';
 import { isLiqCoin, parseLiqMapCached, syntheticLiqMap } from './ui/map/liqmap';
+import { showQueues } from './ui/rail/queueDialog';
 import { mountBookLadder } from './ui/rail/bookLadder';
 import { TapeList } from './ui/rail/tapeList';
 import { mountResearch } from './ui/research';
@@ -92,7 +93,6 @@ top.el.querySelector('.lamps')!.after(mountMusicButton(music));
 top.el.append(audio);
 document.addEventListener('pointerdown', e => { if (!audio.contains(e.target as Node)) audio.open = false; });
 audio.addEventListener('keydown', e => { if (e.key === 'Escape') audio.open = false; });
-app.classList.toggle('demo-mode', demoMode);
 const nearPanel = document.createElement('details');
 nearPanel.className = 'nearest-panel';
 nearPanel.innerHTML = '<summary>Nearest levels</summary>';
@@ -203,6 +203,21 @@ let demoLive: Scorecard | null = null;
 let demoTimer: ReturnType<typeof setInterval> | undefined;
 let profile: number[] | null = null;
 let worker: Worker | null = null;
+ladderCell.addEventListener('click', event => {
+  const cell = (event.target as Element).closest('button.cell');
+  if (!cell) return;
+  const price = Number(cell.closest<HTMLElement>('.lrow')?.dataset.px);
+  const side = cell.classList.contains('ask') ? 'ask' : 'bid';
+  const { coin, ladder, ladderVenue } = store.get();
+  if (!Number.isFinite(price) || !ladder || ladder.venue !== ladderVenue) return;
+  if (!demoMode) {
+    worker?.postMessage({ kind: 'inspectQueue', coin, side, price } satisfies WorkerIn);
+    return;
+  }
+  const index = Math.round((price - ladder.p0) / ladder.bin);
+  const usd = ladder.orders?.[side === 'bid' ? 'bids' : 'asks'][index]?.top.map(([value]) => value);
+  showQueues(coin, side, ladder.t, usd ? [{ venue: 'demo', price, usd }] : [], true);
+});
 let heatHistory = !demoMode && typeof indexedDB !== 'undefined' ? new HeatHistory() : null;
 let lastObservedDepth: number | null = null;
 let openedMarketAt = Date.now();
@@ -275,7 +290,10 @@ store.on('ladderVenue', venue => {
 let generation = 0;
 let secondsReady = false, minutesStarted = false, loadingMinutes = false;
 let viewStart: number | undefined;
+let gapTimer: ReturnType<typeof setTimeout> | undefined;
 function resetArchive() {
+  clearTimeout(gapTimer);
+  gapTimer = undefined;
   generation++;
   archiveNote = '';
   secondsReady = minutesStarted = loadingMinutes = false;
@@ -379,8 +397,8 @@ async function loadDepth(coin: Coin, request: number) {
 
 let minuteBars: Candle[] = [], shortBars: Candle[] = [];
 
-function setCoin(next: Coin) {
-  if (next === store.get().coin && store.get().epoch) return;
+function setCoin(next: Coin, replayDemo = false) {
+  if (!replayDemo && next === store.get().coin && store.get().epoch) return;
   const market = catalog?.markets.find(item => item.coin === next);
   if (!isGraderCoin(next) && (!market || demoMode)) return;
   if (market) {
@@ -470,6 +488,8 @@ async function startDemo(active: Coin, request: number) {
   clearInterval(demoTimer);
   const { synthetic, SYNTH_LIVE_START, demoLiveScorecard } = await import('./dev/synthetic');
   if (request !== store.get().epoch) return;
+  const { demoFlow } = await import('./dev/demoFlow');
+  if (request !== store.get().epoch) return;
   const data = synthetic(1);
   const scale = active === 'ETH' ? .035 : 1;
   const candles = data.candles.map(c => ({ ...c, o: c.o * scale, h: c.h * scale, l: c.l * scale, c: c.c * scale }));
@@ -493,6 +513,12 @@ async function startDemo(active: Coin, request: number) {
     chart.setQuote(active, lastPx || null);
     map.setPrice(lastPx);
     map.setCandles(available);
+    if (history || current.t % 60_000 === 0) {
+      const flow = demoFlow(available, active);
+      cvd.simulate(flow);
+      positioning.simulate(flow);
+      oiVenues.simulate(flow);
+    }
     const since = history ? 0 : column(index - 1).t;
     const inRange = (event: { t: number }) => event.t > since && event.t <= current.t;
     const printsNow = prints.filter(inRange);
@@ -507,7 +533,9 @@ async function startDemo(active: Coin, request: number) {
   let i = SYNTH_LIVE_START - 1;
   run(i, true);
   demoTimer = setInterval(() => {
+    if (request !== store.get().epoch) return;
     if (i + 1 < data.columns.length) run(++i);
+    else setCoin(active, true);
   }, 1000);
 }
 
@@ -520,6 +548,9 @@ function wireWorker() {
     // Reference candles, paired CVD lanes, recording and research run independently of the display filter.
     if (data.kind !== 'lanes' && data.kind !== 'candles' && data.kind !== 'algos' && (data.scope ?? 'all') !== scope) return;
     switch (data.kind) {
+      case 'queue':
+        if (data.venue === store.get().ladderVenue) showQueues(coin, data.side, data.t, data.rows);
+        break;
       case 'column': {
         const previous = lastObservedDepth;
         lastObservedDepth = Math.max(previous ?? 0, data.col.t);
@@ -527,7 +558,14 @@ function wireWorker() {
         if (scope !== 'all') break;
         void heatHistory?.save(coin, data.col).catch(() => { heatHistory = null; });
         // Bridge both dropped live columns and the seconds spent connecting after an initial archive load.
-        if (previous === null || data.col.t - previous > 5000) restoreSharedDepth(previous ?? openedMarketAt - 2000);
+        if (previous === null) void restoreSharedDepth(openedMarketAt - 2000);
+        else if (data.col.t - previous > 1000 && gapTimer === undefined && archiveConfigured) {
+          // Include one missing second. Coalesce nearby gaps and let the server finish its capture.
+          gapTimer = setTimeout(() => {
+            gapTimer = undefined;
+            if (scope === 'all') void restoreSharedDepth(previous);
+          }, 3000);
+        }
         break;
       }
       case 'gap': break; // A new depth observation can identify and backfill the missing interval.

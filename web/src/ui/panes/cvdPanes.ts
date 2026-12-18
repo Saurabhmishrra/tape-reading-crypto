@@ -14,6 +14,8 @@ import type { PaneStack } from './stack';
 
 export type LanesChunk = { t0: number; dt: number; n: number; buy: Float32Array; sell: Float32Array };
 export interface CvdPanes {
+  simulate(data: import('../../dev/demoFlow').DemoFlow): void;
+
   /** Save the coin we hold, then start `coin` from its saved series (or empty). */
   setCoin(coin: string): void;
   /** Add a lanes chunk; one for another coin than the one we hold is ignored. */
@@ -85,10 +87,19 @@ export function mountCvdPanes(stack: PaneStack, opts: { demo: boolean; now?: () 
   const phone = typeof matchMedia === 'function' ? matchMedia(PHONE_QUERY) : null;
   const hoverT = () => (phone?.matches ? null : currentHover()?.t ?? null);
 
+  let demo: import('../../dev/demoFlow').DemoFlow | undefined;
   function spec(v: MapViewDetail): PaneSpec {
     const base = {
       format: signed, zero: true, legend: true, ticks: false, seriesTags: true, includeZero: true, hint: COMBINED_HINT,
     } as const;
+    if (opts.demo && demo) {
+      const simulated = (points: { t: number; v: number }[], label: string, color: string) => {
+        const first = points.find(p => p.t >= v.t0)?.v ?? 0;
+        return { label, color, points: points.map(p => ({ t: p.t, v: p.v - first })) };
+      };
+      return { ...base, title: 'CVD · simulated', series: [
+        simulated(demo.perp, 'Perp', PALETTE.text), simulated(demo.spot, 'Spot', PALETTE.spot)] };
+    }
     if (opts.demo) return { ...base, title: COMBINED_TITLE, note: 'No data in demo', series: [{ points: [] }] };
     const first = series.firstT();
     const compact = phone?.matches;
@@ -209,6 +220,7 @@ export function mountCvdPanes(stack: PaneStack, opts: { demo: boolean; now?: () 
 
   schedule();
   return {
+    simulate(data) { if (opts.demo && data.table.coin === coin) { demo = data; schedule(); } },
     setCoin(next) {
       if (next === coin) return;
       save();

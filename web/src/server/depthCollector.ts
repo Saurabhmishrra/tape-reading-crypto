@@ -40,8 +40,12 @@ function trim(samples: Sample[], now: number) {
   else if (first > 0) samples.splice(0, first);
 }
 
-function capture(samples: Sample[], col: GridColumn) {
+function capture(coin: string, samples: Sample[], col: GridColumn) {
   if (!col.archivedVenues || col.t <= (samples.at(-1)?.t ?? 0)) return;
+  const last = samples.at(-1)?.t;
+  if (last !== undefined && col.t > last + 1000) {
+    console.warn('Depth gap', coin, 'first missing ms', last + 1000, 'next sample ms', col.t, 'seconds', (col.t - last) / 1000 - 1);
+  }
   trim(samples, col.t);
   samples.push(snapshot(col));
 }
@@ -155,7 +159,7 @@ Object.assign(globalThis, { self: {
   postMessage(message: WorkerOut) {
     if (message.kind === 'column') {
       const samples = history.get(message.coin);
-      if (samples) { capture(samples, message.col); captureMinute(message.coin, message.col); }
+      if (samples) { capture(message.coin, samples, message.col); captureMinute(message.coin, message.col); }
     } else if (message.kind === 'lanes') {
       cvd.get(message.coin)?.addLanes(message, laneKinds);
     }

@@ -88,7 +88,9 @@ export class OiVenueBook {
   }
 }
 
-export interface OiVenues { restore(coin: string, points: OiPoint[]): void; setCoin(coin: string): void; update(coin: string, contexts: DerivativeContext[]): void }
+export interface OiVenues {
+  simulate(data: import('../../dev/demoFlow').DemoFlow): void;
+ restore(coin: string, points: OiPoint[]): void; setCoin(coin: string): void; update(coin: string, contexts: DerivativeContext[]): void }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, cls?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -153,6 +155,13 @@ export function mountOiVenues(host: HTMLElement, opts: { demo: boolean }): OiVen
   const emptyTable = (c: string): OiTable => ({ coin: c, asOf: null, cells: [], total: null, totalDelta: null });
   draw();
   return {
+    simulate(data) {
+      if (opts.demo && data.table.coin === coin) {
+        renderOiTable(host, data.table, coin);
+        const title = host.querySelector('.oi-title');
+        if (title) title.textContent = 'Simulated open interest · ' + coin;
+      }
+    },
     restore: (next, points) => book.restore(next, points),
     setCoin(next) { if (next === coin) return; coin = next; book.setCoin(next); table = null; draw(); },
     update(next, contexts) {

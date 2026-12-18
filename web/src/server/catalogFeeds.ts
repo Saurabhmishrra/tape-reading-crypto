@@ -95,7 +95,7 @@ export function router({ venue, routes, depthOnly }: Stream) {
   const byWire = new Map(routes.map(r => [r.wire, r]));
   const session = bitfinex.session(), channels = new Map<number, string>();
   return (raw: string): FeedEvent[] => {
-    const m = decode(raw);
+    const m = venue === 'bitfinex_spot' && raw.startsWith('[') ? null : decode(raw);
     let wire: string | undefined;
     switch (venue) {
       case 'binance_perp': case 'binance_spot': wire = (m?.data ?? m)?.s?.slice(0, -4); break;
@@ -135,8 +135,8 @@ export function router({ venue, routes, depthOnly }: Stream) {
       case 'okx_perp': case 'okx_spot': events = okx.parse(m, { coin, venue, scale: r.scale }); break;
       case 'bitget_perp': events = bitget.parse(m, { coin }); break;
       case 'hyperliquid_perp': events = hl.parse(m, { coin, precision: m?.channel === 'l2Book' ? 'rounded' : 'native' }); break;
-      case 'deribit_perp': events = deribit.parse(raw, { coin, linear: r.linear }); break;
-      case 'coinbase_spot': events = coinbase.parse(raw, { coin }); break;
+      case 'deribit_perp': events = deribit.parse(m, { coin, linear: r.linear }); break;
+      case 'coinbase_spot': events = coinbase.parse(m, { coin }); break;
       case 'bitfinex_spot': events = bitfinex.parse(raw, { coin, session }); break;
     }
     return events.filter(e => e.kind === 'trade' ? !depthOnly : r.book && e.kind !== 'liquidation')

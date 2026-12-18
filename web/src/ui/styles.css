@@ -547,9 +547,6 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .map-market { flex-wrap: wrap; white-space: normal; overflow: visible; row-gap: 3px; }
 .map-market .src, .map-market .liq-readout { overflow: visible; white-space: normal; }
 .bottom-bar { grid-template-columns: auto minmax(0, 1fr); }
-#app.demo-mode { grid-template-rows: 50px minmax(0, 1fr) 23px auto; }
-.demo-mode .panes-stack { grid-template-rows: 22px; }
-.demo-mode .pane, .demo-mode .panes-table { display: none; }
 [data-level-id] { cursor: pointer; }
 [data-level-id]:hover { background-color: var(--rule-2); }
 .behaviour { margin: 0 0 12px; border-bottom: 1px solid var(--rule-2); padding-bottom: 10px; }
@@ -565,7 +562,6 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
 .behaviour th, .behaviour td:first-child { font: 12px var(--sans); color: var(--muted); }
 .behaviour th:first-child, .behaviour td:first-child { text-align: left; }
 @media (max-width: 899px) {
-  .demo-mode .panes { height: 23px; }
   .nearest-panel { display: block; padding: 9px 12px; border-top: 1px solid var(--rule); }
   .nearest-panel summary { cursor: pointer; }
   .nearest { padding-top: 6px; }
@@ -581,3 +577,18 @@ button:focus-visible, select:focus-visible, [tabindex]:focus-visible { outline: 
   .behaviour td { font-size: 10px; }
   .behaviour .pin { flex-direction: column; align-items: flex-start; }
 }
+
+.lrow button.cell { font: inherit; text-align: inherit; }
+.lrow button.cell:hover { background: var(--rule-2); }
+.cell .bar i.runner { min-width: 2px; box-shadow: inset 0 0 0 1px var(--spot); }
+.queue-dialog { margin: auto; padding: 22px; background: var(--deck); color: var(--text); width: min(540px, 94vw);
+  max-height: 80dvh; border: 1px solid var(--rule-2); border-radius: 10px; }
+.queue-dialog::backdrop { background: #000a; }
+.queue-dialog button { float: right; padding: 4px 9px; background: var(--rule-2); border-radius: 4px; }
+.queue-dialog h2 { font-size: 18px; text-transform: capitalize; }
+.queue-dialog p, .queue-dialog small, .queue-dialog th { color: var(--muted); }
+.queue-dialog select { width: 100%; padding: 8px; margin: 16px 0 10px; background: var(--ink); color: var(--text); border: 1px solid var(--rule-2); }
+.queue-dialog table { margin: 10px 0; width: 100%; text-align: right; font: 12px var(--mono); border-collapse: collapse; }
+.queue-dialog td, .queue-dialog th { border-bottom: 1px solid var(--rule-2); padding: 6px 2px; }
+.queue-dialog [data-group="Large"] td:nth-child(2) { color: var(--spot); }
+.queue-dialog [data-group="Small"] td:nth-child(2) { color: var(--muted); }

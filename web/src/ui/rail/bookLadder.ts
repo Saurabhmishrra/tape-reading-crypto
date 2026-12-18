@@ -13,7 +13,7 @@ import type { BinOrders } from '../../engine/ladder';
 export type LadderSnapshot = Msg<'ladder'>;
 const MINUS = '−';
 /** Shown on hover over "Orders estimated". */
-export const ORDERS_NOTE = "Each exchange's orders are guessed from changes in its book, then pooled. Checked for an hour against real orders on Bitfinex and Bitstamp (8 Dec 2026): it found each side's biggest order about 98% of the time; splitting rows by exact price alone found it about 94%. Binance doesn't publish its orders, so its guess can't be checked. Busy books are guessed less well. Shading shows estimated order age: faint just placed, solid at 5 minutes or more. Orders already there when the page opened, or that came into view as price moved, count from when they were first seen. Hyperliquid reports how many orders sit at each price, and their sizes are still guessed.";
+export const ORDERS_NOTE = "Click a bid or ask to inspect its queue. Gold marks the second largest estimated order per side. Each exchange's orders are guessed from changes in its book, then pooled. Checked for an hour against real orders on Bitfinex and Bitstamp (8 Dec 2026): it found each side's biggest order about 98% of the time; splitting rows by exact price alone found it about 94%. Binance doesn't publish its orders, so its guess can't be checked. Busy books are guessed less well. Shading shows estimated order age: faint just placed, solid at 5 minutes or more. Orders already there when the page opened, or that came into view as price moved, count from when they were first seen. Hyperliquid reports how many orders sit at each price, and their sizes are still guessed.";
 /** An order narrower than this share (percent of the cell) merges into the rest sliver. */
 const MIN_SLIVER_PCT = 2;
 const HALF = 40;
@@ -26,7 +26,7 @@ export type LadderRow =
   | { kind: 'row'; price: number; mid: boolean; bid: number; ask: number; bidPct: number; askPct: number;
     buy: number; sell: number; buyPx: number; sellPx: number; bands: BandView[];
     /** Guessed orders in this bin, when the snapshot has them. `bidTop`/`askTop`: this is the side's biggest order. */
-    bidOrders?: BinOrders; askOrders?: BinOrders; bidTop?: boolean; askTop?: boolean }
+    bidOrders?: BinOrders; askOrders?: BinOrders; bidTop?: boolean; askTop?: boolean; bidSecond?: number; askSecond?: number }
   | { kind: 'pinned'; edge: 'top' | 'bottom'; band: BandView; price: number; distPct: number };
 
 const bandOf = (l: GradedLevel): BandView => ({
@@ -87,15 +87,18 @@ export function ladderView(s: LadderSnapshot | null, levels: readonly GradedLeve
       ...(bidOrders && { bidOrders }), ...(askOrders && { askOrders }),
     });
   }
-  // One biggest order per side across the drawn rows; a tie goes to the first row drawn.
+  // Stable ties follow the drawing order. Both winners can be in the same row.
   for (const side of ['bid', 'ask'] as const) {
-    let best: (LadderRow & { kind: 'row' }) | undefined, bestUsd = 0;
+    const ranked = [];
     for (const r of out) {
       if (r.kind !== 'row') continue;
-      const u = (side === 'bid' ? r.bidOrders : r.askOrders)?.top[0]?.[0] ?? 0;
-      if (u > bestUsd) { best = r; bestUsd = u; }
+      const orders = (side === 'bid' ? r.bidOrders : r.askOrders)?.top;
+      if (!orders) continue;
+      for (let i = 0; i < Math.min(2, orders.length); i++) ranked.push({ r, i, usd: orders[i]![0] });
     }
-    if (best) best[side === 'bid' ? 'bidTop' : 'askTop'] = true;
+    ranked.sort((a, b) => b.usd - a.usd);
+    if (ranked[0]) ranked[0].r[side === 'bid' ? 'bidTop' : 'askTop'] = true;
+    if (ranked[1]) ranked[1].r[side === 'bid' ? 'bidSecond' : 'askSecond'] = ranked[1].i;
   }
   if (below) out.push(pin(below, 'bottom'));
   return out;
@@ -154,14 +157,14 @@ export function orderTip(big: BinOrders['top'][number], now: number): string {
 }
 
 /** One sliver per order (biggest first), then the rest; orders under MIN_SLIVER_PCT of the cell merge into it. */
-export function slivers(o: BinOrders | undefined, barPct: number, top: boolean | undefined, side: 'bid' | 'ask', now: number): HTMLElement[] {
+export function slivers(o: BinOrders | undefined, barPct: number, top: boolean | undefined, side: 'bid' | 'ask', now: number, second?: number): HTMLElement[] {
   const total = o ? o.top.reduce((a, [u]) => a + u, 0) + o.rest : 0;
   if (!o || !(total > 0)) { const i = el('i'); i.style.width = '100%'; return [i]; }
   const out: HTMLElement[] = [];
   let rest = o.rest;
   o.top.forEach(([usd, , since], k) => {
-    if (!(k === 0 && top) && barPct * usd / total < MIN_SLIVER_PCT) { rest += usd; return; }
-    const i = el('i', k === 0 && top ? 'top' : '');
+    if (k !== second && !(k === 0 && top) && barPct * usd / total < MIN_SLIVER_PCT) { rest += usd; return; }
+    const i = el('i', k === 0 && top ? 'top' : k === second ? 'runner' : '');
     i.style.width = `${(100 * usd / total).toFixed(2)}%`;
     if (since !== null && since !== undefined) {
       const big = k === 0 && !!top, a = ageAlpha(now - since, big).toFixed(3);
@@ -188,14 +191,15 @@ export function drawLadder(body: HTMLElement, rows: LadderRow[], o: LadderOpts):
     const row = el('div', `lrow${r.mid ? ' mid' : ''}`);
     row.dataset.px = String(r.price);
     for (const side of ['bid', 'ask'] as const) {
-      const cell = el('div', `cell ${side}`);
       const usd = side === 'bid' ? r.bid : r.ask;
+      const cell = el(usd > 0 ? 'button' : 'div', `cell ${side}`);
+      if (usd > 0) cell.setAttribute('aria-label', 'Inspect estimated ' + side + ' queue at ' + fmtPx(o.coin, r.price));
       if (usd > 0) {
         const pct = side === 'bid' ? r.bidPct : r.askPct;
         const orders = side === 'bid' ? r.bidOrders : r.askOrders;
         const bar = el('div', 'bar');
         bar.style.width = `${pct.toFixed(1)}%`;
-        bar.append(...slivers(orders, pct, side === 'bid' ? r.bidTop : r.askTop, side, now));
+        bar.append(...slivers(orders, pct, side === 'bid' ? r.bidTop : r.askTop, side, now, side === 'bid' ? r.bidSecond : r.askSecond));
         cell.append(bar, el('em', 'num', fmtUsd(usd)));
         const big = orders?.top[0];
         if (big) {
@@ -245,7 +249,7 @@ export function mountBookLadder(root: HTMLElement, store: Store) {
   function showTip() {
     const cell = hover && body.querySelector<HTMLElement>(`.lrow[data-px="${hover.px}"] .cell.${hover.side}[data-tip]`);
     if (!cell) { tip.hidden = true; return; }
-    tip.textContent = cell.dataset.tip ?? '';
+    tip.textContent = (cell.dataset.tip ?? '') + ' · Click for queue';
     const r = cell.getBoundingClientRect();
     tip.style.left = `${Math.round(r.left)}px`;
     tip.style.top = `${Math.round(r.bottom + 2)}px`;

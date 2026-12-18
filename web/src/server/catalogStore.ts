@@ -8,6 +8,14 @@ import type { GridColumn } from '../types';
 const CVD_MS = 8 * 3_600_000;
 const BUCKET = 5000;
 
+// Use a smaller compression workspace per row. All rows remain standard raw DEFLATE.
+const compression = { level: 1, memLevel: 5, windowBits: 13 };
+function rounded(cells: Float32Array) {
+  const out = new Array<number>(cells.length);
+  for (let i = 0; i < cells.length; i++) out[i] = Math.round(cells[i]!);
+  return out;
+}
+
 /** Keep the rolling catalog on disk. Only the requested instrument and window are inflated. */
 export class CatalogStore {
   private db: DatabaseSync;
@@ -63,13 +71,12 @@ export class CatalogStore {
   }
 
   second(coin: string, col: GridColumn) {
-    const row = JSON.stringify([col.t, col.p0, col.archivedVenues, Array.from(col.bids, Math.round),
-      Array.from(col.asks, Math.round), col.bin]);
-    this.insertBook.run(1000, col.t, coin, deflateRawSync(row, { level: 1 }));
+    const row = JSON.stringify([col.t, col.p0, col.archivedVenues, rounded(col.bids), rounded(col.asks), col.bin]);
+    this.insertBook.run(1000, col.t, coin, deflateRawSync(row, compression));
   }
 
   minute(coin: string, row: { t: number; json: string }, bin: number) {
-    this.insertBook.run(60_000, row.t, coin, deflateRawSync(row.json.slice(0, -1) + ',' + bin + ']', { level: 1 }));
+    this.insertBook.run(60_000, row.t, coin, deflateRawSync(row.json.slice(0, -1) + ',' + bin + ']', compression));
   }
 
   flow(coin: string, t: number, perp: number, spot: number, mask: number, boundary: boolean) {

@@ -12,6 +12,10 @@ Select a line or a ladder level to pin it in Lab. On a phone, use the chart or e
 
 The five-minute open-interest readout separates quantity at prior marks from repricing of current size. Inverse contracts with fixed USD face use a unit mark. Attribution requires a complete, unchanged contract basket and both endpoint decompositions. Older totals remain readable. The OI service adds a companion table on startup.
 
+Click a populated bid or ask for an estimated queue snapshot. Each venue and price is separate. The highlighted slivers show the largest and second largest estimates per side, with gold marking second place. The queue groups inferred sizes at the selected price and shows the estimated USD ahead of each entry. Exchange order priority is unknown.
+
+The demo loops its simulated tape, cumulative volume delta and open interest. Its data stays separate from live history. Missing live depth is requested again from the archive. A second with no surviving observation remains blank.
+
 ## The 12 venues
 
 The browser reads public books and trades from six perpetual venues (Binance, Bybit, OKX, Bitget, Deribit, Hyperliquid) and six spot venues (Binance, Bybit, OKX, Coinbase, Kraken, Bitfinex). Four of them quote in USD: Coinbase, Kraken, Bitfinex and the Deribit perp. They are drawn at their own prices, a few bps off the USDT books, and marked USD in the Venues and Notes panels. The heatmap keeps the last 30 minutes of depth observed in this browser for each coin. When shared depth is configured, all catalog instruments restore up to 30 minutes of one-second books and 24 hours of one-minute averages. A line marks the beginning of recorded depth. Unobserved intervals stay blank. Candles and published levels load independently of this history. Hyperliquid uses rounded depth for the heatmap and native depth for quote quality, the ladder, and the study. Kraken verifies its top-ten checksum before applying a book to live features. The Venues panel shows spread, observed depth and market-impact estimates for each, and how much of Hyperliquid open interest the map's levels cover.

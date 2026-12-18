@@ -1,6 +1,6 @@
 // Adapted from tape_reader/normalize.py
 import type { Coin } from '../types';
-import { bookSides, decode, jsonAt, orders, trade, type BookMsg, type Channels, type FeedEvent } from './types';
+import { bookSides, decode, jsonAt, orders, trade, type BookMsg, type Channels, type FeedEvent, type Wire } from './types';
 
 const venue = 'coinbase_spot';
 export const urls = () => 'wss://ws-feed.exchange.coinbase.com';
@@ -11,8 +11,8 @@ export function subscribe(ws: WebSocket, coin: Coin, book = true, channels: Chan
   if (book && channels !== 'trades') ws.send(JSON.stringify({ type: 'subscribe', product_ids, channels: ['level2_batch'] }));
 }
 
-export function parse(raw: string, { coin }: { coin: Coin }): FeedEvent[] {
-  const m = decode(raw);
+export function parse(raw: string | Wire | null, { coin }: { coin: Coin }): FeedEvent[] {
+  const m = typeof raw === 'string' ? decode(raw) : raw;
   if (!m || m.product_id !== `${coin}-USD`) return [];
   if (m.type === 'match' && (m.side === 'sell' || m.side === 'buy')) {
     return trade(venue, coin, Date.parse(m.time), +m.price, +m.size, m.side === 'sell' ? 'buy' : 'sell', m.trade_id);

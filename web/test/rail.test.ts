@@ -157,8 +157,15 @@ describe('estimated orders in the bars', () => {
     expect(cellAt(body, 44_990, 'bid').querySelector('.bar i.top')).not.toBeNull();
     expect(cellAt(body, 44_980, 'bid').querySelector('.bar i.top')).toBeNull();
   });
-  it('merges a tiny order into the rest sliver', () => {
-    const s = withOrders({ 39: bo([[1_000_000, 0], [1_000, 1]], 5_000) }, {});
+  it('marks the second order even in the same row or a tie', () => {
+    const body = draw(withOrders({ 39: bo([[1_000_000, 0], [1_000, 1]]) },
+      { 41: bo([[500_000, 0]]), 43: bo([[500_000, 0]]) }));
+    expect(body.querySelectorAll('button.cell .runner')).toHaveLength(2);
+    expect(cellAt(body, 44_990, 'bid').querySelector('.top + .runner')).not.toBeNull();
+    expect(cellAt(body, 45_010, 'ask').querySelector('.runner')).not.toBeNull();
+  });
+  it('merges a tiny order outside the top two into the rest sliver', () => {
+    const s = withOrders({ 38: bo([[2_000_000, 0]]), 39: bo([[1_000_000, 0], [1_000, 1]], 5_000) }, {});
     const cell = cellAt(draw(s), 44_990, 'bid');
     const slivers = [...cell.querySelectorAll('.bar i')];
     expect(slivers).toHaveLength(2);

@@ -39,8 +39,8 @@ function levels(rows: unknown, linear: boolean): Order[] {
  * liquidated), T (the taker was) or MT (both). Liq.side is the liquidated position, as the other venues emit it:
  * a liquidated long is a forced sell. The taker's direction is its order side, the maker's is the opposite.
  */
-export function parse(raw: string, { coin, linear = false }: { coin: Coin; linear?: boolean }): FeedEvent[] {
-  const m = decode(raw);
+export function parse(raw: string | Wire | null, { coin, linear = false }: { coin: Coin; linear?: boolean }): FeedEvent[] {
+  const m = typeof raw === 'string' ? decode(raw) : raw;
   const channel: unknown = m?.method === 'subscription' ? m.params?.channel : null, data: Wire | undefined = m?.params?.data;
   if (typeof channel !== 'string' || !data) return [];
   if (channel === `book.${instrument(coin)}.100ms` && !Array.isArray(data) && (data.type === 'snapshot' || data.type === 'change')) {

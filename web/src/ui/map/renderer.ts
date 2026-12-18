@@ -1489,7 +1489,7 @@ export class MapRenderer {
     if (!rows.some(r => liqOf(r) > 0)) {
       const y = p.t + (age.stale ? 45 : 33);
       g.fillStyle = 'rgb(10 11 13 / 0.92)'; g.fillRect(x0 + 1, y - 6, lw - 1, 24);
-      g.fillStyle = PALETTE.muted; g.fillText('no liquidations', x0 + 7, y, lw - 12); g.fillText('in view · grey = entries', x0 + 7, y + 12, lw - 12);
+      g.fillStyle = PALETTE.muted; g.fillText('No tracked liqs', x0 + 7, y, lw - 12); g.fillText('in this view', x0 + 7, y + 12, lw - 12);
     }
   }
 

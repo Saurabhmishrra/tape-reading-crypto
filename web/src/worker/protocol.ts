@@ -1,3 +1,4 @@
+import type { PriceQueue } from '../engine/queue';
 import type { Algo } from '../engine/algos';
 import type { Coin, Candle, GridColumn, Liq, Scorecard, Trade, VenueId } from '../types';
 import type { Order } from '../feeds/types';
@@ -20,11 +21,13 @@ import type { MarketScope } from '../config';
 export type WorkerIn = { kind: 'start' | 'setCoin'; coin: Coin; market?: MarketEntry }
   | { kind: 'record'; on: boolean } | { kind: 'visibility'; hidden: boolean }
   | { kind: 'scope'; scope: MarketScope }
+  | { kind: 'inspectQueue'; coin: Coin; side: 'bid' | 'ask'; price: number }
   | { kind: 'ladderVenue'; venue: VenueId | 'all' };
 export interface DepthQuote { venue: VenueId; bids: Order[]; asks: Order[]; t: number }
 export type FeedStatus = { id: VenueId; state: 'up' | 'gap' | 'down' | 'unlisted'; lagMs: number | null; receivedMs: number | null; exchangeMs: number | null };
 
 export type WorkerOut = { coin: Coin; scope?: MarketScope } & (
+  | { kind: 'queue'; venue: VenueId | 'all'; side: 'bid' | 'ask'; t: number; rows: PriceQueue[] }
   | { kind: 'column'; col: GridColumn }
   | { kind: 'gap'; range: [number, number] }
   | { kind: 'tick'; t: number; px: number; venue: VenueId }
