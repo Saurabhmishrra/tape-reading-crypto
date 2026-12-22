@@ -1,9 +1,18 @@
 import unittest
+from unittest.mock import patch
 
-from grader.markets import Contract, assemble
+from grader.markets import Contract, assemble, hyperliquid
 
 
 class MarketCatalogTests(unittest.TestCase):
+    def test_hyperliquid_open_interest_is_halved_to_one_side(self):
+        # Hyperliquid counts the long and the short of every contract.
+        reply = [{"universe": [{"name": "HYPE"}, {"name": "OLD", "isDelisted": True}]},
+                 [{"openInterest": "10", "markPx": "60"}, {"openInterest": "5", "markPx": "1"}]]
+        with patch("grader.markets.read", return_value=reply):
+            [row] = hyperliquid()
+        self.assertEqual((row.wire, row.oi, row.price), ("HYPE", 300, 60))
+
     def test_uses_cumulative_one_sided_oi_and_merges_known_contract_lots(self):
         rows = [
             Contract("binance_perp", "1000PEPE", "1000PEPE", 0.004, 31_000_000),

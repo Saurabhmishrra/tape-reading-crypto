@@ -145,7 +145,7 @@ def build_clusters(wallets: dict, prices: dict[str, float]):
 def coverage(wallets, prices, oi_usd):
     out = {}
     for coin, price in prices.items():
-        # Hyperliquid OI counts one side of each matched position.
+        # oi_usd is one-sided (see run.price_context), so a matched long and short count once.
         by_side = [0.0, 0.0]
         for wallet in wallets.values():
             position = wallet["positions"].get(coin)

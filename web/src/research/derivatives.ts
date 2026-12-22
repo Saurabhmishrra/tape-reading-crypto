@@ -11,8 +11,9 @@ function reading(value: unknown) {
 
 type Metrics = Pick<DerivativeContext, 'oiBase' | 'mark' | 'funding' | 'intervalHours' | 'exchange'>;
 
+/** openInterest counts the long and the short of every contract. Half of it is comparable with the other venues. */
 export function hyperliquidContext(data: Wire, at: number): DerivativeContext | null {
-  return context('hyperliquid_perp', at, { oiBase: reading(data.openInterest), mark: reading(data.markPx),
+  return context('hyperliquid_perp', at, { oiBase: reading(data.openInterest) / 2, mark: reading(data.markPx),
     funding: reading(data.funding), intervalHours: 1, exchange: null });
 }
 

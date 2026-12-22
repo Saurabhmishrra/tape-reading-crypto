@@ -127,6 +127,9 @@ describe('missing open interest is not a zero reading', () => {
   it.each([null, undefined, '', 'abc'])('Hyperliquid %j OI is dropped', value => {
     expect(hl(value)).toBeNull();
   });
+  it('halves Hyperliquid open interest, which counts longs and shorts', () => {
+    expect(hl('10')?.oiBase).toBe(5);
+  });
   it('keeps a genuine zero', () => {
     expect(hl('0')?.oiBase).toBe(0);
     expect(hl(0)?.oiBase).toBe(0);

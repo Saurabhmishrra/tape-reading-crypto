@@ -158,9 +158,10 @@ def bitget():
 
 def hyperliquid():
     meta, contexts = read(HL, body={"type": "metaAndAssetCtxs"})
+    # openInterest counts the long and the short of every contract. Half of it is the one-sided notional.
     return [
         Contract("hyperliquid_perp", m["name"], m["name"], number(r["markPx"]),
-                 number(r["openInterest"]) * number(r["markPx"]))
+                 number(r["openInterest"]) / 2 * number(r["markPx"]))
         for m, r in zip(meta["universe"], contexts, strict=True)
         if not m.get("isDelisted")
     ]

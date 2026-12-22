@@ -128,6 +128,26 @@ def store_samples(db, universe, observations, minute):
     return len(rows)
 
 
+def halve_hyperliquid(db):
+    """Correct history recorded while Hyperliquid was stored as longs plus shorts. user_version marks it as done."""
+    if db.execute("PRAGMA user_version").fetchone()[0]:
+        return
+    mixed = "contracts LIKE '%hyperliquid_perp:%'"
+    # One market at a time: the recorder runs in a 60 MB container.
+    for coin, in db.execute(f"SELECT DISTINCT coin FROM samples WHERE {mixed}").fetchall():
+        for t, legs in db.execute("SELECT t,legs FROM samples LEFT JOIN components USING(coin,contracts,t) "
+                                  f"WHERE coin=? AND {mixed}", (coin,)).fetchall():
+            if legs is None:  # only the total was kept, so Hyperliquid's part is unknown
+                db.execute("DELETE FROM samples WHERE coin=? AND t=?", (coin, t))
+                continue
+            legs = json.loads(legs)
+            quantity, mark = legs["hyperliquid_perp"]
+            legs["hyperliquid_perp"] = [quantity / 2, mark]
+            db.execute("UPDATE samples SET usd=? WHERE coin=? AND t=?", (sum(q * m for q, m in legs.values()), coin, t))
+            db.execute("UPDATE components SET legs=? WHERE coin=? AND t=?", (json.dumps(legs), coin, t))
+    db.execute("PRAGMA user_version = 1")
+
+
 def collect_forever():
     universe, refreshed = {}, 0
     while True:
@@ -179,7 +199,8 @@ class History(BaseHTTPRequestHandler):
         signature = rows[-1][0] if rows else ""
         points = [[t, round(usd)] for key, t, usd, _ in rows if key == signature]
         components = {t: json.loads(legs) for key, t, _, legs in rows if key == signature and legs}
-        self.respond(dict(version=1, coin=coin, contracts=signature, points=points, components=components))
+        # Version 2: Hyperliquid is one-sided. Pages that still count it twice ignore this history.
+        self.respond(dict(version=2, coin=coin, contracts=signature, points=points, components=components))
 
     def respond(self, payload):
         body = json.dumps(payload, separators=(",", ":")).encode()
@@ -195,5 +216,7 @@ if __name__ == "__main__":
     with closing(sqlite3.connect(DB)) as conn:
         conn.execute(SCHEMA)
         conn.execute(COMPONENTS)
+        with conn:
+            halve_hyperliquid(conn)
     threading.Thread(target=collect_forever, daemon=True).start()
     ThreadingHTTPServer(("", 8096), History).serve_forever()

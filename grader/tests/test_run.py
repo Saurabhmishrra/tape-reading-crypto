@@ -9,7 +9,8 @@ from grader.config import DAY_MS, MINUTE_MS
 from grader.contract import validate
 from grader.pivots import make_level
 from grader.registry import Registry
-from grader.run import poll_wallets, run
+from grader.run import poll_wallets, price_context, run
+from grader.hlmap import coverage
 import websockets
 from grader.store import load, save
 
@@ -48,6 +49,13 @@ class RunTests(unittest.TestCase):
 
     def run_grader(self, now=NOW, client=None, **kwargs):
         return run(self.data, now, 30, client or FakeClient(), discover, **kwargs)
+
+    def test_map_coverage_uses_one_sided_open_interest(self):
+        # 20 BTC reported = 10 long and 10 short. Wallets holding 6 of the longs and 4 of the shorts are half the market.
+        prices, oi = price_context(FakeClient().meta_ctxs())
+        wallets = {"a": {"positions": {"BTC": (6, 0, 0, 0)}}, "b": {"positions": {"BTC": (-4, 0, 0, 0)}}}
+        self.assertEqual(oi, {"BTC": 1_000_000, "ETH": 300_000})
+        self.assertEqual(coverage(wallets, prices, oi)["BTC"], {"map_usd": 500_000, "oi_usd": 1_000_000, "share": .5})
 
     def test_first_run_and_watermark(self):
         client = FakeClient()

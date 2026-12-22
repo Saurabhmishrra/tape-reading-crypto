@@ -67,7 +67,7 @@ def price_context(result):
         coin = item["name"]
         if coin in COINS:
             price = float(context.get("midPx") or context["markPx"])
-            oi = float(context["openInterest"]) * price
+            oi = float(context["openInterest"]) / 2 * price  # Hyperliquid counts longs plus shorts
             if not (isfinite(price) and price > 0 and isfinite(oi) and oi >= 0):
                 raise ValueError(f"invalid Hyperliquid context for {coin}")
             prices[coin], open_interest[coin] = price, oi

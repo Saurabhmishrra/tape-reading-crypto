@@ -70,7 +70,10 @@ export class OiHistory {
     this.perps = PERPS.filter(({ id }) => !market || market.feeds[id]);
     const contracts = this.perps.map(({ id }) => `${id}:${market?.feeds[id]?.wire ?? coin}`);
     this.contracts = [...contracts].sort().join(',');
-    this.key = `tape:oi:v1:${coin}:${contracts.join(',')}`;
+    const saved = `${coin}:${contracts.join(',')}`;
+    this.key = `tape:oi:v2:${saved}`;
+    // v1 counted both sides of Hyperliquid. Joining it to current readings would draw a false drop.
+    try { localStorage.removeItem(`tape:oi:v1:${saved}`); } catch { /* Storage is unavailable. */ }
     this.points = new Map(readHistory(this.key, now).map(p => [p.t, p]));
     this.missing = this.perps.map(v => v.label);
   }
@@ -109,7 +112,7 @@ export class OiHistory {
 
   mergeShared(raw: unknown, coin: Coin, now = Date.now()): void {
     const data = raw as { version?: unknown; coin?: unknown; contracts?: unknown; points?: unknown; components?: Record<string, unknown> } | null;
-    if (!data || data.version !== 1 || data.coin !== coin || data.contracts !== this.contracts ||
+    if (!data || data.version !== 2 || data.coin !== coin || data.contracts !== this.contracts ||
         !Array.isArray(data.points) || data.points.length > HISTORY_MS / OI_SAMPLE_MS + 1) return;
     // Preserve the first full local observation for a minute in which this browser was watching.
     for (const row of data.points) {

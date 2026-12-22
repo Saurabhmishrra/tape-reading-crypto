@@ -43,14 +43,25 @@ describe('aggregate open interest', () => {
     const contracts = perps.map(v => v.id + ':BTC').sort().join(',');
     const points = [[T0, 90], [T0 + MIN, 100], [T0 + 3 * MIN, 105], [T0 + 4 * MIN, 205]];
     history.observe(contexts(T0 + 4 * MIN), T0 + 4 * MIN);
-    history.mergeShared({ version: 1, coin: 'BTC', contracts: 'wrong', points }, 'BTC', T0 + 4 * MIN);
+    history.mergeShared({ version: 2, coin: 'BTC', contracts: 'wrong', points }, 'BTC', T0 + 4 * MIN);
     expect(history.view().history).toHaveLength(1);
-    history.mergeShared({ version: 1, coin: 'BTC', contracts, points }, 'BTC', T0 + 4 * MIN);
+    history.mergeShared({ version: 2, coin: 'BTC', contracts, points }, 'BTC', T0 + 4 * MIN);
     expect(history.view().history.map(p => p.usd)).toEqual([90, 100, 105, 210]);
     const spec = buildOiSpec(history.view());
     expect(spec.series[0]!.points).toContain(null);
     expect(spec.hoverText!(T0 + 2 * MIN)).toBe('');
     expect(spec.bars).toEqual([]);
+  });
+
+  it('does not join history recorded with Hyperliquid counted twice', () => {
+    const contracts = perps.map(v => v.id + ':BTC');
+    const old = `tape:oi:v1:BTC:${contracts.join(',')}`;
+    localStorage.setItem(old, JSON.stringify([{ t: T0, usd: 900 }]));
+    const history = new OiHistory('BTC', undefined, T0 + 2 * MIN);
+    history.mergeShared({ version: 1, coin: 'BTC', contracts: [...contracts].sort().join(','), points: [[T0 + MIN, 900]] }, 'BTC', T0 + 2 * MIN);
+    history.observe(contexts(T0 + 2 * MIN), T0 + 2 * MIN);
+    expect(history.view().history.map(p => p.usd)).toEqual([210]);
+    expect(localStorage.getItem(old)).toBeNull(); // the page's storage is small: an unreadable day must not stay in it
   });
 
   it('shows a partial total during an outage and leaves a chart gap without a false change', () => {
